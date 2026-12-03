@@ -1,0 +1,124 @@
+#!/bin/zsh
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+out="$PWD/build/design-compact"
+mkdir -p "$out"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/appmixer-design.XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+host="$scratch/DesignPreview.app/Contents"
+mkdir -p "$host/MacOS" "$host/Resources"
+
+python3 - "$scratch" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+source = Path("Sources/AppMixer.swift").read_text()
+original, marker, _ = source.partition("@MainActor final class AppDelegate")
+assert marker, "Cannot locate the production panel boundary"
+scratch = Path(sys.argv[1])
+(scratch / "ProductionPanel.swift").write_text(original)
+
+# The fixture only supplies UI data. This intentionally fails if the source shape
+# changes so the comparison cannot silently fall back to a recreated baseline.
+start = original.index('            Text("AppMixer")')
+boundary = original.index("            if let error", start)
+title, menu = original[start:boundary].split("                .contextMenu {\n", 1)
+commands, remainder = menu.rsplit("                }\n", 1)
+assert not remainder
+header = (
+    "            PreviewHeader {\n"
+    + "\n".join("    " + line for line in title.rstrip().splitlines())
+    + "\n            } actions: {\n"
+    + "\n".join(line[4:] for line in commands.rstrip().splitlines())
+    + "\n            }\n"
+)
+variant = original[:start] + header + original[boundary:]
+variant = variant.replace("struct MixerPanel:", "struct ProposedMixerPanel:")
+variant = variant.replace("struct AppRow:", "struct ProposedAppRow:")
+variant = variant.replace("AppRow(model: model, app: app, keyboardSelected:", "ProposedAppRow(model: model, app: app, compact: proposedWidth < 560, keyboardSelected:")
+variant = variant.replace("@State private var dragRows", "var proposedWidth: CGFloat = 680\n    @State private var dragRows", 1)
+variant = variant.replace(".frame(width: 680)", ".frame(width: proposedWidth)", 1)
+variant = variant.replace("    var keyboardSelected = false", "    let compact: Bool\n    var keyboardSelected = false", 1)
+variant = variant.replace("            HStack(spacing: 8) {", "            HStack(spacing: compact ? 7 : 8) {", 1)
+
+lo = variant.index("                Text(app.name)")
+hi = variant.index("                Slider(", lo)
+variant = variant[:lo] + """                HStack(spacing: 3) {
+                    Text(app.name)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    if model.isPinned(app) {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: compact ? 84 : 104, alignment: .leading)
+                .help(app.name)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(app.active ? L10n.text("%@, output active", app.name) : L10n.text("%@, idle", app.name))
+                .accessibilityValue(model.isPinned(app) ? L10n.text("Pinned") : "")
+
+""" + variant[hi:]
+
+variant = variant.replace(".frame(maxWidth: 96, alignment:", ".frame(maxWidth: compact ? 71 : 96, alignment:")
+variant = variant.replace(".frame(width: 118, alignment:", ".frame(width: compact ? 92 : 118, alignment:")
+variant = variant.replace("""                if missing { Image(systemName: "exclamationmark.circle").accessibilityHidden(true) }
+                Text(output).lineLimit(1).truncationMode(.tail)""", """                if missing {
+                    Text(L10n.text("Offline")).fixedSize()
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(output).lineLimit(1).truncationMode(.tail)
+                }""", 1)
+variant = variant.replace("""        guard preference.customized, !model.activeRouteIDs.contains(app.id) else { return nil }
+        return model.statuses[app.id] ?? L10n.text("Checking…")""", """        guard preference.customized, !model.activeRouteIDs.contains(app.id) else { return nil }
+        let state = model.statuses[app.id] ?? L10n.text("Checking…")
+        // Fixture-only projection; a production row would use its typed route state.
+        if state == L10n.text("Device unavailable · source mute requested")
+            || state == L10n.text("Saved · waiting for the app to start") { return nil }
+        return state""", 1)
+variant = variant.replace(""".frame(height: min(420, CGFloat(rows.count * 44 + rows.filter {
+                    !$0.controllable || (model.preference($0).customized && !model.activeRouteIDs.contains($0.id))
+                }.count * 52)))""", ".frame(height: min(420, CGFloat(rows.count * 45)))", 1)
+(scratch / "ProposedPanel.swift").write_text(variant)
+
+catalog = json.loads(Path("Resources/Localizable.xcstrings").read_text())
+for key, english, chinese in [
+    ("AppMixer Actions", "AppMixer Actions", "AppMixer 操作"),
+    ("Pinned", "Pinned", "已固定"),
+    ("Offline", "Offline", "未连接"),
+    ("Preview Music", "Music", "音乐"),
+    ("Preview Built-in Speakers", "Mac mini Speakers", "Mac mini 扬声器"),
+    ("Preview Long Application Name", "Archive Workspace with a Very Long Name", "媒体归档工作台与很长的应用名"),
+]:
+    catalog["strings"][key] = {"extractionState": "manual", "localizations": {
+        lang: {"stringUnit": {"state": "translated", "value": value}}
+        for lang, value in [("en", english), ("zh-Hans", chinese)]
+    }}
+(scratch / "Localizable.xcstrings").write_text(json.dumps(catalog, ensure_ascii=False))
+PY
+
+cat > "$host/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.appmixer.design-preview</string>
+<key>CFBundleExecutable</key><string>DesignPreview</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>LSUIElement</key><true/>
+</dict></plist>
+PLIST
+
+xcrun xcstringstool compile "$scratch/Localizable.xcstrings" --output-directory "$host/Resources"
+xcrun swiftc -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" "$scratch/ProposedPanel.swift" \
+  Sources/Localization.swift Tools/DesignPreview/DesignPreview.swift -o "$host/MacOS/DesignPreview"
+
+preview="$host/MacOS/DesignPreview"
+"$preview" original "$scratch/original.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+"$preview" proposed "$scratch/proposed.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+"$preview" narrow "$scratch/narrow.png" -AppleLanguages '(en)' -AppleLocale en_US
+"$preview" compose "$out/AppMixer-Compact-设计对照.png" "$scratch/original.png" "$scratch/proposed.png" "$scratch/narrow.png"
+printf '%s\n' "$out/AppMixer-Compact-设计对照.png"
