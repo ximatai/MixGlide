@@ -402,7 +402,8 @@ actor AudioController {
         failed.insert(id)
         activeRouteIDs.remove(id)
         guard let session = sessions[id] else {
-            statuses[id] = .init(L10n.text("Not applied: %@ Original playback may continue.", detail), display: display)
+            statuses[id] = .init(L10n.text("Not applied: %@ Original playback may continue.", detail),
+                                 display: display, safetyEvidence: .originalPlaybackMayContinue)
             return
         }
         if session.cleanupError != nil {
@@ -413,12 +414,14 @@ actor AudioController {
         if session.sourceMuteRequested || retainExplicitTap(enabled: enabled, preference: preferences[id]) {
             do {
                 try session.hold()
-                statuses[id] = .init(L10n.text("Processing paused: %@ Source mute requested; restore defaults manually if needed.", detail), display: display)
+                statuses[id] = .init(L10n.text("Processing paused: %@ Source mute requested; restore defaults manually if needed.", detail),
+                                     display: display, safetyEvidence: .sourceMuteRequested)
             } catch { recordHoldFailure(id, session, error) }
         } else {
             if intent.isCurrent(revision) { retire(id) }
             else { session.silenceOutput() }
-            statuses[id] = .init(L10n.text("Not applied: %@ Original playback may continue.", detail), display: display)
+            statuses[id] = .init(L10n.text("Not applied: %@ Original playback may continue.", detail),
+                                 display: display, safetyEvidence: .originalPlaybackMayContinue)
         }
     }
     private func routeErrorDetail(_ error: Error) -> String {

@@ -10,18 +10,26 @@ struct RouteNotice: Equatable, Sendable {
         case confirmedRoute, authorizationUnverified, unspecified
     }
 
+    enum SafetyEvidence: Equatable, Sendable {
+        case sourceMuteRequested, originalPlaybackMayContinue
+    }
+
     let message: String
     let display: Display
+    let safetyEvidence: SafetyEvidence?
 
-    init(_ message: String, display: Display = .detail) {
+    init(_ message: String, display: Display = .detail, safetyEvidence: SafetyEvidence? = nil) {
         self.message = message
         self.display = display
+        self.safetyEvidence = safetyEvidence
     }
 }
 
 enum MixerRowIssue: Equatable, Sendable {
     case outputUnavailable
     case routingFailed(detail: String)
+    case safetyWarning(detail: String)
+    case status(detail: String)
 }
 
 enum MixerPermissionNotice: Equatable, Sendable {
@@ -33,6 +41,11 @@ func currentRouteNotice(
 ) -> RouteNotice? {
     guard let notice else { return nil }
     if notice.display == .transition || notice.display == .safetyDetail { return notice }
+    // Keep the last observed safety warning until a newer controller snapshot
+    // arrives. Ordinary stale failures must not look like current route results.
+    if appliedRevision != revision, notice.safetyEvidence != nil,
+       case let .failure(failureRevision, _, _) = notice.display,
+       failureRevision == appliedRevision { return notice }
     guard appliedRevision == revision else { return nil }
     if case let .failure(failureRevision, _, _) = notice.display, failureRevision != revision {
         return nil
@@ -48,7 +61,8 @@ func retainedFailure(
     // Distinct unavailable selections can both resolve to the same low-level wait attempt.
     guard sameAttempt, remainsFailed, previousUID == selectedOutputUID else { return nil }
     return RouteNotice(notice.message, display: .failure(revision: revision,
-                                                        selectedOutputUID: selectedOutputUID, evidence: evidence))
+                                                        selectedOutputUID: selectedOutputUID, evidence: evidence),
+                       safetyEvidence: notice.safetyEvidence)
 }
 
 func confirmedOutputUnavailable(uid: String?, inventoryKnown: Bool, containsUID: Bool) -> Bool {
@@ -59,13 +73,22 @@ func classifyMixerRowIssue(
     outputUnavailable: Bool,
     currentNotice: RouteNotice?,
     rendering: Bool,
-    globallyBlocked: Bool
+    globallyBlocked: Bool,
+    showUnrenderedDetail: Bool = false
 ) -> MixerRowIssue? {
+    if let notice = currentNotice, notice.display == .safetyDetail || notice.safetyEvidence != nil {
+        return .safetyWarning(detail: notice.message)
+    }
     guard !globallyBlocked, !rendering, currentNotice?.display != .transition else { return nil }
-    if case .failure(_, _, .confirmedRoute) = currentNotice?.display, let currentNotice {
+    if let currentNotice, case let .failure(_, _, evidence) = currentNotice.display,
+       evidence != .authorizationUnverified {
         return .routingFailed(detail: currentNotice.message)
     }
-    return outputUnavailable ? .outputUnavailable : nil
+    if outputUnavailable { return .outputUnavailable }
+    if let currentNotice, showUnrenderedDetail, currentNotice.display == .detail {
+        return .status(detail: currentNotice.message)
+    }
+    return nil
 }
 
 func classifyMixerPermissionNotice(

@@ -68,9 +68,11 @@ struct Preference {
     #if PRODUCTION_PANEL
     var processOutputActivity: ProcessOutputActivity?
     var showRouteIssues = true
+    var testRowIssue: RouteNotice?
     let outputInventoryKnown = true
 
     var statuses: [String: RouteNotice] {
+        if let testRowIssue { return ["music": testRowIssue] }
         guard showRouteIssues else { return [:] }
         return [
             "safari": .init(L10n.text("Rendering to %@ · device playback is not verified", devices[0].name)),
@@ -136,6 +138,7 @@ struct Preference {
     let canUndoAudioChange = false
     let isSceneUndoPending = false
     let sceneChangePending = false
+    let canRetryCurrentRowIssue = false
 
     var sceneCandidates: [VolumeSceneApp] {
         apps.map { app in
@@ -297,6 +300,42 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         let args = CommandLine.arguments
+        #if PRODUCTION_PANEL
+        if args[1] == "verify-native-hover" {
+            try SystemOutputView.verifyPreviewHover()
+            return
+        }
+        if args[1] == "verify-issue-layout" {
+            let failures: [RouteNotice?] = [nil, previewHeldWarning, nil, previewHeldWarning, nil]
+            let heights = failures.enumerated().map { step, warning in
+                NSHostingView(rootView: issueFixture(warning: warning, volume: Double(step + 1) / 10)).fittingSize.height
+            }
+            guard let first = heights.first, first > 0, heights.allSatisfy({ $0 == first }) else {
+                throw NSError(domain: "AppMixer preview layout", code: 1, userInfo: ["heights": heights])
+            }
+            print("PASS: fixed-height panel across five synthetic output-volume and issue states at \(first) pt")
+            return
+        }
+        if args[1].hasPrefix("issue-panel-") {
+            let dark = args[1].hasSuffix("-dark")
+            try render(issueFixture(warning: previewHeldWarning, volume: 0.42)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .preferredColorScheme(dark ? .dark : .light), to: args[2], appearance: dark ? .darkAqua : .aqua)
+            return
+        }
+        if args[1].hasPrefix("issue-detail-") {
+            let dark = args[1].hasSuffix("-dark")
+            try render(MixerPanel.previewIssuePopover(detail: previewHeldWarning.message)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .preferredColorScheme(dark ? .dark : .light), to: args[2], appearance: dark ? .darkAqua : .aqua)
+            return
+        }
+        #endif
+        if args[1] == "compose-issue" {
+            let images = args.dropFirst(3).map { NSImage(contentsOfFile: $0)! }
+            try render(issueBoard(images), to: args[2], appearance: .aqua)
+            return
+        }
         if args[1] == "compose-system-output" {
             try render(systemOutputBoard(before: args[3], after: args[4]), to: args[2], appearance: .aqua)
             return
@@ -410,6 +449,49 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
     }
     #endif
+
+    #if PRODUCTION_PANEL
+    private static var previewHeldWarning: RouteNotice {
+        let reason = L10n.text("%1$@: error %2$d (0x%3$@).", L10n.text("Unsupported tap buffer layout"), -2, "fffffffe")
+        return RouteNotice(L10n.text("Processing paused: %@ Source mute requested; restore defaults manually if needed.", reason),
+                           display: .failure(revision: 1, selectedOutputUID: "offline", evidence: .unspecified),
+                           safetyEvidence: .sourceMuteRequested)
+    }
+
+    private static func issueFixture(warning: RouteNotice?, volume: Double) -> some View {
+        let model = MixerModel()
+        model.showRouteIssues = false
+        model.testRowIssue = warning
+        let output = model.devices[0].name
+        let fixture = SystemOutputReading(device: SystemOutputDevice(objectID: 1, uid: "preview-speaker"),
+                                          name: output, volume: volume, muted: false)
+        let systemOutput = SystemOutputModel(backend: PreviewSystemOutputBackend(
+            reading: fixture, options: [SystemOutputOption(uid: fixture.device.uid, name: output)]
+        ))
+        systemOutput.start()
+        return MixerPanel(previewModel: model, width: 520, draft: nil, search: nil, previewSystemOutput: systemOutput)
+    }
+    #endif
+
+    private static func issueBoard(_ images: [NSImage]) -> some View {
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("AppMixer · 应用行警告").font(.system(size: 30, weight: .semibold))
+                Text("生产 SwiftUI 面板和详情弹层 · 模拟数据离屏渲染")
+                    .font(.system(size: 14)).foregroundStyle(.secondary)
+            }
+            ForEach(0..<2) { index in
+                HStack(alignment: .top, spacing: 18) {
+                    card("固定行高", detail: index == 0 ? "简体中文 · 浅色" : "English · 深色",
+                         image: images[index * 2], headline: true)
+                    card("点击感叹号查看", detail: "", image: images[index * 2 + 1], headline: true)
+                }
+            }
+        }
+        .foregroundStyle(Color(red: 0.12, green: 0.15, blue: 0.20))
+        .padding(24)
+        .background(Color(red: 0.93, green: 0.95, blue: 0.97))
+    }
 
     private static func systemOutputBoard(before: String, after: String) -> some View {
         let cases = [("可调音量与静音 · 简体中文／浅色", "available"), ("固定电平输出 · English／深色", "fixed")]

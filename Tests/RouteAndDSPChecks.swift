@@ -497,8 +497,33 @@ enum RouteAndDSPChecks {
         let safety = RouteNotice("Original playback may continue", display: .safetyDetail)
         try require(currentRouteNotice(safety, revision: 9, appliedRevision: 8) == safety,
                     "a source-mute failure keeps its safety warning during the next request")
-        try require(issue(safety, unavailable: true) == .outputUnavailable,
-                    "selected output unavailability and a safety warning can coexist")
+        try require(issue(safety, unavailable: true, blocked: true) == .safetyWarning(detail: safety.message),
+                    "A cleanup safety warning takes precedence in the row slot, even during a global block.")
+        let layoutFailure = RouteNotice("Unsupported tap buffer layout", display:
+            .failure(revision: 8, selectedOutputUID: nil, evidence: .unspecified))
+        try require(issue(layoutFailure) == .routingFailed(detail: layoutFailure.message),
+                    "A layout failure without a separate authorization signal is actionable in the row.")
+        let held = RouteNotice("Processing paused: error -2. Source mute requested.", display: layoutFailure.display,
+                               safetyEvidence: .sourceMuteRequested)
+        try require(issue(held, blocked: true) == .safetyWarning(detail: held.message),
+                    "A current held source warning cannot be hidden by an unrelated global block.")
+        let possibleNative = RouteNotice("Not applied: authorization unverified. Original playback may continue.",
+                                         display: uncertain.display, safetyEvidence: .originalPlaybackMayContinue)
+        try require(issue(possibleNative, blocked: true) == .safetyWarning(detail: possibleNative.message),
+                    "A global permission notice must not hide the row's original playback warning.")
+        let republishedHold = retainedFailure(held, sameAttempt: true, remainsFailed: true, revision: 9, selectedOutputUID: nil)
+        try require(issue(currentRouteNotice(republishedHold, revision: 9, appliedRevision: 9)) ==
+                    .safetyWarning(detail: held.message), "A still-held route preserves its warning through republication.")
+        try require(issue(currentRouteNotice(held, revision: 9, appliedRevision: 8)) ==
+                    .safetyWarning(detail: held.message), "An in-flight revision must retain the last confirmed source mute warning.")
+        try require(issue(currentRouteNotice(possibleNative, revision: 9, appliedRevision: 8), blocked: true) ==
+                    .safetyWarning(detail: possibleNative.message), "An in-flight revision must retain the possible native playback warning.")
+        try require(issue(currentRouteNotice(held, revision: 10, appliedRevision: 9)) == nil,
+                    "A warning unconfirmed in the last snapshot cannot reappear during a request.")
+        try require(issue(currentRouteNotice(held, revision: 9, appliedRevision: 9)) == nil,
+                    "Replacement snapshots must not present stale failure evidence.")
+        try require(issue(RouteNotice("Saved", display: .processingOff)) == nil,
+                    "A normal processing-off state must not show an exception badge.")
         try require(issue(current, unavailable: true, blocked: true) == nil,
                     "a global block takes precedence over row issues")
         try require(issue(current, rendering: true) == nil, "observed rendering clears the badge")

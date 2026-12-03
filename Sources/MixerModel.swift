@@ -106,12 +106,21 @@ import UniformTypeIdentifiers
     }
 
     func rowIssue(for app: AudioApp) -> MixerRowIssue? {
-        guard app.controllable, appliedRevision == revision else { return nil }
+        guard !closed else { return nil }
+        let notice = routeNotice(for: app)
+        let safetyWarning = notice?.display == .safetyDetail || notice?.safetyEvidence != nil
+        guard appliedRevision == revision || safetyWarning else { return nil }
         return classifyMixerRowIssue(outputUnavailable: isSelectedOutputUnavailable(for: app),
-                                     currentNotice: enabled ? routeNotice(for: app) : nil,
+                                     currentNotice: enabled || !app.controllable || safetyWarning ? notice : nil,
                                      rendering: activeRouteIDs.contains(app.id),
-                                     globallyBlocked: closed || controllerSleeping || needsConsent
-                                         || globalError != nil || permissionNotice != nil)
+                                     globallyBlocked: controllerSleeping || needsConsent
+                                         || globalError != nil || permissionNotice != nil,
+                                     showUnrenderedDetail: !app.controllable || preference(app).customized)
+    }
+
+    var canRetryCurrentRowIssue: Bool {
+        enabled && !closed && !controllerSleeping && !sceneChangePending
+            && appliedRevision == revision && globalError == nil && permissionNotice == nil && !needsConsent
     }
 
     func beginVolumeGesture(for app: AudioApp) -> UUID? {
@@ -358,7 +367,7 @@ import UniformTypeIdentifiers
         if p.customized { preferences[app.id]=p } else { preferences.removeValue(forKey:app.id) }
         if previous.outputUID != p.outputUID {
             activeRouteIDs.remove(app.id)
-            if statuses[app.id]?.display != .safetyDetail {
+            if statuses[app.id]?.display != .safetyDetail && statuses[app.id]?.safetyEvidence == nil {
                 statuses[app.id] = .init(L10n.text("Switching output · playback is not verified"), display: .transition)
             }
         }

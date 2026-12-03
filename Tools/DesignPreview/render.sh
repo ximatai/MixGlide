@@ -43,7 +43,7 @@ if [[ "${1:-}" == --ui-review ]]; then
   exit 0
 fi
 
-if [[ "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --search || "${1:-}" == --activity || "${1:-}" == --review-capture || "${1:-}" == --system-output-capture ]]; then
+if [[ "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --search || "${1:-}" == --activity || "${1:-}" == --review-capture || "${1:-}" == --system-output-capture || "${1:-}" == --issue-review ]]; then
   version="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$host/Info.plist"
   ref="${3:-}"
@@ -73,6 +73,14 @@ extension MixerPanel {
     }
 }
 """.replace("INJECT_SYSTEM_OUTPUT", output_fixture)
+popup_args = ", retry: {}" if "let retry: (() -> Void)?" in panel else ""
+panel += """
+extension MixerPanel {
+    static func previewIssuePopover(detail: String) -> some View {
+        MixerIssuePopover(title: L10n.text("Audio safety warning"), detail: detail RETRY, close: {})
+    }
+}
+""".replace(" RETRY", popup_args)
 scratch = Path(sys.argv[1])
 (scratch / "ProductionPanel.swift").write_text(panel)
 # The earlier baseline may not yet contain a system row. Its panel won't use the fallback view.
@@ -82,6 +90,54 @@ if sys.argv[2]:
     output_source = production(output_view) if check.returncode == 0 else Path(output_view).read_text()
 else:
     output_source = production(output_view)
+if "private var hoverArea" in output_source:
+    output_source += """
+@MainActor private final class PreviewHoverWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isVisible: Bool { true }
+}
+
+extension SystemOutputView {
+    static func verifyPreviewHover() throws {
+        let window = PreviewHoverWindow(contentRect: NSRect(x: 0, y: 0, width: 180, height: 60),
+                                        styleMask: [.titled], backing: .buffered, defer: true)
+        let slider = SystemVolumeControl(frame: NSRect(x: 14, y: 12, width: 124, height: 24))
+        guard let content = window.contentView else { throw NSError(domain: "PreviewWindow", code: 1) }
+        content.addSubview(slider)
+        let token = SystemOutputToken(identity: UUID())
+        slider.update(volume: 0.4, token: token, cancellationRevision: .constant(0), enabled: true) { _, _ in
+            fatalError("Pointer enter or exit must not commit a system volume change.")
+        }
+        slider.updateTrackingAreas()
+        let center = NSPoint(x: 50, y: 22)
+        guard content.hitTest(content.convert(center, to: nil)) === slider,
+              slider.trackingAreas.contains(where: { $0.options.contains(.mouseEnteredAndExited) }),
+              let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: center, modifierFlags: [],
+                                                timestamp: 0, windowNumber: window.windowNumber,
+                                                context: nil, eventNumber: 1, trackingNumber: 0, userData: nil),
+              let exit = NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: [],
+                                               timestamp: 1, windowNumber: window.windowNumber,
+                                               context: nil, eventNumber: 2, trackingNumber: 0, userData: nil)
+        else { throw NSError(domain: "PreviewHoverHitTest", code: 2) }
+        slider.mouseEntered(with: enter)
+        guard slider.layer?.backgroundColor != nil else { throw NSError(domain: "PreviewHoverEnter", code: 3) }
+        slider.mouseExited(with: exit)
+        guard slider.layer?.backgroundColor == nil else { throw NSError(domain: "PreviewHoverExit", code: 4) }
+        slider.update(volume: 0.4, token: token, cancellationRevision: .constant(0), enabled: false) { _, _ in
+            fatalError("Disabled slider must not commit.")
+        }
+        slider.mouseEntered(with: enter)
+        guard slider.layer?.backgroundColor == nil else { throw NSError(domain: "PreviewHoverDisabled", code: 5) }
+        print("PASS: native slider hit target and synthetic NSEvent pointer entry, exit, disabled guard without writes")
+    }
+}
+"""
+else:
+    output_source += """
+extension SystemOutputView {
+    static func verifyPreviewHover() throws { throw NSError(domain: "No native hover in baseline", code: 1) }
+}
+"""
 (scratch / "ProductionSystemOutputView.swift").write_text(output_source)
 scenes = Path("Sources/VolumeScenes.swift").read_text()
 projection, marker, _ = scenes.partition("struct VolumeSceneUndo:")
@@ -114,7 +170,20 @@ EXTRACT
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
-    Sources/Localization.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Sources/ProcessOutputActivity.swift Sources/RouteNotice.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
+    Sources/Localization.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Sources/ProcessOutputActivity.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
+  if [[ "$1" == --issue-review ]]; then
+    "$preview" verify-issue-layout - -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" verify-issue-layout - -AppleLanguages '(en)' -AppleLocale en_US
+    "$preview" verify-native-hover -
+    "$preview" issue-panel-light "$scratch/issue-panel-light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" issue-detail-light "$scratch/issue-detail-light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" issue-panel-dark "$scratch/issue-panel-dark.png" -AppleLanguages '(en)' -AppleLocale en_US
+    "$preview" issue-detail-dark "$scratch/issue-detail-dark.png" -AppleLanguages '(en)' -AppleLocale en_US
+    board="$out/AppMixer-$version-行内异常详情离屏预览.png"
+    "$preview" compose-issue "$board" "$scratch/issue-panel-light.png" "$scratch/issue-detail-light.png" "$scratch/issue-panel-dark.png" "$scratch/issue-detail-dark.png"
+    printf '%s\n' "$board"
+    exit 0
+  fi
   if [[ "$1" == --system-output-capture ]]; then
     capture="$2"
     mkdir -p "$capture"
@@ -177,7 +246,7 @@ EXTRACT
   exit 0
 fi
 if (( $# != 0 )); then
-  printf 'Usage: %s [--production|--scenes|--search|--activity|--ui-review <baseline-commit>|--system-output-review <baseline-commit>]\n' "$0" >&2
+  printf 'Usage: %s [--production|--scenes|--search|--activity|--ui-review <baseline-commit>|--system-output-review <baseline-commit>|--issue-review]\n' "$0" >&2
   exit 2
 fi
 

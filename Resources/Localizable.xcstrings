@@ -3047,6 +3047,40 @@
           }
         }
       }
+    },
+    "Audio safety warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio safety warning"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频安全警告"
+          }
+        }
+      }
+    },
+    "Audio routing status": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio routing status"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频路由状态"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

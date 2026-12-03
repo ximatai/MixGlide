@@ -3,7 +3,7 @@ import Accessibility
 import AppKit
 
 enum MixerRowControl: Hashable {
-    case pin, volume, volumeValue, volumeField, mute, output, issue, retry
+    case pin, volume, volumeValue, volumeField, mute, output, issue
 }
 
 enum MixerPanelFocus: Hashable {
@@ -221,7 +221,6 @@ struct MixerVolumeDraft {
         let rows = rows
         let activeAudioStreamIDs = activeAudioStreamIDs
         let keyboardSelection = rowNavigationFocused ? (rows.first { $0.id == selectedAppID } ?? rows.first)?.id : nil
-        let notices = rows.compactMap { model.inlineNotice(for: $0) }
         let validationHeight = volumeDraft?.invalid == true ? 20 : 0
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -263,7 +262,7 @@ struct MixerVolumeDraft {
                         }
                     }
                 }
-                .frame(height: min(420, CGFloat(rows.count * 47 + notices.count * 52 + validationHeight)))
+                .frame(height: min(420, CGFloat(rows.count * 47 + validationHeight)))
             }
         }
         .padding(10)
@@ -295,6 +294,7 @@ struct MixerVolumeDraft {
             }
             .buttonStyle(.borderless)
             .disabled(query.isEmpty)
+            .mixerHover(enabled: !query.isEmpty)
             .focused($focusedControl, equals: .clearSearch)
             .accessibilityLabel(L10n.text("Clear Search"))
             .help(L10n.text("Clear Search"))
@@ -350,7 +350,6 @@ struct MixerVolumeDraft {
         switch control {
         case .volumeField: return .row(id, .volumeValue)
         case .issue where model.rowIssue(for: app) == nil: return .row(id, .output)
-        case .retry where !model.enabled || model.inlineNotice(for: app) == nil: return .row(id, .output)
         default: return .row(id, control)
         }
     }
@@ -386,6 +385,8 @@ struct MixerVolumeDraft {
                     .frame(minWidth: 24, minHeight: 22)
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .mixerHover()
             .focused($focusedControl, equals: .actions)
             .accessibilityLabel(L10n.text("AppMixer Actions"))
             .help(L10n.text("AppMixer Actions"))
@@ -701,6 +702,7 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
                 .accessibilityLabel(L10n.text("Volume for %@", app.name))
                 .accessibilityValue(preference.muted ? L10n.text("%@ when unmuted", percent) : percent)
                 .disabled(!app.controllable)
+                .mixerHover(enabled: app.controllable, strength: .slider)
 
                 volumeValue(percent)
 
@@ -713,6 +715,7 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
                 .buttonStyle(.borderless)
                 .focused(focusedControl, equals: .row(app.id, .mute))
                 .disabled(!app.controllable)
+                .mixerHover(enabled: app.controllable)
                 .accessibilityLabel(preference.muted ? L10n.text("Unmute %@", app.name) : L10n.text("Mute %@", app.name))
                 .help(preference.muted ? L10n.text("Unmute and restore %@", percent) : L10n.text("Mute"))
 
@@ -725,23 +728,7 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
                     .foregroundStyle(.secondary)
                     .padding(.leading, compact ? 58 : 64)
             }
-            if let notice = model.inlineNotice(for: app, issue: issue) {
-                HStack(alignment: .top, spacing: 6) {
-                    Text(notice)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if model.enabled && app.controllable {
-                        Button(L10n.text("Retry")) { model.retry() }
-                            .font(.caption2)
-                            .buttonStyle(.borderless)
-                            .focused(focusedControl, equals: .row(app.id, .retry))
-                    }
-                }
-                .padding(.leading, compact ? 58 : 64)
-            }
         }
-        // A wrapped notice must fit the controls' width and never shift their columns.
         .frame(width: compact ? 489 : 589, alignment: .leading)
         .padding(.horizontal, compact ? 5 : 8)
         .padding(.vertical, 9)
@@ -871,6 +858,7 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .mixerHover()
                 .focused(focusedControl, equals: volumeValueFocus)
                 .onAppear {
                     guard restoreVolumeValueFocus else { return }
@@ -922,6 +910,7 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
         .buttonStyle(.borderless)
         .focused(focusedControl, equals: .row(app.id, .pin))
         .disabled(!app.controllable)
+        .mixerHover(enabled: app.controllable)
         .accessibilityLabel(title)
         .accessibilityValue(pinned ? L10n.text("Pinned") : L10n.text("Not pinned"))
         .help(title)
@@ -935,13 +924,14 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
                     issueOpenedFromKeyboardFocus = focusedControl.wrappedValue == issueFocus
                     issuePresented = true
                 } label: {
-                    Image(systemName: "exclamationmark.circle")
+                    Image(systemName: issueSymbol(issue))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.primary)
                         .frame(width: 24, height: 26)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .mixerHover()
                 .focused(focusedControl, equals: issueFocus)
                 .accessibilityLabel(L10n.text("Show details for %1$@: %2$@", app.name, summary))
                 .help(summary)
@@ -954,7 +944,8 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
         .frame(width: 24, height: 26)
         .popover(isPresented: issuePresentation, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
             if let issue {
-                MixerIssuePopover(title: issueSummary(issue), detail: issueDetail(issue)) {
+                MixerIssuePopover(title: issueSummary(issue), detail: issueDetail(issue),
+                                  guidance: issueGuidance(issue), retry: retryAction(for: issue)) {
                     dismissIssue(issueStillExists: model.rowIssue(for: app) != nil)
                 }
             }
@@ -981,8 +972,8 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
         issuePresented = false
         issueOpenedFromKeyboardFocus = false
         if hadIssueFocus, !model.needsConsent {
-            let fallback = issueFallbackFocus
-            focusedControl.wrappedValue = issueStillExists && fallback != .actions ? issueFocus : fallback
+            let rowStillExists = model.apps.contains { $0.id == app.id }
+            focusedControl.wrappedValue = issueStillExists && rowStillExists ? issueFocus : issueFallbackFocus
         }
     }
 
@@ -990,6 +981,37 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
         switch issue {
         case .outputUnavailable: L10n.text("Output unavailable")
         case .routingFailed: L10n.text("Audio routing failed")
+        case .safetyWarning: L10n.text("Audio safety warning")
+        case .status: L10n.text("Audio routing status")
+        }
+    }
+
+    private func issueSymbol(_ issue: MixerRowIssue) -> String {
+        if case .status = issue { return "info.circle" }
+        return "exclamationmark.circle"
+    }
+
+    private func issueGuidance(_ issue: MixerRowIssue) -> String? {
+        guard case .outputUnavailable = issue else { return nil }
+        return L10n.text("Check the device or choose an output from this app’s output menu.")
+    }
+
+    private func canRetryIssue(_ issue: MixerRowIssue) -> Bool {
+        switch issue {
+        case .routingFailed, .safetyWarning:
+            app.controllable && model.canRetryCurrentRowIssue
+        case .outputUnavailable, .status:
+            false
+        }
+    }
+
+    private func retryAction(for issue: MixerRowIssue) -> (() -> Void)? {
+        guard canRetryIssue(issue) else { return nil }
+        return {
+            guard model.apps.contains(where: { $0.id == app.id && $0.controllable }),
+                  model.rowIssue(for: app) == issue, canRetryIssue(issue) else { return }
+            model.retry()
+            dismissIssue(issueStillExists: model.rowIssue(for: app) != nil)
         }
     }
 
@@ -1000,7 +1022,7 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
                 return L10n.text("%@ is not in AppMixer’s current output list. AppMixer requested source mute.", outputLabel)
             }
             return L10n.text("%@ is not in AppMixer’s current output list.", outputLabel)
-        case let .routingFailed(detail):
+        case let .routingFailed(detail), let .safetyWarning(detail), let .status(detail):
             return detail
         }
     }
@@ -1073,6 +1095,7 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
                 .accessibilityHidden(true)
         }
         .disabled(!app.controllable)
+        .mixerHover(enabled: app.controllable)
         .accessibilityLabel(L10n.text("Output for %@", app.name))
         .accessibilityValue(explanation)
         .help(explanation)
@@ -1106,8 +1129,19 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
 private struct MixerIssuePopover: View {
     let title: String
     let detail: String
+    let guidance: String?
+    let retry: (() -> Void)?
     let close: () -> Void
     @FocusState private var closeFocused: Bool
+
+    init(title: String, detail: String, guidance: String? = nil, retry: (() -> Void)? = nil,
+         close: @escaping () -> Void) {
+        self.title = title
+        self.detail = detail
+        self.guidance = guidance
+        self.retry = retry
+        self.close = close
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1124,7 +1158,12 @@ private struct MixerIssuePopover: View {
                 Spacer()
                 Button(L10n.text("Close"), action: close)
                     .keyboardShortcut(.cancelAction)
+                    .mixerHover()
                     .focused($closeFocused)
+                if let retry {
+                    Button(L10n.text("Retry"), action: retry)
+                        .mixerHover()
+                }
             }
         }
         .padding(16)
@@ -1135,32 +1174,9 @@ private struct MixerIssuePopover: View {
     private var message: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(detail)
-            Text(L10n.text("Check the device or choose an output from this app’s output menu."))
+            if let guidance { Text(guidance) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private extension MixerModel {
-    func inlineNotice(for app: AudioApp) -> String? {
-        inlineNotice(for: app, issue: rowIssue(for: app))
-    }
-
-    func inlineNotice(for app: AudioApp, issue: MixerRowIssue?) -> String? {
-        guard let status = routeNotice(for: app) else { return nil }
-        if let warning = status.safetyMessage { return warning }
-        if !app.controllable { return status.message }
-        guard preference(app).customized, !activeRouteIDs.contains(app.id) else { return nil }
-        // Only a routing failure moves the route's full message into the popover.
-        if case .routingFailed = issue { return nil }
-        switch status.display {
-        case .transition: return nil
-        case .inventoryUnknown where globalError != nil: return nil
-        case .processingOff where globalError == nil && permissionNotice == .appDeclined: return nil
-        case .waitingForApp where !app.active: return nil
-        case .missingOutputHeld where isSelectedOutputUnavailable(for: app): return nil
-        default: return status.message
-        }
     }
 }
 

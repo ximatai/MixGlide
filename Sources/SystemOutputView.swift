@@ -95,6 +95,7 @@ import SwiftUI
         }
         .menuStyle(.borderlessButton)
         .controlSize(.small)
+        .mixerHover(enabled: controlsEnabled && state.canSelectOutput && !state.switchPending)
         .disabled(!controlsEnabled || !state.canSelectOutput || state.switchPending)
         .accessibilityLabel(L10n.text("Choose system output"))
         .accessibilityValue(deviceName)
@@ -119,6 +120,7 @@ import SwiftUI
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .mixerHover(enabled: enabled && muted != nil && token != nil)
         .disabled(!enabled || muted == nil || token == nil)
         .accessibilityLabel(label)
         .help(label)
@@ -156,12 +158,15 @@ private struct SystemVolumeSlider: NSViewRepresentable {
 
     static func dismantleNSView(_ slider: SystemVolumeControl, coordinator: ()) {
         slider.cancelInput()
+        slider.clearHover()
         slider.submit = nil
     }
 }
 
 private final class SystemVolumeControl: NSSlider {
     private static let volumeStep = 0.05
+    private var hoverArea: NSTrackingArea?
+    private var hovering = false
     private var deviceToken: SystemOutputToken?
     private var reportedVolume: Double = 0
     private var cancellationRevision: UInt = 0
@@ -177,6 +182,47 @@ private final class SystemVolumeControl: NSSlider {
             && window?.isKeyWindow == true && window?.isVisible == true
     }
 
+    override func updateTrackingAreas() {
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        super.updateTrackingAreas()
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovering = canInteract
+        redrawHover()
+        super.mouseEntered(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        clearHover()
+        super.mouseExited(with: event)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        redrawHover()
+    }
+
+    func clearHover() {
+        hovering = false
+        redrawHover()
+    }
+
+    private func redrawHover() {
+        if !hovering || !canInteract {
+            layer?.backgroundColor = nil
+            return
+        }
+        wantsLayer = true
+        layer?.cornerRadius = 5
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        layer?.backgroundColor = NSColor(white: dark ? 1 : 0, alpha: MixerHoverStrength.slider.opacity).cgColor
+    }
+
     func update(volume: Double, token: SystemOutputToken?, cancellationRevision: Binding<UInt>, enabled: Bool,
                 submit: @escaping SystemVolumeSubmit) {
         let revision = cancellationRevision.wrappedValue
@@ -189,6 +235,7 @@ private final class SystemVolumeControl: NSSlider {
         liveCancellationRevision = cancellationRevision
         self.submit = submit
         isEnabled = enabled && token != nil
+        if !canInteract { clearHover() }
         if !trackingMouse { doubleValue = reportedVolume }
     }
 
