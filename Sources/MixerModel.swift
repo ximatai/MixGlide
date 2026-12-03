@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 @MainActor final class MixerModel: ObservableObject {
     @Published private(set) var apps: [AudioApp] = []
+    @Published private(set) var processOutputActivity: ProcessOutputActivity?
     @Published private(set) var devices: [OutputDevice] = []
     @Published private(set) var outputInventoryKnown = false
     @Published private(set) var preferences: [String: Preference] = [:]
@@ -20,6 +21,7 @@ import UniformTypeIdentifiers
     private var draining = false
     @Published private var revision: UInt64 = 0
     private var appliedSequence:UInt64=0
+    private var activityFeed = ProcessOutputActivityFeed(startedAt: .now)
     @Published private var appliedRevision: UInt64?
     @Published private var controllerSleeping = false
     @Published private var hasUnverifiedAudioStart = false
@@ -68,10 +70,10 @@ import UniformTypeIdentifiers
         refreshVisibleApps()
         let center=NSWorkspace.shared.notificationCenter
         observers.append(center.addObserver(forName:NSWorkspace.willSleepNotification,object:nil,queue:.main) { [weak self] _ in
-            Task { @MainActor in guard let self,!self.closed else { return }; await self.controller.setSleeping(true) }
+            Task { @MainActor in await self?.updateSleepState(true) }
         })
         observers.append(center.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main) { [weak self] _ in
-            Task { @MainActor in guard let self,!self.closed else { return }; await self.controller.setSleeping(false) }
+            Task { @MainActor in await self?.updateSleepState(false) }
         })
         Task { [weak self] in
             guard let self else { return }
@@ -496,8 +498,20 @@ import UniformTypeIdentifiers
                                     revision: revision, scan: work.scan, retry: work.retry)
         }
     }
+    private func updateSleepState(_ sleeping: Bool) async {
+        guard !closed else { return }
+        activityFeed.setSleeping(sleeping, at: .now)
+        if processOutputActivity != nil { processOutputActivity = nil }
+        await controller.setSleeping(sleeping)
+    }
+
     private func apply(_ snapshot:AudioSnapshot) {
-        guard !closed,snapshot.revision==revision,snapshot.sequence>appliedSequence else { return }
+        guard !closed else { return }
+        // The process scan is independent of the routing revision. Sequence still
+        // prevents an older scan from overwriting a newer observation or failure.
+        activityFeed.accept(snapshot.processOutputActivity, sequence: snapshot.sequence)
+        if processOutputActivity != activityFeed.latest { processOutputActivity = activityFeed.latest }
+        guard snapshot.revision==revision,snapshot.sequence>appliedSequence else { return }
         appliedSequence=snapshot.sequence
         if appliedRevision != snapshot.revision { appliedRevision = snapshot.revision }
         if controllerSleeping != snapshot.sleeping { controllerSleeping = snapshot.sleeping }

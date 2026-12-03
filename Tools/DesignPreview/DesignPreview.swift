@@ -66,6 +66,7 @@ struct Preference {
     }
 
     #if PRODUCTION_PANEL
+    var processOutputActivity: ProcessOutputActivity?
     let outputInventoryKnown = true
 
     var statuses: [String: RouteNotice] {
@@ -277,8 +278,12 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         #endif
         let width: CGFloat = dark ? 520 : 680
         #if PRODUCTION_PANEL
+        let showingActivity = args[1].hasPrefix("activity-")
+        if showingActivity {
+            model.processOutputActivity = ProcessOutputActivity(apps: model.apps, observedAt: .now)
+        }
         let search: String? = args[1].hasPrefix("search-") ? (dark ? "no-match" : "Safari") : nil
-        let draft = dark && search == nil ? MixerVolumeDraft(appID: "safari", openingFocus: nil, text: "37") : nil
+        let draft = dark && search == nil && !showingActivity ? MixerVolumeDraft(appID: "safari", openingFocus: nil, text: "37") : nil
         let panel = MixerPanel(previewModel: model, width: width, draft: draft, search: search)
         #else
         let panel = args[1].hasPrefix("prior-") ? AnyView(ProposedMixerPanel(model: model, proposedWidth: width))
@@ -297,7 +302,8 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
     private static func board(_ images: [NSImage], mode: String) -> some View {
         let scenes = mode == "compose-scenes"
         let search = mode == "compose-search"
-        let title = scenes ? "音量场景" : search ? "查找 App" : "Compact"
+        let activity = mode == "compose-activity"
+        let title = scenes ? "音量场景" : search ? "查找 App" : activity ? "音频流活跃" : "Compact"
         return VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 7) {
                 Text("AppMixer · \(title)")
@@ -314,6 +320,9 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             } else if search {
                 card("\(previewVersion) · 匹配结果", detail: "简体中文 · 浅色", image: images[0], headline: true)
                 card("\(previewVersion) · 无匹配", detail: "English · 深色", image: images[1], headline: true)
+            } else if activity {
+                card("\(previewVersion) · 行内音频流活动", detail: "简体中文 · 浅色", image: images[0], headline: true)
+                card("\(previewVersion) · 行内音频流活动", detail: "English · 深色", image: images[1], headline: true)
             } else {
                 card("\(previewVersion) · 生产面板", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: true)
                 card("\(previewVersion) · 生产面板", detail: "English · 深色 · 520 pt · 未提交草稿", image: images[1], headline: true)

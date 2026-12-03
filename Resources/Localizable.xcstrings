@@ -37,38 +37,20 @@
         }
       }
     },
-    "%@, idle": {
-      "comment": "Accessibility label for a source app. %@ is the app name.",
+    "%@, audio stream active": {
+      "comment": "Accessibility label for a source app with fresh process output activity. %@ is the app name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@, idle"
+            "value": "%@, audio stream active"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@，当前闲置"
-          }
-        }
-      }
-    },
-    "%@, output active": {
-      "comment": "Accessibility label for a source app. %@ is the app name. Output IO activity does not imply audible playback.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@, output active"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@，音频输出活跃"
+            "value": "%@，音频流活跃"
           }
         }
       }
@@ -86,6 +68,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "应用播放音频时会出现在这里。"
+          }
+        }
+      }
+    },
+    "Audio stream active: the app’s audio process reports output activity.": {
+      "comment": "Tooltip for a fresh process output activity indicator.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio stream active: the app’s audio process reports output activity."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频流活跃：检测到此 App 的音频进程有输出活动。"
           }
         }
       }

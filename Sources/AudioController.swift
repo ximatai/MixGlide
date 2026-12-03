@@ -8,6 +8,7 @@ struct AudioSnapshot: Sendable {
     var devices: [OutputDevice]
     var outputInventoryKnown: Bool
     var sleeping: Bool
+    var processOutputActivity: ProcessOutputActivity?
     var hasUnverifiedAudioStart: Bool
     var defaultID: AudioObjectID
     var statuses: [String: RouteNotice]
@@ -32,6 +33,7 @@ actor AudioController {
 
     private var apps:[AudioApp]=[]
     private var discoveredApps:[AudioApp]=[]
+    private var processOutputActivity: ProcessOutputActivity?
     private var ownerCache:[AudioObjectID:CachedProcessOwner]=[:]
     private var devices:[OutputDevice]=[]
     private var preferences:[String:Preference]=[:]
@@ -154,6 +156,7 @@ actor AudioController {
     func setSleeping(_ value:Bool) {
         guard !closed else { return }; sleeping=value; activeRouteIDs.removeAll()
         if value {
+            processOutputActivity = nil
             for (id,s) in sessions {
                 do { try s.hold(); statuses[id] = .init(L10n.text("Sleeping · source mute requested")) }
                 catch { fail(id,error) }
@@ -175,6 +178,7 @@ actor AudioController {
         let snapshot = AudioSnapshot(revision: revision, sequence: sequence,
                                      apps: includeInactiveDiscovery(apps, discovered: discoveredApps),
                                      devices: devices, outputInventoryKnown: outputInventoryKnown, sleeping: sleeping,
+                                     processOutputActivity: processOutputActivity,
                                      hasUnverifiedAudioStart: hasUnverifiedAudioStart, defaultID: defaultID, statuses: statuses,
                                      activeRouteIDs: activeRouteIDs, error: fatalError ?? globalError,
                                      routeStateUncertain: uncertain)
@@ -186,13 +190,16 @@ actor AudioController {
             devices=try HAL.devices(); defaultID=HAL.defaultOutput(); globalError=nil
             outputInventoryKnown = true
             var observedObjects: Set<AudioObjectID> = []
+            let observationBegan = ContinuousClock.now
             let discovered=try HAL.apps(cache:&ownerCache, liveObjects:&observedObjects)
+            processOutputActivity = sleeping ? nil : ProcessOutputActivity(apps: discovered, observedAt: observationBegan)
             discoveredApps = discovered
             liveObjects = observedObjects
             topologyKnown = true
             refreshRoutingRows()
             reconcile()
         } catch {
+            processOutputActivity = nil
             topologyKnown = false
             discoveredApps = []
             liveObjects = nil

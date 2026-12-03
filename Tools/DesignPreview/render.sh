@@ -21,7 +21,7 @@ cat > "$host/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 
-if [[ "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --search ]]; then
+if [[ "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --search || "${1:-}" == --activity ]]; then
   version="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$host/Info.plist"
   python3 - "$scratch" <<'EXTRACT'
@@ -63,7 +63,7 @@ EXTRACT
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
-    Sources/Localization.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Sources/RouteNotice.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
+    Sources/Localization.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Sources/ProcessOutputActivity.swift Sources/RouteNotice.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
   if [[ "$1" == --scenes ]]; then
     "$preview" scene-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" scene-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
@@ -80,6 +80,14 @@ EXTRACT
     printf '%s\n' "$board"
     exit 0
   fi
+  if [[ "$1" == --activity ]]; then
+    "$preview" activity-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" activity-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
+    board="$out/AppMixer-$version-音频流活动离屏预览.png"
+    "$preview" compose-activity "$board" "$scratch/light.png" "$scratch/dark.png"
+    printf '%s\n' "$board"
+    exit 0
+  fi
   "$preview" production-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
   "$preview" production-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
   board="$out/AppMixer-$version-生产面板离屏预览.png"
@@ -88,7 +96,7 @@ EXTRACT
   exit 0
 fi
 if (( $# != 0 )); then
-  printf 'Usage: %s [--production|--scenes|--search]\n' "$0" >&2
+  printf 'Usage: %s [--production|--scenes|--search|--activity]\n' "$0" >&2
   exit 2
 fi
 

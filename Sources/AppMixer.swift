@@ -46,6 +46,8 @@ struct MixerVolumeDraft {
     @State private var searchQuery: String?
     @State private var searchReturnFocus: MixerPanelFocus?
     @State private var panelWindow = MixerPanelWindowReference()
+    @State private var activityPanelVisible = false
+    @State private var expiredActivityDeadline: ContinuousClock.Instant?
     @FocusState private var focusedControl: MixerPanelFocus?
 
     private var availableRows: [AudioApp] { dragRows ?? model.apps }
@@ -64,10 +66,14 @@ struct MixerVolumeDraft {
         keyboardPanel
         .defaultFocus($focusedControl, .navigation)
         .onExitCommand(perform: searchExitAction)
+        .task(id: activityDeadline) { [deadline = activityDeadline] in
+            if let deadline { await expireActivity(at: deadline) }
+        }
+        .onAppear { activityPanelVisible = true }
         .onDisappear {
             selectedAppID = nil
             focusedIssueRowID = nil
-            clearPanelInput()
+            panelDidClose()
         }
         .onChange(of: model.needsConsent) { _, presenting in
             if presenting { clearPanelInput() }
@@ -86,12 +92,41 @@ struct MixerVolumeDraft {
             Text(L10n.text("This undo made no changes. Every app changed by the scene must be safe to restore."))
         }
         .background {
-            MixerWindowDeactivationObserver(windowReference: panelWindow, onDeactivate: cancelVolumeInput,
-                                           onClose: clearPanelInput)
+            MixerWindowDeactivationObserver(windowReference: panelWindow,
+                                           onActivate: { activityPanelVisible = true },
+                                           onDeactivate: cancelVolumeInput, onClose: panelDidClose)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
         .background { panelShortcuts }
+    }
+
+    private var activityDeadline: ContinuousClock.Instant? {
+        activityPanelVisible ? model.processOutputActivity?.expiresAt : nil
+    }
+
+    private var activeAudioStreamIDs: Set<AudioApp.ID> {
+        guard let activity = model.processOutputActivity,
+              activity.expiresAt != expiredActivityDeadline else { return [] }
+        return activity.currentAppIDs(at: ContinuousClock().now)
+    }
+
+    private func expireActivity(at deadline: ContinuousClock.Instant) async {
+        let clock = ContinuousClock()
+        if clock.now < deadline {
+            do {
+                try await clock.sleep(until: deadline, tolerance: .zero)
+            } catch {
+                return
+            }
+        }
+        guard !Task.isCancelled, activityDeadline == deadline else { return }
+        expiredActivityDeadline = deadline
+    }
+
+    private func panelDidClose() {
+        activityPanelVisible = false
+        clearPanelInput()
     }
 
     private var keyboardPanel: some View {
@@ -163,6 +198,7 @@ struct MixerVolumeDraft {
 
     private func panelContent(compact: Bool, proxy: ScrollViewProxy) -> some View {
         let rows = rows
+        let activeAudioStreamIDs = activeAudioStreamIDs
         let keyboardSelection = rowNavigationFocused ? (rows.first { $0.id == selectedAppID } ?? rows.first)?.id : nil
         let notices = rows.compactMap { model.inlineNotice(for: $0) }
         let validationHeight = volumeDraft?.invalid == true ? 20 : 0
@@ -188,6 +224,7 @@ struct MixerVolumeDraft {
                     VStack(spacing: 0) {
                         ForEach(rows) { app in
                             AppRow(model: model, app: app, compact: compact,
+                                   audioStreamActive: activeAudioStreamIDs.contains(app.id),
                                    keyboardSelected: keyboardSelection == app.id, focusedControl: $focusedControl,
                                    volumeDraft: $volumeDraft, dragRowsFrozen: dragRows != nil,
                                    onTogglePin: { togglePin(for: app, using: proxy) },
@@ -515,30 +552,35 @@ struct MixerVolumeDraft {
 
 private struct MixerWindowDeactivationObserver: NSViewRepresentable {
     let windowReference: MixerPanelWindowReference
+    let onActivate: () -> Void
     let onDeactivate: () -> Void
     let onClose: () -> Void
 
     func makeNSView(context: Context) -> ObserverView {
         let view = ObserverView()
         view.windowReference = windowReference
+        view.onActivate = onActivate
         view.onDeactivate = onDeactivate
         view.onClose = onClose
         return view
     }
 
     func updateNSView(_ view: ObserverView, context: Context) {
+        view.onActivate = onActivate
         view.onDeactivate = onDeactivate
         view.onClose = onClose
     }
 
     static func dismantleNSView(_ view: ObserverView, coordinator: ()) {
         view.stopObserving()
+        view.onActivate = nil
         view.onDeactivate = nil
         view.onClose = nil
     }
 
     final class ObserverView: NSView {
         var windowReference: MixerPanelWindowReference?
+        var onActivate: (() -> Void)?
         var onDeactivate: (() -> Void)?
         var onClose: (() -> Void)?
         private weak var observedWindow: NSWindow?
@@ -551,6 +593,8 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
             observedWindow = window
             windowReference?.window = window
             let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(windowActivated),
+                               name: NSWindow.didBecomeKeyNotification, object: window)
             center.addObserver(self, selector: #selector(windowDeactivated),
                                name: NSWindow.didResignKeyNotification, object: window)
             center.addObserver(self, selector: #selector(windowDeactivated),
@@ -559,10 +603,16 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
 
         func stopObserving() {
             let center = NotificationCenter.default
+            center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: observedWindow)
             center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: observedWindow)
             center.removeObserver(self, name: NSWindow.willCloseNotification, object: observedWindow)
             if windowReference?.window === observedWindow { windowReference?.window = nil }
             observedWindow = nil
+        }
+
+        @objc private func windowActivated(_ notification: Notification) {
+            guard let observedWindow, notification.object as? NSWindow === observedWindow else { return }
+            onActivate?()
         }
 
         @objc private func windowDeactivated(_ notification: Notification) {
@@ -586,6 +636,7 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
     @ObservedObject var model: MixerModel
     let app: AudioApp
     let compact: Bool
+    let audioStreamActive: Bool
     let keyboardSelected: Bool
     let focusedControl: FocusState<MixerPanelFocus?>.Binding
     @Binding var volumeDraft: MixerVolumeDraft?
@@ -609,22 +660,14 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: compact ? 4 : 7) {
                 pinButton
-                Group {
-                    if let url = app.url {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
-                    } else {
-                        Image(systemName: "app").resizable()
-                    }
-                }
-                .frame(width: 22, height: 22)
-                .accessibilityHidden(true)
+                appIcon
 
                 Text(app.name)
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                     .frame(width: compact ? 54 : 104, alignment: .leading)
                     .help(app.name)
-                    .accessibilityLabel(app.active ? L10n.text("%@, output active", app.name) : L10n.text("%@, idle", app.name))
+                    .accessibilityLabel(audioStreamActive ? L10n.text("%@, audio stream active", app.name) : app.name)
 
                 Slider(value: Binding(get: { self.preference.volume }, set: updateSliderVolume),
                        in: 0...100, step: 1, onEditingChanged: sliderEditingChanged)
@@ -733,6 +776,29 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
         } else {
             model.setVolume(for: app, to: value)
         }
+    }
+
+    private var appIcon: some View {
+        Group {
+            if let url = app.url {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
+            } else {
+                Image(systemName: "app").resizable()
+            }
+        }
+        .frame(width: 22, height: 22)
+        .overlay(alignment: .bottomTrailing) {
+            if audioStreamActive {
+                Image(systemName: "waveform")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 13, height: 13)
+                    .background(Color(nsColor: .windowBackgroundColor), in: Circle())
+                    .overlay(Circle().strokeBorder(.primary.opacity(0.25), lineWidth: 1))
+                    .help(L10n.text("Audio stream active: the app’s audio process reports output activity."))
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     private var volumeValueFocus: MixerPanelFocus { .row(app.id, .volumeValue) }

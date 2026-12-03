@@ -6,7 +6,7 @@ sdk="$(xcrun --sdk macosx --show-sdk-path)"
 test_dir="$(mktemp -d "${TMPDIR:-/tmp}/appmixer-tests.XXXXXX")"
 trap 'rm -rf "$test_dir"' EXIT
 
-swift_sources=(Sources/AudioCore.swift Sources/RouteNotice.swift Sources/PinnedOrder.swift Sources/VolumeEditing.swift Sources/VolumeScenes.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Tests/RouteAndDSPChecks.swift)
+swift_sources=(Sources/AudioCore.swift Sources/RouteNotice.swift Sources/PinnedOrder.swift Sources/VolumeEditing.swift Sources/VolumeScenes.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Sources/ProcessOutputActivity.swift Tests/RouteAndDSPChecks.swift)
 if [[ -f Sources/Localization.swift ]]; then
     swift_sources+=(Sources/Localization.swift)
 fi

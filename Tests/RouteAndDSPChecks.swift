@@ -15,6 +15,7 @@ enum RouteAndDSPChecks {
         try checkIssuePresentation()
         try checkVolumePercentInput()
         try checkPanelSearch()
+        try checkProcessOutputActivity()
         try checkAudioChangeHistory()
         try checkUndoOutputSafety()
         try checkVolumeSceneStorage()
@@ -85,6 +86,44 @@ enum RouteAndDSPChecks {
         try require(matches("EXAMPLE.CHAT") == [rows[0].id], "An ID substring disambiguates identical display names.")
         try require(matches("other-music").isEmpty, "An unrelated query must not produce a result.")
         print("PASS: panel search matches visible names and IDs without sorting or collapsing rows")
+    }
+
+    private static func checkProcessOutputActivity() throws {
+        let now = ContinuousClock.now
+        let grouped = AudioApp(id: "test.group", name: "Browser", url: nil, processes: [1, 2],
+                               active: true, sourceDevices: [])
+        let inputOnly = AudioApp(id: "test.input", name: "Input", url: nil, processes: [3],
+                                 active: false, sourceDevices: [])
+        let unknown = AudioApp(id: "test.unresolved.4", name: "Unknown owner", url: nil, processes: [4],
+                               active: true, sourceDevices: [])
+        let idle = AudioApp(id: "test.pinned", name: "Offline favorite", url: nil, processes: [],
+                            active: false, sourceDevices: [])
+        try require(ProcessOutputActivity(apps: [inputOnly, unknown, idle], observedAt: now) == nil,
+                    "An input-only client, unresolved owner and offline pin provide no output evidence.")
+        let observed = ProcessOutputActivity(apps: [grouped, inputOnly, unknown, idle], observedAt: now)
+        try require(observed?.currentAppIDs(at: now) == [grouped.id],
+                    "Several processes attributed to one active app produce one badge, even without a known device.")
+        try require(observed?.currentAppIDs(at: now.advanced(by: .milliseconds(2999))) == [grouped.id]
+                    && observed?.currentAppIDs(at: now.advanced(by: .seconds(3))).isEmpty == true,
+                    "A scan expires at its deadline without requiring another controller response.")
+
+        var feed = ProcessOutputActivityFeed(startedAt: now)
+        feed.accept(observed, sequence: 1)
+        try require(feed.latest == observed, "A positive scan is visible without an applied routing revision.")
+        feed.accept(nil, sequence: 3)
+        feed.accept(observed, sequence: 2)
+        try require(feed.latest == nil, "A scan failure clears evidence and a delayed success cannot resurrect it.")
+        feed.setSleeping(true, at: now.advanced(by: .seconds(1)))
+        feed.accept(observed, sequence: 4)
+        try require(feed.latest == nil, "Sleep suppresses delayed positive evidence.")
+        let wake = now.advanced(by: .seconds(2))
+        feed.setSleeping(false, at: wake)
+        feed.accept(observed, sequence: 5)
+        try require(feed.latest == nil, "Wake rejects observations gathered before waking.")
+        let afterWake = ProcessOutputActivity(apps: [grouped], observedAt: wake)
+        feed.accept(afterWake, sequence: 6)
+        try require(feed.latest == afterWake, "A fresh output scan can restore the stream badge after waking.")
+        print("PASS: source output evidence grouping, expiration, unknown scan, ordering and sleep/wake")
     }
 
     private static func checkAudioChangeHistory() throws {
