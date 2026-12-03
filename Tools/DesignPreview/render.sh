@@ -9,19 +9,19 @@ trap 'rm -rf "$scratch"' EXIT
 host="$scratch/DesignPreview.app/Contents"
 mkdir -p "$host/MacOS" "$host/Resources"
 
+git show 09b588c:Sources/AppMixer.swift > "$scratch/BaselineAppMixer.swift"
+git show 09b588c:Resources/Localizable.xcstrings > "$scratch/BaselineLocalizable.xcstrings"
 python3 - "$scratch" <<'PY'
 import json
 from pathlib import Path
 import sys
 
-source = Path("Sources/AppMixer.swift").read_text()
+scratch = Path(sys.argv[1])
+source = (scratch / "BaselineAppMixer.swift").read_text()
 original, marker, _ = source.partition("@MainActor final class AppDelegate")
 assert marker, "Cannot locate the production panel boundary"
-scratch = Path(sys.argv[1])
-(scratch / "ProductionPanel.swift").write_text(original)
 
-# The fixture only supplies UI data. This intentionally fails if the source shape
-# changes so the comparison cannot silently fall back to a recreated baseline.
+# Reproduce the 09b588c offscreen variant with the pin at the end of the name.
 start = original.index('            Text("AppMixer")')
 boundary = original.index("            if let error", start)
 title, menu = original[start:boundary].split("                .contextMenu {\n", 1)
@@ -82,12 +82,68 @@ variant = variant.replace("""        guard preference.customized, !model.activeR
 variant = variant.replace(""".frame(height: min(420, CGFloat(rows.count * 44 + rows.filter {
                     !$0.controllable || (model.preference($0).customized && !model.activeRouteIDs.contains($0.id))
                 }.count * 52)))""", ".frame(height: min(420, CGFloat(rows.count * 45)))", 1)
-(scratch / "ProposedPanel.swift").write_text(variant)
+(scratch / "PriorPanel.swift").write_text(variant)
 
-catalog = json.loads(Path("Resources/Localizable.xcstrings").read_text())
+# Derive the approved row-leading button without touching the baseline or product source.
+candidate = variant.replace("ProposedMixerPanel", "LeadingPinMixerPanel").replace("ProposedAppRow", "LeadingPinAppRow")
+candidate = candidate.replace("            HStack(spacing: compact ? 7 : 8) {", "            HStack(spacing: compact ? 5 : 7) {", 1)
+candidate = candidate.replace("""                Group {
+                    if let url = app.url""", """                PreviewPinButton(model: model, app: app)
+                Group {
+                    if let url = app.url""", 1)
+lo = candidate.index("                HStack(spacing: 3) {")
+hi = candidate.index("                Slider(", lo)
+candidate = candidate[:lo] + """                Text(app.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .frame(width: compact ? 68 : 104, alignment: .leading)
+                    .help(app.name)
+                    .accessibilityLabel(app.active ? L10n.text("%@, output active", app.name) : L10n.text("%@, idle", app.name))
+
+""" + candidate[hi:]
+candidate = candidate.replace(".frame(width: 48, alignment: .trailing)", ".frame(width: compact ? 42 : 48, alignment: .trailing)", 1)
+candidate = candidate.replace(".frame(width: 20, height: 25)", """.font(.system(size: 11))
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())""", 1)
+candidate = candidate.replace("""            HStack(spacing: 4) {
+                if missing {
+                    Text(L10n.text("Offline")).fixedSize()
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(output).lineLimit(1).truncationMode(.tail)
+                }
+            }
+            .font(.system(size: 12))
+            .frame(maxWidth: compact ? 71 : 96, alignment: .leading)""", """            Text(previewOutputName(missing ? L10n.text("Offline") : output, width: compact ? 57 : 79))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .font(.system(size: 11))
+                .foregroundStyle(missing ? Color.secondary : Color.primary)
+                .padding(.trailing, 17)
+                .frame(width: compact ? 86 : 108, height: 26, alignment: .leading)
+                .contentShape(Rectangle())""", 1)
+candidate = candidate.replace(""".menuStyle(.borderlessButton)
+        .frame(width: compact ? 92 : 118, alignment: .leading)""", """.menuStyle(.borderlessButton)
+        .controlSize(.small)
+        .menuIndicator(.hidden)
+        .frame(width: compact ? 86 : 108, height: 26, alignment: .leading)
+        .overlay(alignment: .trailing) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8, weight: .semibold))
+                .padding(.trailing, 5)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }""", 1)
+candidate = candidate.replace("CGFloat(rows.count * 45)", "CGFloat(rows.count * 47)", 1)
+(scratch / "LeadingPinPanel.swift").write_text(candidate)
+
+catalog = json.loads((scratch / "BaselineLocalizable.xcstrings").read_text())
 for key, english, chinese in [
     ("AppMixer Actions", "AppMixer Actions", "AppMixer 操作"),
     ("Pinned", "Pinned", "已固定"),
+    ("Not pinned", "Not pinned", "未固定"),
+    ("Pin %@", "Pin %@", "固定 %@"),
+    ("Unpin %@", "Unpin %@", "取消固定 %@"),
     ("Offline", "Offline", "未连接"),
     ("Preview Music", "Music", "音乐"),
     ("Preview Built-in Speakers", "Mac mini Speakers", "Mac mini 扬声器"),
@@ -113,12 +169,14 @@ cat > "$host/Info.plist" <<'PLIST'
 PLIST
 
 xcrun xcstringstool compile "$scratch/Localizable.xcstrings" --output-directory "$host/Resources"
-xcrun swiftc -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" "$scratch/ProposedPanel.swift" \
+xcrun swiftc -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/PriorPanel.swift" "$scratch/LeadingPinPanel.swift" \
   Sources/Localization.swift Tools/DesignPreview/DesignPreview.swift -o "$host/MacOS/DesignPreview"
 
 preview="$host/MacOS/DesignPreview"
-"$preview" original "$scratch/original.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-"$preview" proposed "$scratch/proposed.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-"$preview" narrow "$scratch/narrow.png" -AppleLanguages '(en)' -AppleLocale en_US
-"$preview" compose "$out/AppMixer-Compact-设计对照.png" "$scratch/original.png" "$scratch/proposed.png" "$scratch/narrow.png"
-printf '%s\n' "$out/AppMixer-Compact-设计对照.png"
+"$preview" prior-light "$scratch/prior-light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+"$preview" leading-light "$scratch/leading-light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+"$preview" prior-dark "$scratch/prior-dark.png" -AppleLanguages '(en)' -AppleLocale en_US
+"$preview" leading-dark "$scratch/leading-dark.png" -AppleLanguages '(en)' -AppleLocale en_US
+comparison="$out/AppMixer-Compact-行首图钉设计对照.png"
+"$preview" compose "$comparison" "$scratch/prior-light.png" "$scratch/leading-light.png" "$scratch/prior-dark.png" "$scratch/leading-dark.png"
+printf '%s\n' "$comparison"

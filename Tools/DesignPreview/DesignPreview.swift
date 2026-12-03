@@ -34,6 +34,7 @@ struct Preference {
     let defaultID: UInt32 = 1
     let enabled = false
     @Published var needsConsent = false
+    @Published private var pinnedAppIDs: Set<String> = ["archive"]
 
     init() {
         apps = [
@@ -63,11 +64,15 @@ struct Preference {
         }
     }
 
-    func isPinned(_ app: AudioApp) -> Bool { app.id == "archive" }
+    func isPinned(_ app: AudioApp) -> Bool { pinnedAppIDs.contains(app.id) }
     func edit(_ app: AudioApp, _ change: (inout Preference) -> Void) {}
     func reset(_ app: AudioApp) {}
     func resetVolume(_ app: AudioApp) {}
-    func togglePinned(_ app: AudioApp) {}
+    func togglePinned(_ app: AudioApp) {
+        if pinnedAppIDs.remove(app.id) == nil {
+            pinnedAppIDs.insert(app.id)
+        }
+    }
     func toggleEnabled() {}
     func deferConsent() {}
     func chooseApplicationToPin() {}
@@ -98,22 +103,62 @@ struct PreviewHeader<Title: View, Actions: View>: View {
     }
 }
 
+@MainActor struct PreviewPinButton: View {
+    @ObservedObject var model: MixerModel
+    let app: AudioApp
+
+    var body: some View {
+        let pinned = model.isPinned(app)
+        let action = pinned ? L10n.text("Unpin %@", app.name) : L10n.text("Pin %@", app.name)
+        return Button {
+            model.togglePinned(app)
+        } label: {
+            Image(systemName: pinned ? "pin.fill" : "pin")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(pinned ? Color.accentColor : .secondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!app.controllable)
+        .help(action)
+        .accessibilityLabel(action)
+        .accessibilityValue(pinned ? L10n.text("Pinned") : L10n.text("Not pinned"))
+    }
+}
+
+// The native borderless menu can size its visible title independently of its
+// SwiftUI label frame. Truncate only the rendered title to protect the arrow.
+func previewOutputName(_ name: String, width: CGFloat) -> String {
+    let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11)]
+    guard (name as NSString).size(withAttributes: attributes).width > width else { return name }
+    var prefix = name[...]
+    while !prefix.isEmpty {
+        prefix = prefix.dropLast()
+        let visibleTitle = prefix.trimmingCharacters(in: .whitespaces) + "…"
+        if (visibleTitle as NSString).size(withAttributes: attributes).width <= width {
+            return visibleTitle
+        }
+    }
+    return "…"
+}
+
 @main @MainActor struct DesignPreview {
     static func main() throws {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         let args = CommandLine.arguments
         if args[1] == "compose" {
-            let images = args[3...5].map { NSImage(contentsOfFile: $0)! }
+            let images = args[3...6].map { NSImage(contentsOfFile: $0)! }
             try render(board(images), to: args[2], appearance: .aqua)
             return
         }
 
         let model = MixerModel()
-        let dark = args[1] == "narrow"
+        let dark = args[1].hasSuffix("-dark")
         let width: CGFloat = dark ? 520 : 680
-        let panel = args[1] == "original" ? AnyView(MixerPanel(model: model))
-            : AnyView(ProposedMixerPanel(model: model, proposedWidth: width))
+        let panel = args[1].hasPrefix("prior-") ? AnyView(ProposedMixerPanel(model: model, proposedWidth: width))
+            : AnyView(LeadingPinMixerPanel(model: model, proposedWidth: width))
         try render(
             panel
                 .frame(width: width)
@@ -130,13 +175,14 @@ struct PreviewHeader<Title: View, Actions: View>: View {
                 Text("AppMixer · Compact")
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(Color(red: 0.12, green: 0.15, blue: 0.20))
-                Text("标题动作菜单 · 原生 SwiftUI 离屏对照 · 模拟数据，非实际应用截图")
+                Text("行首图钉 · 原生 SwiftUI 离屏对照 · 模拟数据，非实际应用截图")
                     .font(.system(size: 13))
                     .foregroundStyle(Color(red: 0.30, green: 0.35, blue: 0.42))
             }
-            card("原版 · 0.1.4", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: false)
-            card("建议 · 标题动作可见", detail: "简体中文 · 浅色 · 680 pt", image: images[1], headline: true)
-            card("建议 · 窄幅同一布局", detail: "English · 深色 · 520 pt", image: images[2], headline: true)
+            card("上一轮 · 名称列图钉状态", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: false)
+            card("已确认 · 行首图钉按钮", detail: "简体中文 · 浅色 · 680 pt", image: images[1], headline: true)
+            card("上一轮 · 名称列图钉状态", detail: "English · 深色 · 520 pt", image: images[2], headline: false)
+            card("已确认 · 行首图钉按钮", detail: "English · 深色 · 520 pt", image: images[3], headline: true)
         }
         .padding(28)
         .frame(width: 752, alignment: .leading)
