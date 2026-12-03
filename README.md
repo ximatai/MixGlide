@@ -1,4 +1,4 @@
-# AppMixer 0.1.3 — local engineering preview
+# AppMixer 0.1.4 — local engineering preview
 
 独立实现的 Apple Silicon / macOS 26+ 菜单栏音频工具。原生 A / Compact 面板：每应用一行，图标与名称、180 pt 音量滑块、地区感知百分比、独立静音、单输出原生菜单。英语回退与简体中文随 macOS 应用语言选择，没有自造语言切换。
 
@@ -67,7 +67,7 @@ Build 2 adds current-request activation, explicit-source retention on route faul
 
 - [功能迭代路线图与 0.1.2 验收入口](docs/功能迭代路线图.md)
 
-## 0.1.3 面板操作
+## 面板操作
 
 - 可在应用行菜单固定或取消固定。固定按 Bundle ID 单独保存在本机，退出应用或重启 AppMixer 后仍可见；只固定不会接管音频。
 - 行菜单的“重置音量”设为 100% 并取消静音，保留原输出选择。已选设备断开仍等待同一 UID。“恢复默认”还是单独的完整重置。
@@ -75,3 +75,9 @@ Build 2 adds current-request activation, explicit-source retention on route faul
 - 当前验证范围和键盘/VoiceOver 人工清单见[功能迭代路线图](docs/功能迭代路线图.md#013-验收)。
 
 阶段复核与跟进规则见[复核记录](docs/阶段复核.md)。
+
+## 0.1.4 添加常用 App
+
+右击面板标题，选「添加常用 App…」，在原生选取器里选择本地 `.app`。添加常用即固定。未运行的应用也可先调音量；预设只保存。如果当前音频处理关闭，日后需要处理时，从标题菜单选「启用音频处理」。如果已经启用，预设由已有的发现和路由流程处理。
+
+固定记录只保存 Bundle ID 和名称。固定项已有个性设置时，原设置保留；移除固定也保留这些设置。相同 Bundle ID 只出现一次，同名不同 ID 分开显示。已被发现的应用沿用当前行，未发现的应用用保存名称显示，不启动或接管。固定记录不保存所选路径，旧固定记录中的路径会移除。

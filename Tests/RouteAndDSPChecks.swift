@@ -21,6 +21,7 @@ enum RouteAndDSPChecks {
         try checkSystemOutput()
         try checkMuteAndReset()
         try checkPinnedApplicationVisibility()
+        try checkSelectedAppPin()
         try checkLegacyPreferenceIdentity()
         try checkResetVolumePreservesOutput()
         try checkLocalDiagnosticPrivacy()
@@ -226,7 +227,7 @@ enum RouteAndDSPChecks {
         guard let exited = exitedRows.first(where: { $0.id == idle.id }) else {
             throw CheckFailure(description: "The pinned application disappeared after exit.")
         }
-        try require(exited.name == idle.name && exited.url?.path == idle.url?.path, "An exited pin retains its saved display name and path.")
+        try require(exited.name == idle.name && exited.url == nil, "An exited pin retains its display name without a local path.")
         try require(!exited.active && exited.processes.isEmpty && exited.sourceDevices.isEmpty, "An exited pin must not invent live audio state.")
 
         try require(!shouldHoldInactiveSource(idle, preference: nil), "A pin alone must not prepare a mute tap.")
@@ -255,6 +256,81 @@ enum RouteAndDSPChecks {
         try require(!shouldManageRoute(exited, preference: volumeOnly), "An exited application's saved volume must not open a route.")
         volumeOnly.resetVolume()
         try require(!shouldManageRoute(playing, preference: volumeOnly), "Resetting a pin's only customization must stop requiring a managed route.")
+    }
+
+    private static func checkSelectedAppPin() throws {
+        let files = FileManager.default
+        let temp = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: temp) }
+
+        func fixture(_ name: String, id: String?, packageType: String = "APPL", executable: Bool = true) throws -> URL {
+            let app = temp.appendingPathComponent(name + ".app", isDirectory: true)
+            let contents = app.appendingPathComponent("Contents", isDirectory: true)
+            let binaries = contents.appendingPathComponent("MacOS", isDirectory: true)
+            try files.createDirectory(at: binaries, withIntermediateDirectories: true)
+            var plist = ["CFBundlePackageType": packageType, "CFBundleExecutable": "Probe",
+                         "CFBundleDisplayName": "Same Display Name"]
+            plist["CFBundleIdentifier"] = id
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+            if executable {
+                let file = binaries.appendingPathComponent("Probe")
+                try Data("fixture; never executed".utf8).write(to: file)
+                try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+            }
+            return app
+        }
+
+        let oneURL = try fixture("Local First", id: "local.fixture.first")
+        let otherURL = try fixture("Local Other", id: "local.fixture.other")
+        let duplicateURL = try fixture("Local Duplicate", id: "local.fixture.first")
+        let directoryExecutable = try fixture("Directory Executable", id: "local.fixture.directory", executable: false)
+        try files.createDirectory(at: directoryExecutable.appendingPathComponent("Contents/MacOS/Probe"),
+                                  withIntermediateDirectories: false)
+        let badURLs = try [
+            fixture("Missing Identifier", id: nil), fixture("Bad Identifier", id: "bad/identifier"),
+            fixture("Wrong Type", id: "local.fixture.plugin", packageType: "BNDL"),
+            fixture("Missing Executable", id: "local.fixture.broken", executable: false), directoryExecutable
+        ]
+        guard let one = PinCandidate(selectedURL: oneURL, excludedBundleID: nil),
+              let other = PinCandidate(selectedURL: otherURL, excludedBundleID: nil),
+              let duplicate = PinCandidate(selectedURL: duplicateURL, excludedBundleID: nil) else {
+            throw CheckFailure(description: "A valid local app package did not produce a pin candidate.")
+        }
+        try require(PinCandidate(selectedURL: nil, excludedBundleID: nil) == nil, "Cancel has no candidate.")
+        try require(PinCandidate(selectedURL: oneURL, excludedBundleID: one.bundleID) == nil, "AppMixer cannot pin itself.")
+        for url in badURLs {
+            try require(PinCandidate(selectedURL: url, excludedBundleID: nil) == nil, "Malformed app package must be rejected.")
+        }
+
+        var pins: [String: PinnedApplication] = [:]
+        try require(one.insert(into: &pins), "First pin is added.")
+        try require(!duplicate.insert(into: &pins) && pins.count == 1, "Another package with the same identifier is a no-op.")
+        try require(other.insert(into: &pins) && pins.count == 2, "Same display name and different ID are distinct.")
+        let legacy = Data(#"{"local.fixture.first":{"name":"Same Display Name","appPath":"/old/Local First.app"}}"#.utf8)
+        let migrated = try JSONDecoder().decode([String: PinnedApplication].self, from: legacy)
+        let stored = try JSONEncoder().encode(migrated)
+        try require(migrated[one.bundleID] == one.pin && !String(decoding: stored, as: UTF8.self).contains("appPath"),
+                    "Re-encoding a legacy pin removes stored path data.")
+
+        let preferences = [one.bundleID: Preference(volume: 43, name: "Old Name")]
+        let savedPins = try JSONDecoder().decode([String: PinnedApplication].self, from: JSONEncoder().encode(pins))
+        let rows = visibleAudioApps([], preferences: preferences, pinned: savedPins)
+        try require(rows.map(\.id) == [one.bundleID, other.bundleID], "Same-name pins have deterministic ID ordering.")
+        try require(rows.allSatisfy { $0.url == nil && $0.processes.isEmpty && !$0.active },
+                    "Unseen pins show without inventing live processes or locations.")
+        try require(!shouldManageRoute(rows[0], preference: preferences[one.bundleID])
+                    && !shouldHoldInactiveSource(rows[0], preference: Preference(muted: true, name: "Old Name")),
+                    "An unseen, adjusted or muted pin cannot create audio I/O or a source tap.")
+        let live = AudioApp(id: one.bundleID, name: "Live Name", url: oneURL,
+                            processes: [83], active: true, sourceDevices: [speaker.id])
+        let liveRows = visibleAudioApps([live], preferences: preferences, pinned: savedPins)
+        try require(liveRows.filter { $0.id == one.bundleID } == [live], "A matching live row takes precedence without duplication.")
+        pins.removeValue(forKey: one.bundleID)
+        let unpinned = visibleAudioApps([], preferences: preferences, pinned: pins)
+        try require(unpinned.contains { $0.id == one.bundleID } && preferences[one.bundleID]?.volume == 43,
+                    "Unpin leaves customized preferences visible and unchanged.")
+        print("PASS: local app pin metadata, cancellation input, duplicates, same-name IDs, path-free migration and offline presets")
     }
 
     private static func checkLegacyPreferenceIdentity() throws {

@@ -26,6 +26,8 @@ import AppKit
                 .accessibilityValue(keyboardSelection?.name ?? "")
                 .accessibilityHint(L10n.text("Use the up and down arrows to select an app, and the left and right arrows to change its volume."))
                 .contextMenu {
+                    Button(L10n.text("Add Favorite App…")) { model.chooseApplicationToPin() }
+                    Divider()
                     Button(model.enabled ? L10n.text("Pause audio processing") : L10n.text("Enable audio processing")) {
                         if model.enabled {
                             model.toggleEnabled()

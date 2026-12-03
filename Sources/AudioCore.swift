@@ -153,12 +153,56 @@ func restoredRoutingPreferences(_ saved: [String: Preference]) -> [String: Prefe
 
 // Pin identity is the dictionary's Bundle ID, independent of route preferences.
 struct PinnedApplication: Codable, Equatable {
-    var name: String
-    var appPath: String?
+    let name: String
 
-    init(_ app: AudioApp) {
-        name = app.name
-        appPath = app.url?.path
+    init(name: String) { self.name = name }
+    init(_ app: AudioApp) { self.init(name: app.name) }
+}
+
+// Read metadata only for the single package chosen by the user. No path crosses
+// this boundary into the pin or into the routing preferences.
+struct PinCandidate: Equatable {
+    let bundleID: String
+    let pin: PinnedApplication
+
+    init?(selectedURL: URL?, excludedBundleID: String?) {
+        guard let selectedURL, selectedURL.isFileURL else { return nil }
+        let package = selectedURL.resolvingSymlinksInPath()
+        guard package.pathExtension.lowercased() == "app",
+              let values = try? package.resourceValues(forKeys: [.isDirectoryKey, .volumeIsLocalKey]),
+              values.isDirectory == true, values.volumeIsLocal == true,
+              let bundle = Bundle(url: package),
+              bundle.object(forInfoDictionaryKey: "CFBundlePackageType") as? String == "APPL",
+              let id = bundle.bundleIdentifier, Self.isStableIdentifier(id),
+              id != excludedBundleID,
+              let executable = bundle.executableURL?.resolvingSymlinksInPath(),
+              executable.path.hasPrefix(package.path + "/"),
+              (try? executable.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              FileManager.default.isExecutableFile(atPath: executable.path) else { return nil }
+
+        let name = [bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
+                    bundle.object(forInfoDictionaryKey: "CFBundleName") as? String,
+                    package.deletingPathExtension().lastPathComponent]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty }) ?? id
+        bundleID = id
+        pin = PinnedApplication(name: name)
+    }
+
+    private static func isStableIdentifier(_ id: String) -> Bool {
+        guard !id.isEmpty, !id.contains(".unresolved.") else { return false }
+        return id.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { segment in
+            !segment.isEmpty && segment.utf8.allSatisfy {
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45
+            }
+        }
+    }
+
+    @discardableResult
+    func insert(into pins: inout [String: PinnedApplication]) -> Bool {
+        guard pins[bundleID] == nil else { return false }
+        pins[bundleID] = pin
+        return true
     }
 }
 
@@ -169,7 +213,7 @@ func visibleAudioApps(_ discovered: [AudioApp], preferences: [String: Preference
     let missing = Set(pinned.keys).union(preferences.keys.filter { preferences[$0]?.customized == true }).subtracting(visible)
     let savedRows = missing.compactMap { id -> AudioApp? in
         guard let name = pinned[id]?.name ?? preferences[id]?.name else { return nil }
-        let path = pinned[id]?.appPath ?? preferences[id]?.appPath
+        let path = preferences[id]?.appPath
         return AudioApp(id: id, name: name, url: path.map { URL(fileURLWithPath: $0) },
                         processes: [], active: false, sourceDevices: [])
     }.sorted {

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import CoreAudio
+import UniformTypeIdentifiers
 
 @MainActor final class MixerModel: ObservableObject {
     @Published private(set) var apps: [AudioApp] = []
@@ -29,6 +30,7 @@ import CoreAudio
     @Published private var pinned: [String: PinnedApplication] = [:]
     private var discoveredApps: [AudioApp] = []
     private var consent: AppMixerConsent = .notAsked
+    private var appPicker: NSOpenPanel?
     init() {
         if let data=UserDefaults.standard.data(forKey:key), let saved=try? JSONDecoder().decode([String:Preference].self,from:data) {
             preferences = restoredRoutingPreferences(saved)
@@ -36,6 +38,7 @@ import CoreAudio
         if let data = UserDefaults.standard.data(forKey: pinsKey),
            let stored = try? JSONDecoder().decode([String: PinnedApplication].self, from: data) {
             pinned = stored
+            savePins() // Re-encoding removes path fields left by older pin records.
         }
         enabled=UserDefaults.standard.bool(forKey:"AppMixer.ProcessingEnabled")
         if enabled { consent = .enabled }
@@ -56,10 +59,16 @@ import CoreAudio
             Task { @MainActor in self?.request(scan:true) }
         }
     }
-    func preference(_ app:AudioApp)->Preference { preferences[app.id] ?? Preference(name:app.name,appPath:app.url?.path) }
+    func preference(_ app: AudioApp) -> Preference {
+        preferences[app.id] ?? Preference(name: app.name, appPath: isPinned(app) ? nil : app.url?.path)
+    }
     func edit(_ app:AudioApp, promptForConsent: Bool = true, _ change:(inout Preference)->Void) {
         guard !closed,app.controllable else { return }
-        var p=preference(app); let previousOutput=p.outputUID; change(&p); p.name=app.name; p.appPath=app.url?.path ?? p.appPath
+        var p = preference(app)
+        let previousOutput = p.outputUID
+        change(&p)
+        p.name = app.name
+        if !isPinned(app) { p.appPath = app.url?.path ?? p.appPath }
         if p.customized { preferences[app.id]=p } else { preferences.removeValue(forKey:app.id) }
         if previousOutput != p.outputUID {
             activeRouteIDs.remove(app.id)
@@ -70,7 +79,7 @@ import CoreAudio
             do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
             self?.save()
         }
-        if promptForConsent && p.customized && !enabled { needsConsent=true }
+        if promptForConsent && !app.processes.isEmpty && p.customized && !enabled { needsConsent=true }
         request(scan:false)
     }
     func reset(_ app:AudioApp) { edit(app) { $0.volume=100; $0.muted=false; $0.outputUID=nil; $0.outputName=nil } }
@@ -80,10 +89,52 @@ import CoreAudio
         guard !closed, app.controllable, apps.contains(where: { $0.id == app.id }) else { return }
         if isPinned(app) { pinned.removeValue(forKey: app.id) }
         else { pinned[app.id] = PinnedApplication(app) }
+        savePins()
+        refreshVisibleApps()
+    }
+
+    func chooseApplicationToPin() {
+        guard !closed, appPicker == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = L10n.text("Add Favorite App…")
+        panel.prompt = L10n.text("Add App")
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsOtherFileTypes = false
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        appPicker = panel
+        NSApp.activate()
+        panel.begin { [weak self, weak panel] response in
+            guard let self, let panel, self.appPicker === panel else { return }
+            self.appPicker = nil
+            guard !self.closed, response == .OK else { return }
+            guard let candidate = PinCandidate(selectedURL: panel.url, excludedBundleID: Bundle.main.bundleIdentifier) else {
+                self.showPinNotice(L10n.text("This app cannot be pinned. Choose another local app with a valid bundle identifier."))
+                return
+            }
+            guard candidate.insert(into: &self.pinned) else {
+                self.showPinNotice(L10n.text("This app is already pinned."))
+                return
+            }
+            self.savePins()
+            self.refreshVisibleApps()
+        }
+    }
+
+    private func showPinNotice(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: L10n.text("OK"))
+        alert.runModal()
+    }
+
+    private func savePins() {
         if let data = try? JSONEncoder().encode(pinned) {
             UserDefaults.standard.set(data, forKey: pinsKey)
         }
-        refreshVisibleApps()
     }
 
     func resetVolume(_ app: AudioApp) { edit(app, promptForConsent: false) { $0.resetVolume() } }
@@ -158,6 +209,9 @@ import CoreAudio
     func shutdown() async {
         guard !closed else { return }; closed=true
         _ = intent.advance()
+        let picker = appPicker
+        appPicker = nil
+        picker?.cancel(nil)
         timer?.invalidate(); timer=nil; saveTask?.cancel(); save()
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }; observers.removeAll()
         await controller.shutdown()
