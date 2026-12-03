@@ -2142,23 +2142,6 @@
         }
       }
     },
-    "Choose apps whose volume and mute settings you want to save.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose apps whose volume and mute settings you want to save."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "勾选要保存音量和静音设置的应用。"
-          }
-        }
-      }
-    },
     "Could not safely undo the whole scene.": {
       "extractionState": "manual",
       "localizations": {

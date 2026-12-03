@@ -109,8 +109,6 @@ let volumeScenesWindowID = "volume-scenes"
                 Text(L10n.text("No known or pinned apps to save."))
                     .foregroundStyle(.secondary)
             } else {
-                Text(L10n.text("Choose apps whose volume and mute settings you want to save."))
-                    .foregroundStyle(.secondary)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(candidates) { app in
@@ -120,7 +118,9 @@ let volumeScenesWindowID = "volume-scenes"
                                 HStack {
                                     Text(title)
                                     Spacer()
-                                    Text(setting).foregroundStyle(.secondary)
+                                    Text(setting)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: true, vertical: false)
                                 }
                             }
                             .toggleStyle(.checkbox)
@@ -181,8 +181,10 @@ let volumeScenesWindowID = "volume-scenes"
                         .accessibilityHidden(true)
                 } else if stale {
                     Button(L10n.text("Refresh Preview")) { refreshPreview(for: scene.id) }
+                        .buttonStyle(.borderedProminent)
                 } else {
                     Button(L10n.text("Apply Scene")) { apply(preview) }
+                        .buttonStyle(.borderedProminent)
                         .disabled(preview.changes.isEmpty)
                 }
             }

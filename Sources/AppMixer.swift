@@ -658,14 +658,14 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
         let issue = model.rowIssue(for: app)
 
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: compact ? 4 : 7) {
+            HStack(spacing: compact ? 3 : 7) {
                 pinButton
                 appIcon
 
                 Text(app.name)
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
-                    .frame(width: compact ? 54 : 104, alignment: .leading)
+                    .frame(width: compact ? 66 : 104, alignment: .leading)
                     .help(app.name)
                     .accessibilityLabel(audioStreamActive ? L10n.text("%@, audio stream active", app.name) : app.name)
 
@@ -718,8 +718,8 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
             }
         }
         // A wrapped notice must fit the controls' width and never shift their columns.
-        .frame(width: compact ? 482 : 589, alignment: .leading)
-        .padding(.horizontal, 8)
+        .frame(width: compact ? 489 : 589, alignment: .leading)
+        .padding(.horizontal, compact ? 5 : 8)
         .padding(.vertical, 9)
         .background {
             if keyboardSelected {
@@ -984,7 +984,8 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
     private func outputMenu(issue: MixerRowIssue?) -> some View {
         let output = outputLabel
         let missing = model.isSelectedOutputUnavailable(for: app)
-        let width: CGFloat = compact ? 78 : 108
+        let width: CGFloat = compact ? 80 : 108
+        let titleWidth = width - (compact ? 22 : 29)
         let accessibilityOutput = missing ? L10n.text("%@ · unavailable", output) : output
         let notice = model.routeNotice(for: app)
         let safetyMessage = notice?.safetyMessage
@@ -1026,7 +1027,7 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
                 Text(L10n.text("%@ · unavailable", output))
             }
         } label: {
-            Text(missing ? L10n.text("Unavailable") : shortOutputTitle(output, width: width - 29))
+            Text(missing ? L10n.text("Unavailable") : shortOutputTitle(output, width: titleWidth))
                 .lineLimit(1)
                 .font(.system(size: compact && missing ? 10.5 : 11))
                 .foregroundStyle(missing ? Color.secondary : Color.primary)

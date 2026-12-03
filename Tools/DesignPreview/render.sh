@@ -21,14 +21,32 @@ cat > "$host/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 
-if [[ "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --search || "${1:-}" == --activity ]]; then
+if [[ "${1:-}" == --ui-review ]]; then
+  if (( $# != 2 )); then
+    printf 'Usage: %s --ui-review <baseline-commit>\n' "$0" >&2
+    exit 2
+  fi
+  baseline="$(git rev-parse --verify "$2^{commit}")"
+  "$0" --review-capture "$out/review-before" "$baseline"
+  "$0" --review-capture "$out/review-after" "" "$out/review-before"
+  exit 0
+fi
+
+if [[ "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --search || "${1:-}" == --activity || "${1:-}" == --review-capture ]]; then
   version="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$host/Info.plist"
-  python3 - "$scratch" <<'EXTRACT'
+  ref="${3:-}"
+  python3 - "$scratch" "$ref" <<'EXTRACT'
 from pathlib import Path
+import subprocess
 import sys
 
-source = Path("Sources/AppMixer.swift").read_text()
+def production(path):
+    if sys.argv[2]:
+        return subprocess.check_output(["git", "show", f"{sys.argv[2]}:{path}"], text=True)
+    return Path(path).read_text()
+
+source = production("Sources/AppMixer.swift")
 panel, marker, _ = source.partition("@MainActor final class AppDelegate")
 assert marker, "Cannot locate the production panel boundary"
 # Seed isolated draft or query state into the production views.
@@ -48,9 +66,16 @@ scenes = Path("Sources/VolumeScenes.swift").read_text()
 projection, marker, _ = scenes.partition("struct VolumeSceneUndo:")
 assert marker, "Cannot locate the production scene presentation boundary"
 (scratch / "SceneProjection.swift").write_text(projection)
-views = Path("Sources/VolumeSceneViews.swift").read_text()
+views = production("Sources/VolumeSceneViews.swift")
 views += """
 extension VolumeScenesView {
+    init(previewModel: MixerModel, name: String, appIDs: Set<String>) {
+        _model = ObservedObject(wrappedValue: previewModel)
+        _page = State(initialValue: .create)
+        _name = State(initialValue: name)
+        _selectedAppIDs = State(initialValue: appIDs)
+    }
+
     init(previewModel: MixerModel, scene: VolumeScene, plan: VolumeScenePreview) {
         _model = ObservedObject(wrappedValue: previewModel)
         _page = State(initialValue: .review(scene, plan))
@@ -59,11 +84,32 @@ extension VolumeScenesView {
 """
 (scratch / "ProductionSceneView.swift").write_text(views)
 EXTRACT
-  xcrun xcstringstool compile Resources/Localizable.xcstrings --output-directory "$host/Resources"
+  catalog=Resources/Localizable.xcstrings
+  if [[ -n "$ref" ]]; then
+    catalog="$scratch/Localizable.xcstrings"
+    git show "$ref:Resources/Localizable.xcstrings" > "$catalog"
+  fi
+  xcrun xcstringstool compile "$catalog" --output-directory "$host/Resources"
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
     Sources/Localization.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Sources/ProcessOutputActivity.swift Sources/RouteNotice.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
+  if [[ "$1" == --review-capture ]]; then
+    capture="$2"
+    mkdir -p "$capture"
+    for state in normal activity query empty scene-create scene-plan; do
+      for theme in light dark; do
+        "$preview" "review-$state-$theme" "$capture/$state-en-$theme.png" -AppleLanguages '(en)' -AppleLocale en_US
+        "$preview" "review-$state-$theme" "$capture/$state-zh-$theme.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+      done
+    done
+    if [[ -n "${4:-}" ]]; then
+      board="$out/AppMixer-$version-界面复盘前后对照.png"
+      "$preview" compose-review "$board" "$4" "$capture"
+      printf '%s\n' "$board"
+    fi
+    exit 0
+  fi
   if [[ "$1" == --scenes ]]; then
     "$preview" scene-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" scene-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
@@ -96,7 +142,7 @@ EXTRACT
   exit 0
 fi
 if (( $# != 0 )); then
-  printf 'Usage: %s [--production|--scenes|--search|--activity]\n' "$0" >&2
+  printf 'Usage: %s [--production|--scenes|--search|--activity|--ui-review <baseline-commit>]\n' "$0" >&2
   exit 2
 fi
 

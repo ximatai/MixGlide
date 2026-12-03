@@ -67,10 +67,12 @@ struct Preference {
 
     #if PRODUCTION_PANEL
     var processOutputActivity: ProcessOutputActivity?
+    var showRouteIssues = true
     let outputInventoryKnown = true
 
     var statuses: [String: RouteNotice] {
-        [
+        guard showRouteIssues else { return [:] }
+        return [
             "safari": .init(L10n.text("Rendering to %@ · device playback is not verified", devices[0].name)),
             "music": .init(L10n.text("Processing and source mute failed: %@ Original playback may continue.",
                                     L10n.text("Audio could not start")), display: .safetyDetail),
@@ -110,13 +112,19 @@ struct Preference {
 
     func preference(_ app: AudioApp) -> Preference {
         switch app.id {
-        case "safari": Preference(volume: 62)
-        case "music": Preference(volume: 35, muted: true, outputUID: "offline", outputName: "Studio USB Headphones · Stream Monitor 2")
-        case "archive": Preference(volume: 48)
+        case "safari": return Preference(volume: 62)
+        case "music":
+            #if PRODUCTION_PANEL
+            if showRouteIssues {
+                return Preference(volume: 35, muted: true, outputUID: "offline", outputName: "Studio USB Headphones · Stream Monitor 2")
+            }
+            #endif
+            return Preference(volume: 35, muted: true)
+        case "archive": return Preference(volume: 48)
         #if PRODUCTION_PANEL
-        case "quicktime": Preference(outputUID: "speaker")
+        case "quicktime": return Preference(outputUID: "speaker")
         #endif
-        default: Preference()
+        default: return Preference()
         }
     }
 
@@ -134,6 +142,10 @@ struct Preference {
             let p = preference(app)
             return VolumeSceneApp(id: app.id, name: app.name, volume: p.volume, muted: p.muted)
         }
+    }
+
+    var fixtureSceneName: String {
+        Bundle.main.preferredLocalizations.first == "zh-Hans" ? "专注阅读" : "Focus Reading"
     }
 
     var volumeScenes: [VolumeScene] {
@@ -257,6 +269,10 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         let args = CommandLine.arguments
+        if args[1] == "compose-review" {
+            try render(reviewBoard(before: args[3], after: args[4]), to: args[2], appearance: .aqua)
+            return
+        }
         if args[1].hasPrefix("compose") {
             let images = args.dropFirst(3).map { NSImage(contentsOfFile: $0)! }
             try render(board(images, mode: args[1]), to: args[2], appearance: .aqua)
@@ -266,7 +282,14 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         let model = MixerModel()
         let dark = args[1].hasSuffix("-dark")
         #if PRODUCTION_PANEL
-        if args[1].hasPrefix("scene-") {
+        if args[1].hasPrefix("review-scene-create") {
+            let content = VolumeScenesView(previewModel: model, name: model.fixtureSceneName, appIDs: ["safari", "music"])
+                .background(Color(nsColor: .windowBackgroundColor))
+                .preferredColorScheme(dark ? .dark : .light)
+            try render(content, to: args[2], appearance: dark ? .darkAqua : .aqua)
+            return
+        }
+        if args[1].hasPrefix("scene-") || args[1].hasPrefix("review-scene-plan") {
             let scene = model.volumeScenes[0]
             let plan = model.previewVolumeScene(scene.id)!
             let content = VolumeScenesView(previewModel: model, scene: scene, plan: plan)
@@ -276,14 +299,22 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             return
         }
         #endif
-        let width: CGFloat = dark ? 520 : 680
+        let reviewing = args[1].hasPrefix("review-")
+        let width: CGFloat = dark || reviewing ? 520 : 680
         #if PRODUCTION_PANEL
-        let showingActivity = args[1].hasPrefix("activity-")
+        let showingActivity = args[1].hasPrefix("activity-") || args[1].hasPrefix("review-activity")
+        if reviewing { model.showRouteIssues = showingActivity }
         if showingActivity {
             model.processOutputActivity = ProcessOutputActivity(apps: model.apps, observedAt: .now)
         }
-        let search: String? = args[1].hasPrefix("search-") ? (dark ? "no-match" : "Safari") : nil
-        let draft = dark && search == nil && !showingActivity ? MixerVolumeDraft(appID: "safari", openingFocus: nil, text: "37") : nil
+        let search: String? = if args[1].hasPrefix("review-query") {
+            "Safari"
+        } else if args[1].hasPrefix("review-empty") {
+            "no-match"
+        } else if args[1].hasPrefix("search-") {
+            dark ? "no-match" : "Safari"
+        } else { nil }
+        let draft = dark && !reviewing && search == nil && !showingActivity ? MixerVolumeDraft(appID: "safari", openingFocus: nil, text: "37") : nil
         let panel = MixerPanel(previewModel: model, width: width, draft: draft, search: search)
         #else
         let panel = args[1].hasPrefix("prior-") ? AnyView(ProposedMixerPanel(model: model, proposedWidth: width))
@@ -297,6 +328,41 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             to: args[2],
             appearance: dark ? .darkAqua : .aqua
         )
+    }
+
+    private static func reviewBoard(before: String, after: String) -> some View {
+        let cases = [
+            ("普通列表与固定项", "normal-en-light"),
+            ("异常与流活动", "activity-zh-dark"),
+            ("查找结果", "query-en-dark"),
+            ("查找无匹配", "empty-zh-light"),
+            ("新建音量场景", "scene-create-zh-light"),
+            ("确认场景变化", "scene-plan-en-dark")
+        ]
+        return VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("AppMixer · 界面复盘").font(.system(size: 30, weight: .semibold))
+                Text("生产 SwiftUI · 同组模拟数据离屏渲染 · 非运行截图")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(cases, id: \.1) { title, key in
+                let beforeImage = NSImage(contentsOfFile: "\(before)/\(key).png")!
+                let afterImage = NSImage(contentsOfFile: "\(after)/\(key).png")!
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(title).font(.system(size: 17, weight: .semibold))
+                    HStack(alignment: .top, spacing: 16) {
+                        card("调整前", detail: "", image: beforeImage, headline: false)
+                            .frame(width: 520, alignment: .leading)
+                        card("调整后 · \(previewVersion)", detail: "", image: afterImage, headline: true)
+                            .frame(width: 520, alignment: .leading)
+                    }
+                }
+            }
+        }
+        .foregroundStyle(Color(red: 0.12, green: 0.15, blue: 0.20))
+        .padding(24)
+        .background(Color(red: 0.93, green: 0.95, blue: 0.97))
     }
 
     private static func board(_ images: [NSImage], mode: String) -> some View {
