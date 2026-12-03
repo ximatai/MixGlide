@@ -88,5 +88,6 @@ PY
 
 "$binary" --self-test
 ./Tests/run-route-dsp.sh
+./Tests/run-system-output.sh
 ./scripts/check-localization.sh
 printf 'PASS: headless acceptance. No OS prompt, physical audio, or menu-bar UI was exercised.\n'

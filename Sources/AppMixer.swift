@@ -34,6 +34,7 @@ struct MixerVolumeDraft {
 
 @MainActor struct MixerPanel: View {
     @ObservedObject var model: MixerModel
+    @StateObject private var systemOutput = SystemOutputModel()
     @Environment(\.openWindow) private var openWindow
     var panelWidth: CGFloat = 520
     @State private var dragRows: [AudioApp]?
@@ -47,6 +48,7 @@ struct MixerVolumeDraft {
     @State private var searchReturnFocus: MixerPanelFocus?
     @State private var panelWindow = MixerPanelWindowReference()
     @State private var activityPanelVisible = false
+    @State private var systemOutputCancellationRevision: UInt = 0
     @State private var expiredActivityDeadline: ContinuousClock.Instant?
     @FocusState private var focusedControl: MixerPanelFocus?
 
@@ -69,14 +71,17 @@ struct MixerVolumeDraft {
         .task(id: activityDeadline) { [deadline = activityDeadline] in
             if let deadline { await expireActivity(at: deadline) }
         }
-        .onAppear { activityPanelVisible = true }
+        .onAppear(perform: panelDidActivate)
         .onDisappear {
             selectedAppID = nil
             focusedIssueRowID = nil
             panelDidClose()
         }
         .onChange(of: model.needsConsent) { _, presenting in
-            if presenting { clearPanelInput() }
+            if presenting {
+                cancelSystemOutputInput()
+                clearPanelInput()
+            }
         }
         .alert(L10n.text("Let AppMixer process the audio of the apps you choose?"), isPresented: $model.needsConsent) {
             Button(L10n.text("Start processing")) {
@@ -93,8 +98,8 @@ struct MixerVolumeDraft {
         }
         .background {
             MixerWindowDeactivationObserver(windowReference: panelWindow,
-                                           onActivate: { activityPanelVisible = true },
-                                           onDeactivate: cancelVolumeInput, onClose: panelDidClose)
+                                           onActivate: panelDidActivate,
+                                           onDeactivate: panelDidDeactivate, onClose: panelDidClose)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -124,9 +129,25 @@ struct MixerVolumeDraft {
         expiredActivityDeadline = deadline
     }
 
+    private func panelDidActivate() {
+        activityPanelVisible = true
+        systemOutput.start()
+    }
+
+    private func panelDidDeactivate() {
+        cancelSystemOutputInput()
+        cancelVolumeInput()
+    }
+
     private func panelDidClose() {
         activityPanelVisible = false
+        cancelSystemOutputInput()
+        systemOutput.stop()
         clearPanelInput()
+    }
+
+    private func cancelSystemOutputInput() {
+        systemOutputCancellationRevision &+= 1
     }
 
     private var keyboardPanel: some View {
@@ -205,6 +226,9 @@ struct MixerVolumeDraft {
 
         return VStack(alignment: .leading, spacing: 8) {
             header
+            SystemOutputView(model: systemOutput, cancellationRevision: $systemOutputCancellationRevision,
+                             controlsEnabled: !model.needsConsent)
+            Divider().padding(.horizontal, 12)
             if let searchQuery { searchField(query: searchQuery) }
             if let error = model.globalError {
                 Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)

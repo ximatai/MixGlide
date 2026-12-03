@@ -21,6 +21,17 @@ cat > "$host/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 
+if [[ "${1:-}" == --system-output-review ]]; then
+  if (( $# != 2 )); then
+    printf 'Usage: %s --system-output-review <baseline-commit>\n' "$0" >&2
+    exit 2
+  fi
+  baseline="$(git rev-parse --verify "$2^{commit}")"
+  "$0" --system-output-capture "$out/system-output-before" "$baseline"
+  "$0" --system-output-capture "$out/system-output-after" "" "$out/system-output-before"
+  exit 0
+fi
+
 if [[ "${1:-}" == --ui-review ]]; then
   if (( $# != 2 )); then
     printf 'Usage: %s --ui-review <baseline-commit>\n' "$0" >&2
@@ -32,7 +43,7 @@ if [[ "${1:-}" == --ui-review ]]; then
   exit 0
 fi
 
-if [[ "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --search || "${1:-}" == --activity || "${1:-}" == --review-capture ]]; then
+if [[ "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --search || "${1:-}" == --activity || "${1:-}" == --review-capture || "${1:-}" == --system-output-capture ]]; then
   version="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$host/Info.plist"
   ref="${3:-}"
@@ -49,17 +60,19 @@ def production(path):
 source = production("Sources/AppMixer.swift")
 panel, marker, _ = source.partition("@MainActor final class AppDelegate")
 assert marker, "Cannot locate the production panel boundary"
-# Seed isolated draft or query state into the production views.
+# Seed isolated draft, query or system output state into the production views.
+output_fixture = "_systemOutput = StateObject(wrappedValue: previewSystemOutput)" if "@StateObject private var systemOutput" in panel else ""
 panel += """
 extension MixerPanel {
-    init(previewModel: MixerModel, width: CGFloat, draft: MixerVolumeDraft?, search: String?) {
+    init(previewModel: MixerModel, width: CGFloat, draft: MixerVolumeDraft?, search: String?, previewSystemOutput: SystemOutputModel) {
         _model = ObservedObject(wrappedValue: previewModel)
         panelWidth = width
         _volumeDraft = State(initialValue: draft)
         _searchQuery = State(initialValue: search)
+        INJECT_SYSTEM_OUTPUT
     }
 }
-"""
+""".replace("INJECT_SYSTEM_OUTPUT", output_fixture)
 scratch = Path(sys.argv[1])
 (scratch / "ProductionPanel.swift").write_text(panel)
 scenes = Path("Sources/VolumeScenes.swift").read_text()
@@ -93,7 +106,19 @@ EXTRACT
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
-    Sources/Localization.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Sources/ProcessOutputActivity.swift Sources/RouteNotice.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
+    Sources/Localization.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Sources/ProcessOutputActivity.swift Sources/RouteNotice.swift Sources/SystemOutputModel.swift Sources/SystemOutputView.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
+  if [[ "$1" == --system-output-capture ]]; then
+    capture="$2"
+    mkdir -p "$capture"
+    "$preview" system-available-light "$capture/available.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" system-fixed-dark "$capture/fixed.png" -AppleLanguages '(en)' -AppleLocale en_US
+    if [[ -n "${4:-}" ]]; then
+      board="$out/AppMixer-$version-系统输出离屏对照.png"
+      "$preview" compose-system-output "$board" "$4" "$capture"
+      printf '%s\n' "$board"
+    fi
+    exit 0
+  fi
   if [[ "$1" == --review-capture ]]; then
     capture="$2"
     mkdir -p "$capture"
@@ -142,7 +167,7 @@ EXTRACT
   exit 0
 fi
 if (( $# != 0 )); then
-  printf 'Usage: %s [--production|--scenes|--search|--activity|--ui-review <baseline-commit>]\n' "$0" >&2
+  printf 'Usage: %s [--production|--scenes|--search|--activity|--ui-review <baseline-commit>|--system-output-review <baseline-commit>]\n' "$0" >&2
   exit 2
 fi
 

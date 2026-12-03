@@ -1,0 +1,162 @@
+import CoreAudio
+import Dispatch
+import Foundation
+import Synchronization
+
+@MainActor extension SystemOutputModel {
+    convenience init() { self.init(backend: HALSystemOutputBackend()) }
+}
+
+@MainActor final class HALSystemOutputBackend: SystemOutputBackend {
+    private struct Listener {
+        let object: AudioObjectID
+        let address: AudioObjectPropertyAddress
+        let block: AudioObjectPropertyListenerBlock
+    }
+
+    private final class Epoch: Sendable {
+        let value = Atomic<UInt64>(0)
+    }
+
+    private let epoch = Epoch()
+    private let queue = DispatchQueue(label: "local.appmixer.system-output")
+    private let system = AudioObjectID(kAudioObjectSystemObject)
+    private var changed: (@MainActor @Sendable () -> Void)?
+    private var systemListeners: [Listener] = []
+    private var deviceListeners: [Listener] = []
+    private var watchedDevice: SystemOutputDevice?
+    private var watchedProperties: Set<AudioObjectPropertySelector> = []
+    private var monitoring = SystemOutputMonitoring(volume: false, mute: false)
+    var topologyEpoch: UInt64 { epoch.value.load(ordering: .sequentiallyConsistent) }
+
+    func startObserving(_ changed: @escaping @MainActor @Sendable () -> Void) -> Bool {
+        self.changed = changed
+        for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices] {
+            guard let listener = listen(system, HAL.address(selector), topology: true) else {
+                stopObserving()
+                return false
+            }
+            systemListeners.append(listener)
+        }
+        return true
+    }
+
+    func stopObserving() {
+        changed = nil
+        remove(deviceListeners)
+        remove(systemListeners)
+        deviceListeners.removeAll()
+        systemListeners.removeAll()
+        watchedDevice = nil
+        watchedProperties = []
+        monitoring = SystemOutputMonitoring(volume: false, mute: false)
+    }
+
+    func read() -> SystemOutputReading? {
+        let object = HAL.defaultOutput()
+        guard object != 0,
+              (try? HAL.value(object, kAudioDevicePropertyDeviceIsAlive, UInt32(0))) == 1,
+              let uid = try? HAL.string(object, kAudioDevicePropertyDeviceUID), !uid.isEmpty,
+              let name = try? HAL.string(object, kAudioObjectPropertyName), !name.isEmpty else { return nil }
+        let device = SystemOutputDevice(objectID: object, uid: uid)
+        let transport = try? HAL.value(object, kAudioDevicePropertyTransportType, UInt32(0))
+        let streams = try? HAL.ids(object, kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeOutput)
+        let unsupported: Set<UInt32> = [kAudioDeviceTransportTypeUnknown, kAudioDeviceTransportTypeVirtual,
+                                        kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeAirPlay]
+        let native = transport.map { !unsupported.contains($0) } == true
+            && streams?.isEmpty == false && !uid.hasPrefix("local.appmixer.")
+        let volume: Float32? = native ? try? readSettable(object, kAudioDevicePropertyVolumeScalar, Float32(0)) : nil
+        let mute: UInt32? = native ? try? readSettable(object, kAudioDevicePropertyMute, UInt32(0)) : nil
+        guard HAL.defaultOutput() == object else { return nil }
+        return SystemOutputReading(device: device, name: name,
+                                   volume: volume.flatMap { $0.isFinite && (0...1).contains($0) ? Double($0) : nil },
+                                   muted: mute.flatMap { $0 <= 1 ? $0 == 1 : nil })
+    }
+
+    func monitor(_ reading: SystemOutputReading?) -> SystemOutputMonitoring {
+        var requested: Set<AudioObjectPropertySelector> = []
+        if reading?.volume != nil { requested.insert(kAudioDevicePropertyVolumeScalar) }
+        if reading?.muted != nil { requested.insert(kAudioDevicePropertyMute) }
+        if watchedDevice == reading?.device, watchedProperties == requested { return monitoring }
+        remove(deviceListeners)
+        deviceListeners.removeAll()
+        watchedDevice = reading?.device
+        watchedProperties = requested
+        monitoring = SystemOutputMonitoring(volume: false, mute: false)
+        guard let device = reading?.device, !systemListeners.isEmpty else { return monitoring }
+        for selector in [kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceUID,
+                         kAudioObjectPropertyName, kAudioObjectPropertyControlList] {
+            guard let listener = listen(device.objectID, HAL.address(selector), topology: selector != kAudioObjectPropertyName) else {
+                remove(deviceListeners)
+                deviceListeners.removeAll()
+                return monitoring
+            }
+            deviceListeners.append(listener)
+        }
+        for selector in requested {
+            if let listener = listen(device.objectID, output(selector), topology: false) {
+                deviceListeners.append(listener)
+                if selector == kAudioDevicePropertyVolumeScalar { monitoring.volume = true }
+                if selector == kAudioDevicePropertyMute { monitoring.mute = true }
+            }
+        }
+        return monitoring
+    }
+
+    func write(_ change: SystemOutputChange, to device: SystemOutputDevice, epoch: UInt64) -> Bool {
+        guard epoch == topologyEpoch, let live = read(), live.device == device else { return false }
+        switch change {
+        case let .volume(value):
+            guard live.volume != nil, value.isFinite, (0...1).contains(value) else { return false }
+            return set(Float32(value), device: device, selector: kAudioDevicePropertyVolumeScalar, epoch: epoch)
+        case let .mute(muted):
+            guard live.muted != nil else { return false }
+            return set(UInt32(muted ? 1 : 0), device: device, selector: kAudioDevicePropertyMute, epoch: epoch)
+        }
+    }
+
+    private func set<T: BitwiseCopyable>(_ value: T, device: SystemOutputDevice, selector: AudioObjectPropertySelector,
+                                        epoch: UInt64) -> Bool {
+        var address = output(selector)
+        var value = value
+        // HAL provides no atomic default-device compare-and-set. Recheck immediately
+        // before writing to the captured object, never to a newly looked-up object.
+        guard epoch == topologyEpoch,
+              (try? HAL.string(device.objectID, kAudioDevicePropertyDeviceUID)) == device.uid,
+              (try? HAL.value(device.objectID, kAudioDevicePropertyDeviceIsAlive, UInt32(0))) == 1,
+              HAL.defaultOutput() == device.objectID, epoch == topologyEpoch else { return false }
+        return AudioObjectSetPropertyData(device.objectID, &address, 0, nil,
+                                          UInt32(MemoryLayout<T>.size), &value) == noErr
+    }
+
+    private func readSettable<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                                                   _ initial: T) throws -> T {
+        var address = output(selector)
+        var writable: DarwinBoolean = false
+        try checked(AudioObjectIsPropertySettable(object, &address, &writable), "Check main output control")
+        guard writable.boolValue else { throw HALFailure(operation: "Main output control is read-only", code: -1) }
+        return try HAL.value(object, selector, initial, scope: kAudioDevicePropertyScopeOutput)
+    }
+
+    private func output(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        HAL.address(selector, kAudioDevicePropertyScopeOutput)
+    }
+
+    private func listen(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress, topology: Bool) -> Listener? {
+        var address = address
+        let epoch = epoch
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            if topology { _ = epoch.value.wrappingAdd(1, ordering: .sequentiallyConsistent) }
+            Task { @MainActor [weak self] in self?.changed?() }
+        }
+        guard AudioObjectAddPropertyListenerBlock(object, &address, queue, block) == noErr else { return nil }
+        return Listener(object: object, address: address, block: block)
+    }
+
+    private func remove(_ listeners: [Listener]) {
+        for listener in listeners {
+            var address = listener.address
+            AudioObjectRemovePropertyListenerBlock(listener.object, &address, queue, listener.block)
+        }
+    }
+}

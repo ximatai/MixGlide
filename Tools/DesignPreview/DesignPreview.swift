@@ -45,7 +45,7 @@ struct Preference {
     @Published private var pinnedAppIDs: Set<String> = ["archive"]
     #endif
 
-    init() {
+    init(previewOutputName: String? = nil) {
         #if PRODUCTION_PANEL
         let chinese = Bundle.main.preferredLocalizations.first == "zh-Hans"
         let music = chinese ? "音乐" : "Music"
@@ -62,7 +62,7 @@ struct Preference {
             AudioApp(id: "quicktime", name: "QuickTime Player", url: URL(fileURLWithPath: "/System/Applications/QuickTime Player.app")),
             AudioApp(id: "archive", name: archive, active: false)
         ]
-        devices = [OutputDevice(id: 1, uid: "speaker", name: speakers)]
+        devices = [OutputDevice(id: 1, uid: "speaker", name: previewOutputName ?? speakers)]
     }
 
     #if PRODUCTION_PANEL
@@ -201,6 +201,26 @@ struct Preference {
     func copyDiagnostics() {}
 }
 
+#if PRODUCTION_PANEL
+@MainActor private final class PreviewSystemOutputBackend: SystemOutputBackend {
+    let topologyEpoch: UInt64 = 0
+    let reading: SystemOutputReading?
+
+    init(reading: SystemOutputReading?) { self.reading = reading }
+    func startObserving(_ changed: @escaping @MainActor @Sendable () -> Void) -> Bool { true }
+    func stopObserving() {}
+    func read() -> SystemOutputReading? { reading }
+    func monitor(_ reading: SystemOutputReading?) -> SystemOutputMonitoring {
+        SystemOutputMonitoring(volume: reading?.volume != nil, mute: reading?.muted != nil)
+    }
+    func write(_ change: SystemOutputChange, to device: SystemOutputDevice, epoch: UInt64) -> Bool { false }
+}
+
+@MainActor extension SystemOutputModel {
+    convenience init() { self.init(backend: PreviewSystemOutputBackend(reading: nil)) }
+}
+#endif
+
 struct PreviewHeader<Title: View, Actions: View>: View {
     @ViewBuilder let title: () -> Title
     @ViewBuilder let actions: () -> Actions
@@ -269,6 +289,10 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         let args = CommandLine.arguments
+        if args[1] == "compose-system-output" {
+            try render(systemOutputBoard(before: args[3], after: args[4]), to: args[2], appearance: .aqua)
+            return
+        }
         if args[1] == "compose-review" {
             try render(reviewBoard(before: args[3], after: args[4]), to: args[2], appearance: .aqua)
             return
@@ -279,8 +303,9 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             return
         }
 
-        let model = MixerModel()
         let dark = args[1].hasSuffix("-dark")
+        let fixedSystemOutput = args[1].hasPrefix("system-fixed")
+        let model = MixerModel(previewOutputName: fixedSystemOutput ? "External Display Audio" : nil)
         #if PRODUCTION_PANEL
         if args[1].hasPrefix("review-scene-create") {
             let content = VolumeScenesView(previewModel: model, name: model.fixtureSceneName, appIDs: ["safari", "music"])
@@ -299,7 +324,8 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             return
         }
         #endif
-        let reviewing = args[1].hasPrefix("review-")
+        let systemOutputCase = args[1].hasPrefix("system-")
+        let reviewing = args[1].hasPrefix("review-") || systemOutputCase
         let width: CGFloat = dark || reviewing ? 520 : 680
         #if PRODUCTION_PANEL
         let showingActivity = args[1].hasPrefix("activity-") || args[1].hasPrefix("review-activity")
@@ -315,7 +341,15 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             dark ? "no-match" : "Safari"
         } else { nil }
         let draft = dark && !reviewing && search == nil && !showingActivity ? MixerVolumeDraft(appID: "safari", openingFocus: nil, text: "37") : nil
-        let panel = MixerPanel(previewModel: model, width: width, draft: draft, search: search)
+        let systemReading: SystemOutputReading? = if systemOutputCase {
+            SystemOutputReading(device: SystemOutputDevice(objectID: 1, uid: "preview-device"),
+                                name: model.devices[0].name,
+                                volume: dark ? nil : 0.42, muted: dark ? nil : false)
+        } else { nil }
+        let outputModel = SystemOutputModel(backend: PreviewSystemOutputBackend(reading: systemReading))
+        outputModel.start()
+        let panel = MixerPanel(previewModel: model, width: width, draft: draft, search: search,
+                               previewSystemOutput: outputModel)
         #else
         let panel = args[1].hasPrefix("prior-") ? AnyView(ProposedMixerPanel(model: model, proposedWidth: width))
             : AnyView(LeadingPinMixerPanel(model: model, proposedWidth: width))
@@ -328,6 +362,29 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             to: args[2],
             appearance: dark ? .darkAqua : .aqua
         )
+    }
+
+    private static func systemOutputBoard(before: String, after: String) -> some View {
+        let cases = [("可调音量与静音 · 简体中文／浅色", "available"), ("固定电平输出 · English／深色", "fixed")]
+        return VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("AppMixer · 系统输出").font(.system(size: 30, weight: .semibold))
+                Text("生产 SwiftUI 与原生音量控件 · 模拟数据离屏渲染")
+                    .font(.system(size: 14)).foregroundStyle(.secondary)
+            }
+            ForEach(cases, id: \.1) { title, key in
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(title).font(.system(size: 17, weight: .semibold))
+                    HStack(alignment: .top, spacing: 16) {
+                        card("0.1.12", detail: "", image: NSImage(contentsOfFile: "\(before)/\(key).png")!, headline: false)
+                        card(previewVersion, detail: "", image: NSImage(contentsOfFile: "\(after)/\(key).png")!, headline: true)
+                    }
+                }
+            }
+        }
+        .foregroundStyle(Color(red: 0.12, green: 0.15, blue: 0.20))
+        .padding(24)
+        .background(Color(red: 0.93, green: 0.95, blue: 0.97))
     }
 
     private static func reviewBoard(before: String, after: String) -> some View {

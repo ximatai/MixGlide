@@ -1,4 +1,4 @@
-# AppMixer 0.1.12 — local engineering preview
+# AppMixer 0.1.13 — local engineering preview
 
 独立实现的 Apple Silicon / macOS 26+ 菜单栏音频工具。原生 A / Compact 面板：每应用一行，行首固定按钮、图标与名称、180 pt 音量滑块、地区感知百分比、独立静音、单输出原生菜单。英语回退与简体中文随 macOS 应用语言选择，没有自造语言切换。
 
@@ -9,7 +9,7 @@
 下列路径均相对于项目根目录。
 
 - 源码：`Sources/`，可选本地测试音源：`Tools/ToneSource.swift`
-- 本地交付：`build/0.1.12/AppMixer.app`。手动从源码复建的默认产物为 `build/AppMixer.app`。
+- 本地交付：`build/0.1.13/AppMixer.app`。手动从源码复建的默认产物为 `build/AppMixer.app`。
 - 两个可选验收音源：`build/Tone A.app`（440 Hz）、`build/Tone B.app`（660 Hz）。点击“播放”才输出低振幅信号，均未自动播放。
 - 架构与复盘：`docs/ARCHITECTURE.md`
 - 实测、性能和人工验收：`docs/VALIDATION.md`
@@ -119,3 +119,7 @@ Build 2 adds current-request activation, explicit-source retention on route faul
 ## 0.1.11 音频流活跃
 
 面板里的小波形表示 macOS 最近报告该 App 有活跃的音频输出流。即使设为静音、0%，或输出出现故障，进程仍可能保持输出流活跃。波形不表示响度，也无法确认声音已送达设备。没有近期证据时不显示波形。
+
+## 0.1.13 系统输出
+
+面板顶部的「系统输出」显示当前默认输出设备。设备提供可读、可写并可监听的原生主音量或静音时，对应控件才启用。拖动音量时先预览，释放后提交。切换设备时，先前操作不会转交到新设备。原有每 App 音量继续在下方独立调节。
