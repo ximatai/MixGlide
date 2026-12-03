@@ -1,4 +1,4 @@
-# AppMixer 0.1.9 — local engineering preview
+# AppMixer 0.1.10 — local engineering preview
 
 独立实现的 Apple Silicon / macOS 26+ 菜单栏音频工具。原生 A / Compact 面板：每应用一行，行首固定按钮、图标与名称、180 pt 音量滑块、地区感知百分比、独立静音、单输出原生菜单。英语回退与简体中文随 macOS 应用语言选择，没有自造语言切换。
 
@@ -9,7 +9,7 @@
 下列路径均相对于项目根目录。
 
 - 源码：`Sources/`，可选本地测试音源：`Tools/ToneSource.swift`
-- 本地交付：`build/0.1.9/AppMixer.app`。手动从源码复建的默认产物为 `build/AppMixer.app`。
+- 本地交付：`build/0.1.10/AppMixer.app`。手动从源码复建的默认产物为 `build/AppMixer.app`。
 - 两个可选验收音源：`build/Tone A.app`（440 Hz）、`build/Tone B.app`（660 Hz）。点击“播放”才输出低振幅信号，均未自动播放。
 - 架构与复盘：`docs/ARCHITECTURE.md`
 - 实测、性能和人工验收：`docs/VALIDATION.md`
@@ -111,3 +111,7 @@ Build 2 adds current-request activation, explicit-source retention on route faul
 本版只修改当前在线、已有 AppMixer 输出渲染证据的 App，只降低音量或静音。离线、处理中尚未确认、会增响或解除静音的项单独列出并跳过。预览过期时，查看更新后的结果再确认。界面报告更新的偏好和跳过数，实际声音需要听测。
 
 一个场景占用原来的一步撤销槽。所有目标与已修改字段都仍匹配且满足原有增益安全检查才一起回退。任何一项失效会保留整步记录，可用性通过标题菜单显示。场景不保存或选择输出，不自动触发。
+
+## 0.1.10 查找 App
+
+列表较长时，从 AppMixer 顶栏操作菜单选「查找 App…」，或在面板内按 ⌘F。按名称或 Bundle ID 即时筛选当前列表，结果保留原顺序。清空查询会显示所有可查找的 App，按 Esc 退出查找。

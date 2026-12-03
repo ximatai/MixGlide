@@ -2768,6 +2768,114 @@
           }
         }
       }
+    },
+    "Find App…": {
+      "comment": "Opens the temporary app search in the AppMixer panel.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find App…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查找 App…"
+          }
+        }
+      }
+    },
+    "Search Apps": {
+      "comment": "Search-field placeholder and accessible name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Apps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索 App"
+          }
+        }
+      }
+    },
+    "Search by app name or bundle ID.": {
+      "comment": "Accessibility hint describing the local search scope.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search by app name or bundle ID."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按 App 名称或 Bundle ID 搜索。"
+          }
+        }
+      }
+    },
+    "Clear Search": {
+      "comment": "Clears the search text while leaving the field open.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Search"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除搜索"
+          }
+        }
+      }
+    },
+    "No apps match your search.": {
+      "comment": "Empty results for an active query.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No apps match your search."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有符合搜索条件的 App。"
+          }
+        }
+      }
+    },
+    "No searchable apps.": {
+      "comment": "No controllable rows are available to search.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No searchable apps."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有可搜索的 App。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

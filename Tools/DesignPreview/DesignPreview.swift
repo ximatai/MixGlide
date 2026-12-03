@@ -256,9 +256,9 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         let args = CommandLine.arguments
-        if args[1] == "compose" || args[1] == "compose-scenes" {
+        if args[1].hasPrefix("compose") {
             let images = args.dropFirst(3).map { NSImage(contentsOfFile: $0)! }
-            try render(board(images, scenes: args[1] == "compose-scenes"), to: args[2], appearance: .aqua)
+            try render(board(images, mode: args[1]), to: args[2], appearance: .aqua)
             return
         }
 
@@ -277,8 +277,9 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         #endif
         let width: CGFloat = dark ? 520 : 680
         #if PRODUCTION_PANEL
-        let draft = dark ? MixerVolumeDraft(appID: "safari", openingFocus: nil, text: "37") : nil
-        let panel = MixerPanel(previewModel: model, width: width, draft: draft)
+        let search: String? = args[1].hasPrefix("search-") ? (dark ? "no-match" : "Safari") : nil
+        let draft = dark && search == nil ? MixerVolumeDraft(appID: "safari", openingFocus: nil, text: "37") : nil
+        let panel = MixerPanel(previewModel: model, width: width, draft: draft, search: search)
         #else
         let panel = args[1].hasPrefix("prior-") ? AnyView(ProposedMixerPanel(model: model, proposedWidth: width))
             : AnyView(LeadingPinMixerPanel(model: model, proposedWidth: width))
@@ -293,10 +294,13 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         )
     }
 
-    private static func board(_ images: [NSImage], scenes: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 24) {
+    private static func board(_ images: [NSImage], mode: String) -> some View {
+        let scenes = mode == "compose-scenes"
+        let search = mode == "compose-search"
+        let title = scenes ? "音量场景" : search ? "查找 App" : "Compact"
+        return VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 7) {
-                Text(scenes ? "AppMixer · 音量场景" : "AppMixer · Compact")
+                Text("AppMixer · \(title)")
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(Color(red: 0.12, green: 0.15, blue: 0.20))
                 Text(boardSubtitle)
@@ -307,6 +311,9 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             if scenes {
                 card("\(previewVersion) · 场景预览", detail: "简体中文 · 浅色", image: images[0], headline: true)
                 card("\(previewVersion) · 场景预览", detail: "English · 深色", image: images[1], headline: true)
+            } else if search {
+                card("\(previewVersion) · 匹配结果", detail: "简体中文 · 浅色", image: images[0], headline: true)
+                card("\(previewVersion) · 无匹配", detail: "English · 深色", image: images[1], headline: true)
             } else {
                 card("\(previewVersion) · 生产面板", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: true)
                 card("\(previewVersion) · 生产面板", detail: "English · 深色 · 520 pt · 未提交草稿", image: images[1], headline: true)

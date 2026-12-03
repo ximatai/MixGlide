@@ -7,7 +7,7 @@ enum MixerRowControl: Hashable {
 }
 
 enum MixerPanelFocus: Hashable {
-    case navigation, actions
+    case navigation, actions, search, clearSearch
     case row(AudioApp.ID, MixerRowControl)
 }
 
@@ -43,61 +43,34 @@ struct MixerVolumeDraft {
     @State private var volumeDraft: MixerVolumeDraft?
     @State private var focusedIssueRowID: AudioApp.ID?
     @State private var sceneUndoBlocked = false
+    @State private var searchQuery: String?
+    @State private var searchReturnFocus: MixerPanelFocus?
+    @State private var panelWindow = MixerPanelWindowReference()
     @FocusState private var focusedControl: MixerPanelFocus?
 
-    private var rows: [AudioApp] { dragRows ?? model.apps }
+    private var availableRows: [AudioApp] { dragRows ?? model.apps }
+    private var rows: [AudioApp] { matchingRows(availableRows) }
+
+    private func matchingRows(_ apps: [AudioApp]) -> [AudioApp] {
+        guard let searchQuery else { return apps }
+        return apps.filter {
+            $0.controllable && MixerPanelSearch.matches(query: searchQuery, name: $0.name, bundleID: $0.id)
+        }
+    }
     private var selectedRow: AudioApp? { rows.first { $0.id == selectedAppID } ?? rows.first }
     private var rowNavigationFocused: Bool { focusedControl == .navigation }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            panelContent(compact: panelWidth < 560, proxy: proxy)
-                .frame(width: panelWidth)
-            .onChange(of: rows.map(\.id)) { _, ids in
-                if let draft = volumeDraft, !ids.contains(draft.appID) {
-                    volumeDraft = nil
-                    if !model.needsConsent, focusedControl == .row(draft.appID, .volumeField) {
-                        focusedControl = .actions
-                    }
-                }
-                if let id = focusedIssueRowID, !ids.contains(id) {
-                    focusedIssueRowID = nil
-                    if !model.needsConsent, focusedControl == nil || focusedControl == .row(id, .issue) {
-                        focusedControl = .actions
-                    }
-                }
-                scrollToFocusedRow(using: proxy)
-            }
-            .onChange(of: focusedControl) { oldFocus, focus in
-                if focus != .navigation { finishArrowVolumeGesture() }
-                if let draft = volumeDraft {
-                    let field: MixerPanelFocus = .row(draft.appID, .volumeField)
-                    if oldFocus == field, focus != field { volumeDraft = nil }
-                }
-                if case let .row(id, _) = focus { selectedAppID = id }
-                if case let .row(id, .issue) = focus {
-                    focusedIssueRowID = id
-                } else if focus != nil {
-                    focusedIssueRowID = nil
-                }
-                scrollToFocusedRow(using: proxy)
-            }
-            .onChange(of: selectedRow?.id) { _, id in
-                if arrowVolumeGesture != nil, !volumeKeySequence.owns(appID: id) { finishArrowVolumeGesture() }
-                if rowNavigationFocused { scrollToFocusedRow(using: proxy) }
-            }
-            .onChange(of: volumeDraft?.invalid) { _, invalid in
-                if invalid == true, let id = volumeDraft?.appID { proxy.scrollTo(id, anchor: .bottom) }
-            }
-        }
+        keyboardPanel
         .defaultFocus($focusedControl, .navigation)
+        .onExitCommand(perform: searchExitAction)
         .onDisappear {
             selectedAppID = nil
             focusedIssueRowID = nil
-            cancelVolumeInput()
+            clearPanelInput()
         }
         .onChange(of: model.needsConsent) { _, presenting in
-            if presenting { cancelVolumeInput() }
+            if presenting { clearPanelInput() }
         }
         .alert(L10n.text("Let AppMixer process the audio of the apps you choose?"), isPresented: $model.needsConsent) {
             Button(L10n.text("Start processing")) {
@@ -113,25 +86,90 @@ struct MixerVolumeDraft {
             Text(L10n.text("This undo made no changes. Every app changed by the scene must be safe to restore."))
         }
         .background {
-            MixerWindowDeactivationObserver(onDeactivate: cancelVolumeInput)
+            MixerWindowDeactivationObserver(windowReference: panelWindow, onDeactivate: cancelVolumeInput,
+                                           onClose: clearPanelInput)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .background {
-            Button(L10n.text("Quit AppMixer")) { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
-                .hidden()
-                .accessibilityHidden(true)
+        .background { panelShortcuts }
+    }
+
+    private var keyboardPanel: some View {
+        ScrollViewReader { proxy in
+            panelContent(compact: panelWidth < 560, proxy: proxy)
+                .frame(width: panelWidth)
+                .onChange(of: rows.map(\.id)) { _, ids in
+                    visibleRowsChanged(ids)
+                    scrollToFocusedRow(using: proxy)
+                }
+                .onChange(of: focusedControl) { (oldFocus: MixerPanelFocus?, focus: MixerPanelFocus?) in
+                    focusChanged(from: oldFocus, to: focus)
+                    scrollToFocusedRow(using: proxy)
+                }
+                .onChange(of: selectedRow?.id) { _, id in
+                    if arrowVolumeGesture != nil, !volumeKeySequence.owns(appID: id) { finishArrowVolumeGesture() }
+                    if rowNavigationFocused { scrollToFocusedRow(using: proxy) }
+                }
+                .onChange(of: volumeDraft?.invalid) { _, invalid in
+                    if invalid == true, let id = volumeDraft?.appID { proxy.scrollTo(id, anchor: .bottom) }
+                }
         }
     }
 
+    private var panelShortcuts: some View {
+        VStack {
+            Button(L10n.text("Find App…")) {
+                guard let window = panelWindow.window, window.isKeyWindow, window.isVisible else { return }
+                openSearch()
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            Button(L10n.text("Quit AppMixer")) { NSApplication.shared.terminate(nil) }
+                .keyboardShortcut("q")
+        }
+        .hidden()
+        .accessibilityHidden(true)
+    }
+
+    private var searchExitAction: (() -> Void)? {
+        guard searchQuery != nil else { return nil }
+        return { handleSearchExit() }
+    }
+
+    private func visibleRowsChanged(_ ids: [AudioApp.ID]) {
+        let fallback: MixerPanelFocus = searchQuery == nil ? .actions : .search
+        if let draft = volumeDraft, !ids.contains(draft.appID) {
+            volumeDraft = nil
+            if !model.needsConsent, focusedControl == .row(draft.appID, .volumeField) {
+                focusedControl = fallback
+            }
+        }
+        if let id = focusedIssueRowID, !ids.contains(id) {
+            focusedIssueRowID = nil
+            if !model.needsConsent, focusedControl == nil || focusedControl == .row(id, .issue) {
+                focusedControl = fallback
+            }
+        }
+        if searchQuery != nil, !model.needsConsent, case let .row(id, _) = focusedControl, !ids.contains(id) {
+            focusedControl = .search
+        }
+    }
+
+    private var emptyRowsMessage: String {
+        guard let searchQuery else { return L10n.text("Apps appear here when they play audio.") }
+        return searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? L10n.text("No searchable apps.")
+            : L10n.text("No apps match your search.")
+    }
+
     private func panelContent(compact: Bool, proxy: ScrollViewProxy) -> some View {
-        let keyboardSelection = rowNavigationFocused ? selectedRow?.id : nil
+        let rows = rows
+        let keyboardSelection = rowNavigationFocused ? (rows.first { $0.id == selectedAppID } ?? rows.first)?.id : nil
         let notices = rows.compactMap { model.inlineNotice(for: $0) }
         let validationHeight = volumeDraft?.invalid == true ? 20 : 0
 
         return VStack(alignment: .leading, spacing: 8) {
             header
+            if let searchQuery { searchField(query: searchQuery) }
             if let error = model.globalError {
                 Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
             } else if let permission = model.permissionNotice {
@@ -141,7 +179,7 @@ struct MixerVolumeDraft {
                     .padding(.horizontal, 12)
             }
             if rows.isEmpty {
-                Text(L10n.text("Apps appear here when they play audio."))
+                Text(emptyRowsMessage)
                     .foregroundStyle(.secondary)
                     .font(.callout)
                     .frame(maxWidth: .infinity, minHeight: 72)
@@ -168,6 +206,92 @@ struct MixerVolumeDraft {
             }
         }
         .padding(10)
+    }
+
+    private func searchField(query: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(L10n.text("Search Apps"), text: Binding(get: { searchQuery ?? "" }, set: { value in
+                if searchQuery != nil { searchQuery = value }
+            }))
+            .textFieldStyle(.roundedBorder)
+            .focused($focusedControl, equals: .search)
+            .accessibilityLabel(L10n.text("Search Apps"))
+            .accessibilityHint(L10n.text("Search by app name or bundle ID."))
+            .onAppear {
+                if searchQuery != nil { focusedControl = .search }
+            }
+            Button {
+                searchQuery = ""
+                focusedControl = .search
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(query.isEmpty)
+            .focused($focusedControl, equals: .clearSearch)
+            .accessibilityLabel(L10n.text("Clear Search"))
+            .help(L10n.text("Clear Search"))
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private func openSearch() {
+        guard !model.needsConsent, dragRows == nil else { return }
+        finishArrowVolumeGesture()
+        if searchQuery == nil {
+            selectedAppID = selectedRow?.id
+            searchReturnFocus = focusedControl
+            volumeDraft = nil
+            searchQuery = ""
+        } else {
+            focusedControl = .search
+        }
+    }
+
+    private func handleSearchExit() {
+        guard searchQuery != nil, !model.needsConsent else { return }
+        if let event = NSApp.currentEvent, event.type == .keyDown, event.isARepeat { return }
+        // Let the native field editor cancel marked IME text before closing anything.
+        if (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true { return }
+        if case let .row(id, .volumeField) = focusedControl {
+            if volumeDraft?.appID == id {
+                volumeDraft = nil
+                focusedControl = .row(id, .volumeValue)
+            }
+            return
+        }
+        closeSearch()
+    }
+
+    private func closeSearch() {
+        finishArrowVolumeGesture()
+        let target: MixerPanelFocus?
+        if case .row = focusedControl {
+            target = focusedControl
+        } else {
+            target = searchReturnFocus
+        }
+        searchQuery = nil
+        searchReturnFocus = nil
+        focusedControl = restoredSearchFocus(target)
+    }
+
+    private func restoredSearchFocus(_ target: MixerPanelFocus?) -> MixerPanelFocus {
+        if target == .actions { return .actions }
+        guard case let .row(id, control) = target,
+              let app = availableRows.first(where: { $0.id == id }), app.controllable else { return .navigation }
+        switch control {
+        case .volumeField: return .row(id, .volumeValue)
+        case .issue where model.rowIssue(for: app) == nil: return .row(id, .output)
+        case .retry where !model.enabled || model.inlineNotice(for: app) == nil: return .row(id, .output)
+        default: return .row(id, control)
+        }
     }
 
     private func permissionMessage(_ permission: MixerPermissionNotice) -> String {
@@ -210,6 +334,8 @@ struct MixerVolumeDraft {
     }
 
     @ViewBuilder private var headerActions: some View {
+        Button(L10n.text("Find App…"), action: openSearch)
+        Divider()
         Button(L10n.text("Add Favorite App…")) { model.chooseApplicationToPin() }
         pinnedOrderMenu
         Button(L10n.text("Volume Scenes…")) {
@@ -266,6 +392,20 @@ struct MixerVolumeDraft {
         model.movePinnedApp(id, by: offset)
     }
 
+    private func focusChanged(from oldFocus: MixerPanelFocus?, to focus: MixerPanelFocus?) {
+        if focus != .navigation { finishArrowVolumeGesture() }
+        if let draft = volumeDraft {
+            let field: MixerPanelFocus = .row(draft.appID, .volumeField)
+            if oldFocus == field, focus != field { volumeDraft = nil }
+        }
+        if case let .row(id, _) = focus { selectedAppID = id }
+        if case let .row(id, .issue) = focus {
+            focusedIssueRowID = id
+        } else if focus != nil {
+            focusedIssueRowID = nil
+        }
+    }
+
     private func scrollToFocusedRow(using proxy: ScrollViewProxy) {
         if rowNavigationFocused, let id = selectedRow?.id {
             proxy.scrollTo(id)
@@ -278,10 +418,11 @@ struct MixerVolumeDraft {
         let oldRows = rows
         let focus = focusedControl
         model.togglePinned(app)
-        let remaining = model.apps
-        guard !remaining.contains(where: { $0.id == app.id }),
+        let allRemaining = model.apps
+        guard !allRemaining.contains(where: { $0.id == app.id }),
               let index = oldRows.firstIndex(where: { $0.id == app.id }) else { return }
 
+        let remaining = matchingRows(allRemaining)
         let controllableIDs = Set(remaining.filter(\.controllable).map(\.id))
         let next = oldRows[(index + 1)...].first { controllableIDs.contains($0.id) }
         let previous = oldRows[..<index].last { controllableIDs.contains($0.id) }
@@ -293,7 +434,7 @@ struct MixerVolumeDraft {
             proxy.scrollTo(replacement.id)
             focusedControl = .row(replacement.id, .pin)
         } else {
-            focusedControl = .actions
+            focusedControl = searchQuery == nil ? .actions : .search
         }
     }
 
@@ -309,6 +450,12 @@ struct MixerVolumeDraft {
         finishArrowVolumeGesture()
     }
 
+    private func clearPanelInput() {
+        searchQuery = nil
+        searchReturnFocus = nil
+        cancelVolumeInput()
+    }
+
     private func handleNavigationKey(_ press: KeyPress) -> KeyPress.Result {
         guard rowNavigationFocused else { return .ignored }
         if press.phase == .up {
@@ -318,6 +465,11 @@ struct MixerVolumeDraft {
         }
         guard !model.needsConsent, press.modifiers.isEmpty else { return .ignored }
         if press.key == .escape {
+            guard press.phase == .down else { return .handled }
+            if searchQuery != nil {
+                closeSearch()
+                return .handled
+            }
             finishArrowVolumeGesture()
             // Only dismiss the panel that received this key, with native menus and controls outside this focus.
             guard let panel = NSApp.currentEvent?.window, panel.isKeyWindow else { return .ignored }
@@ -357,26 +509,38 @@ struct MixerVolumeDraft {
     }
 }
 
+@MainActor private final class MixerPanelWindowReference {
+    weak var window: NSWindow?
+}
+
 private struct MixerWindowDeactivationObserver: NSViewRepresentable {
+    let windowReference: MixerPanelWindowReference
     let onDeactivate: () -> Void
+    let onClose: () -> Void
 
     func makeNSView(context: Context) -> ObserverView {
         let view = ObserverView()
+        view.windowReference = windowReference
         view.onDeactivate = onDeactivate
+        view.onClose = onClose
         return view
     }
 
     func updateNSView(_ view: ObserverView, context: Context) {
         view.onDeactivate = onDeactivate
+        view.onClose = onClose
     }
 
     static func dismantleNSView(_ view: ObserverView, coordinator: ()) {
         view.stopObserving()
         view.onDeactivate = nil
+        view.onClose = nil
     }
 
     final class ObserverView: NSView {
+        var windowReference: MixerPanelWindowReference?
         var onDeactivate: (() -> Void)?
+        var onClose: (() -> Void)?
         private weak var observedWindow: NSWindow?
 
         override func viewDidMoveToWindow() {
@@ -385,6 +549,7 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
             stopObserving()
             guard let window else { return }
             observedWindow = window
+            windowReference?.window = window
             let center = NotificationCenter.default
             center.addObserver(self, selector: #selector(windowDeactivated),
                                name: NSWindow.didResignKeyNotification, object: window)
@@ -396,12 +561,23 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
             let center = NotificationCenter.default
             center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: observedWindow)
             center.removeObserver(self, name: NSWindow.willCloseNotification, object: observedWindow)
+            if windowReference?.window === observedWindow { windowReference?.window = nil }
             observedWindow = nil
         }
 
         @objc private func windowDeactivated(_ notification: Notification) {
             guard let observedWindow, notification.object as? NSWindow === observedWindow else { return }
+            if notification.name == NSWindow.willCloseNotification {
+                onClose?()
+                return
+            }
             onDeactivate?()
+            // A child menu or popover may temporarily make a still visible panel resign key.
+            DispatchQueue.main.async { [weak self, weak observedWindow] in
+                guard let self, let observedWindow, self.observedWindow === observedWindow,
+                      !observedWindow.isVisible else { return }
+                self.onClose?()
+            }
         }
     }
 }

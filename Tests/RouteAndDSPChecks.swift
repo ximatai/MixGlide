@@ -14,6 +14,7 @@ enum RouteAndDSPChecks {
     static func main() throws {
         try checkIssuePresentation()
         try checkVolumePercentInput()
+        try checkPanelSearch()
         try checkAudioChangeHistory()
         try checkUndoOutputSafety()
         try checkVolumeSceneStorage()
@@ -66,6 +67,24 @@ enum RouteAndDSPChecks {
             try require(parseVolumePercent(text, locale: english) == nil, "Invalid input must not parse: \(text).")
         }
         print("PASS: strict localized percentage parsing and invalid pasted input")
+    }
+
+    private static func checkPanelSearch() throws {
+        let rows = [
+            (name: "Café", id: "com.example.chat"),
+            (name: "音乐", id: "com.example.music"),
+            (name: "Café", id: "com.other.chat")
+        ]
+        func matches(_ query: String) -> [String] {
+            rows.filter { MixerPanelSearch.matches(query: query, name: $0.name, bundleID: $0.id) }.map(\.id)
+        }
+        try require(matches(" \n ") == rows.map(\.id), "A blank filter keeps every row in its original order.")
+        try require(matches("  CAFÉ  ") == [rows[0].id, rows[2].id], "Matching names preserve original order and distinct IDs.")
+        try require(matches("ＣＡＦＥ") == [rows[0].id, rows[2].id], "Name matching tolerates accents and full-width forms.")
+        try require(matches("音") == [rows[1].id], "A Chinese display name can be matched directly.")
+        try require(matches("EXAMPLE.CHAT") == [rows[0].id], "An ID substring disambiguates identical display names.")
+        try require(matches("other-music").isEmpty, "An unrelated query must not produce a result.")
+        print("PASS: panel search matches visible names and IDs without sorting or collapsing rows")
     }
 
     private static func checkAudioChangeHistory() throws {

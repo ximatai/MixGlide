@@ -21,7 +21,7 @@ cat > "$host/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 
-if [[ "${1:-}" == --production || "${1:-}" == --scenes ]]; then
+if [[ "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --search ]]; then
   version="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$host/Info.plist"
   python3 - "$scratch" <<'EXTRACT'
@@ -31,13 +31,14 @@ import sys
 source = Path("Sources/AppMixer.swift").read_text()
 panel, marker, _ = source.partition("@MainActor final class AppDelegate")
 assert marker, "Cannot locate the production panel boundary"
-# Seed only a fixture draft for the narrow board; the TextField and layout are production views.
+# Seed isolated draft or query state into the production views.
 panel += """
 extension MixerPanel {
-    init(previewModel: MixerModel, width: CGFloat, draft: MixerVolumeDraft?) {
+    init(previewModel: MixerModel, width: CGFloat, draft: MixerVolumeDraft?, search: String?) {
         _model = ObservedObject(wrappedValue: previewModel)
         panelWidth = width
         _volumeDraft = State(initialValue: draft)
+        _searchQuery = State(initialValue: search)
     }
 }
 """
@@ -62,12 +63,20 @@ EXTRACT
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
-    Sources/Localization.swift Sources/VolumePercent.swift Sources/RouteNotice.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
+    Sources/Localization.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Sources/RouteNotice.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
   if [[ "$1" == --scenes ]]; then
     "$preview" scene-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" scene-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
     board="$out/AppMixer-$version-音量场景离屏预览.png"
     "$preview" compose-scenes "$board" "$scratch/light.png" "$scratch/dark.png"
+    printf '%s\n' "$board"
+    exit 0
+  fi
+  if [[ "$1" == --search ]]; then
+    "$preview" search-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" search-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
+    board="$out/AppMixer-$version-查找离屏预览.png"
+    "$preview" compose-search "$board" "$scratch/light.png" "$scratch/dark.png"
     printf '%s\n' "$board"
     exit 0
   fi
@@ -79,7 +88,7 @@ EXTRACT
   exit 0
 fi
 if (( $# != 0 )); then
-  printf 'Usage: %s [--production|--scenes]\n' "$0" >&2
+  printf 'Usage: %s [--production|--scenes|--search]\n' "$0" >&2
   exit 2
 fi
 
