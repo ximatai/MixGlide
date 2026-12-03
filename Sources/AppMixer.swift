@@ -4,15 +4,27 @@ import AppKit
 @MainActor struct MixerPanel: View {
     @ObservedObject var model: MixerModel
     @State private var dragRows: [AudioApp]?
+    @State private var selectedAppID: AudioApp.ID?
+    @FocusState private var rowNavigationFocused: Bool
 
     private var rows: [AudioApp] { dragRows ?? model.apps }
+    private var selectedRow: AudioApp? { rows.first { $0.id == selectedAppID } ?? rows.first }
 
     var body: some View {
+        let keyboardSelection = rowNavigationFocused ? selectedRow : nil
+
         VStack(alignment: .leading, spacing: 8) {
             Text("AppMixer")
                 .font(.headline)
                 .padding(.horizontal, 12)
                 .padding(.top, 6)
+                .focusable()
+                .focused($rowNavigationFocused)
+                .focusEffectDisabled()
+                .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .escape],
+                            phases: [.down, .repeat], action: handleNavigationKey)
+                .accessibilityValue(keyboardSelection?.name ?? "")
+                .accessibilityHint(L10n.text("Use the up and down arrows to select an app, and the left and right arrows to change its volume."))
                 .contextMenu {
                     Button(model.enabled ? L10n.text("Pause audio processing") : L10n.text("Enable audio processing")) {
                         if model.enabled {
@@ -22,6 +34,7 @@ import AppKit
                         }
                     }
                     Button(L10n.text("Retry")) { model.retry() }
+                    Button(L10n.text("Copy Diagnostics")) { model.copyDiagnostics() }
                     Divider()
                     Button(L10n.text("Quit AppMixer")) { NSApplication.shared.terminate(nil) }
                 }
@@ -34,17 +47,25 @@ import AppKit
                     .font(.callout)
                     .frame(maxWidth: .infinity, minHeight: 72)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(rows) { app in
-                            AppRow(model: model, app: app, onEditingVolume: { editing in
-                                if editing { dragRows = model.apps }
-                                else { dragRows = nil }
-                            })
-                            if app.id != rows.last?.id {
-                                Divider().padding(.leading, 42)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(rows) { app in
+                                AppRow(model: model, app: app, keyboardSelected: keyboardSelection?.id == app.id) { editing in
+                                    dragRows = editing ? model.apps : nil
+                                }
+                                .id(app.id)
+                                if app.id != rows.last?.id {
+                                    Divider().padding(.leading, 42)
+                                }
                             }
                         }
+                    }
+                    .onChange(of: selectedRow?.id) { _, id in
+                        if rowNavigationFocused, let id { proxy.scrollTo(id) }
+                    }
+                    .onChange(of: rowNavigationFocused) { _, focused in
+                        if focused, let id = selectedRow?.id { proxy.scrollTo(id) }
                     }
                 }
                 .frame(height: min(420, CGFloat(rows.count * 44 + rows.filter {
@@ -54,12 +75,16 @@ import AppKit
         }
         .padding(10)
         .frame(width: 680)
-        .onDisappear { dragRows = nil }
+        .defaultFocus($rowNavigationFocused, true)
+        .onDisappear {
+            dragRows = nil
+            selectedAppID = nil
+        }
         .alert(L10n.text("Let AppMixer process the audio of the apps you choose?"), isPresented: $model.needsConsent) {
             Button(L10n.text("Start processing")) {
                 if !model.enabled { model.toggleEnabled() }
             }
-            Button(L10n.text("Later"), role: .cancel) {}
+            Button(L10n.text("Don't Enable"), role: .cancel) { model.deferConsent() }
         } message: {
             Text(L10n.text("macOS will ask for permission to record system audio. AppMixer adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow AppMixer in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."))
         }
@@ -70,11 +95,44 @@ import AppKit
                 .accessibilityHidden(true)
         }
     }
+
+    private func handleNavigationKey(_ press: KeyPress) -> KeyPress.Result {
+        guard rowNavigationFocused, !model.needsConsent, press.modifiers.isEmpty else { return .ignored }
+        if press.key == .escape {
+            // Only dismiss the panel that received this key, with native menus and controls outside this focus.
+            guard let panel = NSApp.currentEvent?.window, panel.isKeyWindow else { return .ignored }
+            panel.orderOut(nil)
+            return .handled
+        }
+        let apps = rows
+        guard let app = selectedRow, let index = apps.firstIndex(where: { $0.id == app.id }) else {
+            return .ignored
+        }
+        switch press.key {
+        case .upArrow, .downArrow:
+            let offset = press.key == .upArrow ? -1 : 1
+            let next = min(apps.count - 1, max(0, index + offset))
+            selectedAppID = apps[next].id
+        case .leftArrow, .rightArrow:
+            guard app.controllable else { return .ignored }
+            // A held key should never adjust a different app after the chosen row disappears.
+            guard press.phase != .repeat || selectedAppID == app.id else { return .handled }
+            selectedAppID = app.id
+            let offset = press.key == .leftArrow ? -1.0 : 1.0
+            let current = model.preference(app).volume
+            let next = min(100, max(0, current + offset))
+            if next != current { model.edit(app) { $0.volume = next } }
+        default:
+            return .ignored
+        }
+        return .handled
+    }
 }
 
 @MainActor struct AppRow: View {
     @ObservedObject var model: MixerModel
     let app: AudioApp
+    var keyboardSelected = false
     var onEditingVolume: (Bool) -> Void = { _ in }
 
     private var preference: Preference { model.preference(app) }
@@ -147,7 +205,17 @@ import AppKit
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 9)
+        .background {
+            if keyboardSelected {
+                RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.12))
+            }
+        }
         .contextMenu {
+            Button(model.isPinned(app) ? L10n.text("Unpin App") : L10n.text("Pin App")) { model.togglePinned(app) }
+                .disabled(!app.controllable)
+            Divider()
+            Button(L10n.text("Reset Volume")) { model.resetVolume(app) }
+                .disabled(!app.controllable || (preference.volume == 100 && !preference.muted))
             Button(L10n.text("Restore defaults")) { model.reset(app) }
                 .disabled(!preference.customized || !app.controllable)
         }

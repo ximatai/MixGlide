@@ -20,8 +20,13 @@ enum RouteAndDSPChecks {
         try checkOutputFence()
         try checkSystemOutput()
         try checkMuteAndReset()
+        try checkPinnedApplicationVisibility()
+        try checkLegacyPreferenceIdentity()
+        try checkResetVolumePreservesOutput()
+        try checkLocalDiagnosticPrivacy()
         try checkFloatFormatContract()
         try checkFirstBufferAndSingleChannelInput()
+        print("PASS: pinned application persistence and visibility, legacy app identity, volume reset preserves explicit output")
         print("PASS: superseded B preparation cleanup, sticky scan/retry, explicit source tap retention, hard output fence")
         print("PASS: explicit UID disconnect/reconnect, system default changes, persisted mute/gain, customization release predicate, Float32 format, first-buffer gain, single-channel signal and IO counters")
     }
@@ -190,6 +195,106 @@ enum RouteAndDSPChecks {
         restored.muted = false
         restored.volume = 0
         try require(restored.customized && restored.gain == 0, "A zero-volume slider value must remain a customization.")
+    }
+
+    private static func checkPinnedApplicationVisibility() throws {
+        let idle = AudioApp(
+            id: "local.tests.pinned", name: "Pinned Player", url: URL(fileURLWithPath: "/Applications/Pinned Player.app"),
+            processes: [81], active: false, sourceDevices: []
+        )
+        let other = AudioApp(
+            id: "local.tests.other", name: "Other Player", url: nil,
+            processes: [], active: false, sourceDevices: []
+        )
+        let pins = [idle.id: PinnedApplication(idle), other.id: PinnedApplication(other)]
+        let stored = try JSONEncoder().encode(pins)
+        let restored = try JSONDecoder().decode([String: PinnedApplication].self, from: stored)
+        try require(restored == pins, "Pinned identities must survive a dictionary persistence round trip.")
+
+        let unpinned = visibleAudioApps([idle], preferences: [:], pinned: [:])
+        try require(unpinned.isEmpty, "An idle app without a pin or customization stays out of the list.")
+
+        let idleRows = visibleAudioApps([idle], preferences: [:], pinned: restored)
+        try require(idleRows.filter { $0.id == idle.id } == [idle], "A pinned live app stays visible when idle and retains its live identity.")
+        try require(!shouldManageRoute(idle, preference: nil), "A pin alone must not open a route for a live application.")
+
+        let exitedRows = visibleAudioApps([], preferences: [:], pinned: restored)
+        try require(Set(exitedRows.map(\.id)) == Set(pins.keys), "All pinned applications remain visible after exit.")
+        guard let exited = exitedRows.first(where: { $0.id == idle.id }) else {
+            throw CheckFailure(description: "The pinned application disappeared after exit.")
+        }
+        try require(exited.name == idle.name && exited.url?.path == idle.url?.path, "An exited pin retains its saved display name and path.")
+        try require(!exited.active && exited.processes.isEmpty && exited.sourceDevices.isEmpty, "An exited pin must not invent live audio state.")
+
+        var volumeOnly = Preference(volume: 50, name: idle.name)
+        try require(!shouldManageRoute(idle, preference: volumeOnly), "Idle customization waits without starting a route.")
+        var playing = idle
+        playing.active = true
+        try require(shouldManageRoute(playing, preference: volumeOnly), "Customization becomes eligible when output IO starts.")
+        try require(!shouldManageRoute(playing, preference: nil), "A playing pin alone still does not start a route.")
+        try require(!shouldManageRoute(exited, preference: volumeOnly), "An exited application's saved volume must not open a route.")
+        volumeOnly.resetVolume()
+        try require(!shouldManageRoute(idle, preference: volumeOnly), "Resetting a pin's only customization must stop requiring a managed route.")
+    }
+
+    private static func checkLegacyPreferenceIdentity() throws {
+        let old = Data(#"{"local.tests.identity":{"name":"Old Identity","appPath":"/Applications/Old Identity.app","volume":100,"muted":false},"local.tests.adjusted":{"name":"Old Adjusted","appPath":"/Applications/Old Adjusted.app","volume":41,"muted":true,"outputUID":"headset"}}"#.utf8)
+        let preferences = try JSONDecoder().decode([String: Preference].self, from: old)
+        guard let identity = preferences["local.tests.identity"], let adjusted = preferences["local.tests.adjusted"] else {
+            throw CheckFailure(description: "The legacy preferences dictionary lost an application.")
+        }
+        try require(!identity.customized && identity.outputName == nil, "Display identity alone must not become an audio customization.")
+        try require(adjusted.customized && adjusted.volume == 41 && adjusted.muted && adjusted.outputUID == headset.uid && adjusted.outputName == nil,
+                    "Legacy customized preferences must decode without the newly remembered display name.")
+        let migrated = restoredRoutingPreferences(preferences)
+        try require(migrated == ["local.tests.adjusted": adjusted], "Loading old preferences removes identity-only entries and preserves the explicit route.")
+        let encoded = try JSONEncoder().encode(preferences)
+        let roundTrip = try JSONDecoder().decode([String: Preference].self, from: encoded)
+        try require(roundTrip == preferences, "Writing previously stored preferences must preserve their decoded meaning.")
+
+        let visible = visibleAudioApps([], preferences: preferences, pinned: [:])
+        guard let exited = visible.first(where: { $0.id == "local.tests.adjusted" }) else {
+            throw CheckFailure(description: "An exited, customized app from legacy preferences must remain editable without a pin.")
+        }
+        try require(exited.name == adjusted.name && exited.url?.path == adjusted.appPath && !exited.active && exited.processes.isEmpty,
+                    "Legacy preferences provide identity for an exited row without creating a live process.")
+        let identityOnly = AudioApp(
+            id: "local.tests.identity", name: identity.name, url: identity.appPath.map { URL(fileURLWithPath: $0) },
+            processes: [82], active: true, sourceDevices: [speaker.id]
+        )
+        try require(!shouldManageRoute(identityOnly, preference: identity), "Legacy identity alone must not make a live process eligible for routing.")
+    }
+
+    private static func checkResetVolumePreservesOutput() throws {
+        var saved = Preference(volume: 34, muted: true, outputUID: headset.uid, name: "Test Source")
+        saved.outputName = "Remembered Headphones"
+        saved.resetVolume()
+        try require(saved.volume == 100 && !saved.muted && saved.gain == 1, "Restoring volume must restore 100% and clear mute.")
+        try require(saved.outputUID == headset.uid && saved.outputName == "Remembered Headphones" && saved.customized,
+                    "Restoring volume must preserve the explicit output UID and remembered name.")
+        try require(decideRoute(saved, devices: [speaker], defaultID: speaker.id) == .wait,
+                    "A missing explicit output must still wait after volume reset.")
+        try require(decideRoute(saved, devices: [speaker, headset], defaultID: speaker.id) == .explicit(headset.id),
+                    "The reset preference must still use its explicit output when available.")
+    }
+
+    private static func checkLocalDiagnosticPrivacy() throws {
+        let diagnostic = LocalDiagnostics(version: "0.1.3", build: "4", appMixerConsent: .declined,
+                                          processingEnabled: false, visibleOutputCount: 1,
+                                          renderingRouteCount: 0, explicitRouteCount: 1,
+                                          waitingExplicitRouteCount: 1, routeStateUncertain: true)
+        guard let text = diagnostic.clipboardText(),
+              let json = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
+            throw CheckFailure(description: "Diagnostic JSON is malformed.")
+        }
+        let keys: Set<String> = ["version", "build", "appMixerConsent", "systemAudioPermission",
+                                 "processingEnabled", "visibleOutputCount", "renderingRouteCount",
+                                 "explicitRouteCount", "waitingExplicitRouteCount", "routeStateUncertain"]
+        try require(Set(json.keys) == keys, "Only fixed fields and counters belong on the clipboard.")
+        try require(json["systemAudioPermission"] as? String == "unknown"
+                    && json["appMixerConsent"] as? String == "declined",
+                    "In-app refusal must not be labelled as system denial.")
+        print("PASS: diagnostics allow-list and distinct in-app consent / unknown system authorization")
     }
 
     private static func checkFloatFormatContract() throws {

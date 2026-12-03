@@ -401,23 +401,6 @@
         }
       }
     },
-    "Later": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Later"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "稍后"
-          }
-        }
-      }
-    },
     "Let AppMixer process the audio of the apps you choose?": {
       "extractionState": "manual",
       "localizations": {
@@ -1302,6 +1285,114 @@
           "stringUnit": {
             "state": "translated",
             "value": "已选设备"
+          }
+        }
+      }
+    },
+    "Copy Diagnostics": {
+      "comment": "Title context menu item. Copies an AppMixer diagnostic report to the clipboard.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Diagnostics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制诊断信息"
+          }
+        }
+      }
+    },
+    "Don't Enable": {
+      "comment": "Declines AppMixer's explanation dialog before any macOS audio permission prompt.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don't Enable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不启用"
+          }
+        }
+      }
+    },
+    "Pin App": {
+      "comment": "Keeps this app visible in the mixer even when it is idle.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin App"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "固定应用"
+          }
+        }
+      }
+    },
+    "Reset Volume": {
+      "comment": "Restores 100% volume and unmutes while preserving the selected output.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Volume"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置音量"
+          }
+        }
+      }
+    },
+    "Unpin App": {
+      "comment": "Removes the app from the always-visible set.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpin App"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消固定应用"
+          }
+        }
+      }
+    },
+    "Use the up and down arrows to select an app, and the left and right arrows to change its volume.": {
+      "comment": "Accessibility hint on the focused panel title, which handles directional navigation.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use the up and down arrows to select an app, and the left and right arrows to change its volume."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用上、下方向键选择应用，用左、右方向键调节该应用音量。"
           }
         }
       }

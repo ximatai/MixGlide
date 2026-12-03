@@ -23,11 +23,21 @@ import CoreAudio
     private var observers:[NSObjectProtocol]=[]
     private var saveTask:Task<Void,Never>?
     private let key="AppMixer.Preferences.v1"
+    private let pinsKey = "AppMixer.PinnedApplications.v1"
+    @Published private var pinned: [String: PinnedApplication] = [:]
+    private var discoveredApps: [AudioApp] = []
+    private var consent: AppMixerConsent = .notAsked
     init() {
         if let data=UserDefaults.standard.data(forKey:key), let saved=try? JSONDecoder().decode([String:Preference].self,from:data) {
-            preferences=saved.mapValues { p in var p=p; p.volume=p.volume.isFinite ? min(100,max(0,p.volume)):100; return p }
+            preferences = restoredRoutingPreferences(saved)
+        }
+        if let data = UserDefaults.standard.data(forKey: pinsKey),
+           let stored = try? JSONDecoder().decode([String: PinnedApplication].self, from: data) {
+            pinned = stored
         }
         enabled=UserDefaults.standard.bool(forKey:"AppMixer.ProcessingEnabled")
+        if enabled { consent = .enabled }
+        refreshVisibleApps()
         let center=NSWorkspace.shared.notificationCenter
         observers.append(center.addObserver(forName:NSWorkspace.willSleepNotification,object:nil,queue:.main) { [weak self] _ in
             Task { @MainActor in guard let self,!self.closed else { return }; await self.controller.setSleeping(true) }
@@ -45,7 +55,7 @@ import CoreAudio
         }
     }
     func preference(_ app:AudioApp)->Preference { preferences[app.id] ?? Preference(name:app.name,appPath:app.url?.path) }
-    func edit(_ app:AudioApp,_ change:(inout Preference)->Void) {
+    func edit(_ app:AudioApp, promptForConsent: Bool = true, _ change:(inout Preference)->Void) {
         guard !closed,app.controllable else { return }
         var p=preference(app); let previousOutput=p.outputUID; change(&p); p.name=app.name; p.appPath=app.url?.path ?? p.appPath
         if p.customized { preferences[app.id]=p } else { preferences.removeValue(forKey:app.id) }
@@ -58,11 +68,58 @@ import CoreAudio
             do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
             self?.save()
         }
-        if p.customized && !enabled { needsConsent=true }
+        if promptForConsent && p.customized && !enabled { needsConsent=true }
         request(scan:false)
     }
     func reset(_ app:AudioApp) { edit(app) { $0.volume=100; $0.muted=false; $0.outputUID=nil; $0.outputName=nil } }
-    func toggleEnabled() { guard !closed else { return }; enabled.toggle(); UserDefaults.standard.set(enabled,forKey:"AppMixer.ProcessingEnabled"); request(scan:true,retry:true) }
+    func isPinned(_ app: AudioApp) -> Bool { pinned[app.id] != nil }
+
+    func togglePinned(_ app: AudioApp) {
+        guard !closed, app.controllable, apps.contains(where: { $0.id == app.id }) else { return }
+        if isPinned(app) { pinned.removeValue(forKey: app.id) }
+        else { pinned[app.id] = PinnedApplication(app) }
+        if let data = try? JSONEncoder().encode(pinned) {
+            UserDefaults.standard.set(data, forKey: pinsKey)
+        }
+        refreshVisibleApps()
+    }
+
+    func resetVolume(_ app: AudioApp) { edit(app, promptForConsent: false) { $0.resetVolume() } }
+
+    func deferConsent() { consent = .declined; needsConsent = false }
+
+    func toggleEnabled() {
+        guard !closed else { return }
+        enabled.toggle()
+        if enabled { consent = .enabled }
+        UserDefaults.standard.set(enabled, forKey: "AppMixer.ProcessingEnabled")
+        request(scan: true, retry: true)
+    }
+
+    func copyDiagnostics() {
+        let info = Bundle.main.infoDictionary
+        let explicit = preferences.values.filter { $0.outputUID != nil }
+        let waiting = explicit.filter { decideRoute($0, devices: devices, defaultID: defaultID) == .wait }
+        let diagnostic = LocalDiagnostics(
+            version: info?["CFBundleShortVersionString"] as? String ?? "unknown",
+            build: info?["CFBundleVersion"] as? String ?? "unknown",
+            appMixerConsent: consent,
+            processingEnabled: enabled,
+            visibleOutputCount: devices.count,
+            renderingRouteCount: activeRouteIDs.count,
+            explicitRouteCount: explicit.count,
+            waitingExplicitRouteCount: waiting.count,
+            routeStateUncertain: appliedSequence == 0 || globalError != nil
+        )
+        guard let text = diagnostic.clipboardText() else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func refreshVisibleApps() {
+        let rows = visibleAudioApps(discoveredApps, preferences: preferences, pinned: pinned)
+        if apps != rows { apps = rows }
+    }
     func retry() { request(scan:true,retry:true) }
     private func request(scan:Bool,retry:Bool=false) {
         guard !closed else { return }
@@ -85,7 +142,8 @@ import CoreAudio
         guard !closed,snapshot.revision==revision,snapshot.sequence>appliedSequence else { return }
         appliedSequence=snapshot.sequence
         if activeRouteIDs != snapshot.activeRouteIDs { activeRouteIDs=snapshot.activeRouteIDs }
-        if apps != snapshot.apps { apps=snapshot.apps }
+        discoveredApps = snapshot.apps
+        refreshVisibleApps()
         if devices != snapshot.devices { devices=snapshot.devices }
         if defaultID != snapshot.defaultID { defaultID=snapshot.defaultID }
         if statuses != snapshot.statuses { statuses=snapshot.statuses }

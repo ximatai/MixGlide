@@ -103,15 +103,12 @@ actor AudioController {
         do {
             devices=try HAL.devices(); defaultID=HAL.defaultOutput(); globalError=nil
             var observedObjects: Set<AudioObjectID> = []
-            var discovered=try HAL.apps(cache:&ownerCache, liveObjects:&observedObjects)
+            let discovered=try HAL.apps(cache:&ownerCache, liveObjects:&observedObjects)
             liveObjects = observedObjects
             topologyKnown = true
-            for (id,p) in preferences where !discovered.contains(where:{$0.id==id}) {
-                discovered.append(AudioApp(id:id,name:p.name,url:p.appPath.map { URL(fileURLWithPath:$0) },processes:[],active:false,sourceDevices:[]))
-            }
             let oldOrder=Dictionary(uniqueKeysWithValues:apps.enumerated().map { ($0.element.id,$0.offset) })
             let freeze=Date()<orderingFreezeUntil
-            apps=discovered.filter { $0.active || preferences[$0.id]?.customized==true }.sorted {
+            apps=visibleAudioApps(discovered, preferences: preferences, pinned: [:]).sorted {
                 if freeze { return (oldOrder[$0.id] ?? Int.max)<(oldOrder[$1.id] ?? Int.max) }
                 if $0.active != $1.active { return $0.active }
                 return $0.name.localizedStandardCompare($1.name) == .orderedAscending
@@ -205,7 +202,14 @@ actor AudioController {
                         continue
                     }
                 }
-                else { s=try TapSession(processes:app.processes); sessions[app.id]=s }
+                else {
+                    guard shouldManageRoute(app, preference: p) else {
+                        statuses[app.id] = L10n.text("Saved · waiting for the app to start")
+                        continue
+                    }
+                    s = try TapSession(processes: app.processes)
+                    sessions[app.id] = s
+                }
                 guard let output else {
                     try s.hold()
                     let rejectedDevice = devices.contains { device in

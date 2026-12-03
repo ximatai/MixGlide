@@ -136,6 +136,77 @@ struct Preference: Codable, Equatable, Sendable {
     var customized: Bool { volume != 100 || muted || outputUID != nil }
     var gain: Float { muted ? 0 : Float(volume/100) }
 }
+extension Preference {
+    mutating func resetVolume() {
+        volume = 100
+        muted = false
+    }
+}
+
+func restoredRoutingPreferences(_ saved: [String: Preference]) -> [String: Preference] {
+    saved.mapValues { preference in
+        var normalized = preference
+        normalized.volume = preference.volume.isFinite ? min(100, max(0, preference.volume)) : 100
+        return normalized
+    }.filter { $0.value.customized }
+}
+
+// Pin identity is the dictionary's Bundle ID, independent of route preferences.
+struct PinnedApplication: Codable, Equatable {
+    var name: String
+    var appPath: String?
+
+    init(_ app: AudioApp) {
+        name = app.name
+        appPath = app.url?.path
+    }
+}
+
+func visibleAudioApps(_ discovered: [AudioApp], preferences: [String: Preference],
+                      pinned: [String: PinnedApplication]) -> [AudioApp] {
+    var rows = discovered.filter { $0.active || preferences[$0.id]?.customized == true || pinned[$0.id] != nil }
+    let visible = Set(rows.map(\.id))
+    let missing = Set(pinned.keys).union(preferences.keys.filter { preferences[$0]?.customized == true }).subtracting(visible)
+    let savedRows = missing.compactMap { id -> AudioApp? in
+        guard let name = pinned[id]?.name ?? preferences[id]?.name else { return nil }
+        let path = pinned[id]?.appPath ?? preferences[id]?.appPath
+        return AudioApp(id: id, name: name, url: path.map { URL(fileURLWithPath: $0) },
+                        processes: [], active: false, sourceDevices: [])
+    }.sorted {
+        let comparison = $0.name.localizedStandardCompare($1.name)
+        return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
+    }
+    rows.append(contentsOf: savedRows)
+    return rows
+}
+
+func shouldManageRoute(_ app: AudioApp, preference: Preference?) -> Bool {
+    app.active && app.controllable && !app.processes.isEmpty && preference?.customized == true
+}
+
+enum AppMixerConsent: String, Encodable { case notAsked, declined, enabled }
+
+struct LocalDiagnostics: Encodable {
+    let version: String
+    let build: String
+    let appMixerConsent: AppMixerConsent
+    let processingEnabled: Bool
+    let visibleOutputCount: Int
+    let renderingRouteCount: Int
+    let explicitRouteCount: Int
+    let waitingExplicitRouteCount: Int
+    let routeStateUncertain: Bool
+    // No public nonprompting query for the process-tap TCC setting is used.
+    let systemAudioPermission = "unknown"
+
+    func clipboardText() -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        guard let data = try? encoder.encode(self) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
 // Kept pure so missing-device behavior can be verified without touching audio hardware.
 enum RouteDecision: Equatable, Sendable { case follow(AudioObjectID), explicit(AudioObjectID), wait }
 func decideRoute(_ pref: Preference, devices: [OutputDevice], defaultID: AudioObjectID) -> RouteDecision {

@@ -1,4 +1,4 @@
-# AppMixer 0.1.2 — local engineering preview
+# AppMixer 0.1.3 — local engineering preview
 
 独立实现的 Apple Silicon / macOS 26+ 菜单栏音频工具。原生 A / Compact 面板：每应用一行，图标与名称、180 pt 音量滑块、地区感知百分比、独立静音、单输出原生菜单。英语回退与简体中文随 macOS 应用语言选择，没有自造语言切换。
 
@@ -69,3 +69,10 @@ Build 2 adds current-request activation, explicit-source retention on route faul
 - [业务功能复盘](docs/阶段业务功能复盘.md)记录 A 版范围、验证证据与人工验收顺序。
 
 - [功能迭代路线图与 0.1.2 验收入口](docs/功能迭代路线图.md)
+
+## 0.1.3 面板操作
+
+- 可在应用行菜单固定或取消固定。固定按 Bundle ID 单独保存在本机，退出应用或重启 AppMixer 后仍可见；只固定不会接管音频。
+- 行菜单的“恢复音量”设为 100% 并取消静音，保留原输出选择。已选设备断开仍等待同一 UID。“恢复默认”还是单独的完整重置。
+- 通过面板标题菜单复制诊断。剪贴板只有版本、启用与授权状态，以及路由相关计数。系统授权显示未知，应用内明确不启用单独记为拒绝。
+- 当前验证范围和键盘/VoiceOver 人工清单见[功能迭代路线图](docs/功能迭代路线图.md#013-验收)。
