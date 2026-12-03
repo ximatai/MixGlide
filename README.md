@@ -1,4 +1,4 @@
-# AppMixer 0.1.13 — local engineering preview
+# AppMixer 0.1.14 — local engineering preview
 
 独立实现的 Apple Silicon / macOS 26+ 菜单栏音频工具。原生 A / Compact 面板：每应用一行，行首固定按钮、图标与名称、180 pt 音量滑块、地区感知百分比、独立静音、单输出原生菜单。英语回退与简体中文随 macOS 应用语言选择，没有自造语言切换。
 
@@ -9,7 +9,7 @@
 下列路径均相对于项目根目录。
 
 - 源码：`Sources/`，可选本地测试音源：`Tools/ToneSource.swift`
-- 本地交付：`build/0.1.13/AppMixer.app`。手动从源码复建的默认产物为 `build/AppMixer.app`。
+- 本地交付：`build/0.1.14/AppMixer.app`。手动从源码复建的默认产物为 `build/AppMixer.app`。
 - 两个可选验收音源：`build/Tone A.app`（440 Hz）、`build/Tone B.app`（660 Hz）。点击“播放”才输出低振幅信号，均未自动播放。
 - 架构与复盘：`docs/ARCHITECTURE.md`
 - 实测、性能和人工验收：`docs/VALIDATION.md`
@@ -123,3 +123,7 @@ Build 2 adds current-request activation, explicit-source retention on route faul
 ## 0.1.13 系统输出
 
 面板顶部的「系统输出」显示当前默认输出设备。设备提供可读、可写并可监听的原生主音量或静音时，对应控件才启用。拖动音量时先预览，释放后提交。切换设备时，先前操作不会转交到新设备。原有每 App 音量继续在下方独立调节。
+
+## 0.1.14 切换系统输出
+
+打开顶部「系统输出」旁的设备菜单，勾选项是 macOS 当前默认媒体输出。选择另一可用设备后，等待系统确认。设备可以被选为默认输出，即使它没有可调主音量；静音同样按原生能力独立启用。提示音设置和已显式指定输出的应用保持原有逻辑。

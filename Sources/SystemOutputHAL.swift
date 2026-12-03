@@ -73,6 +73,54 @@ import Synchronization
                                    muted: mute.flatMap { $0 <= 1 ? $0 == 1 : nil })
     }
 
+    func outputInventory() -> SystemOutputInventory? {
+        guard let devices = eligibleOutputs() else { return nil }
+        return SystemOutputInventory(options: devices.map { $0.option }, canSetDefault: canSetDefault())
+    }
+
+    func switchOutput(uid: String, from device: SystemOutputDevice, epoch: UInt64) -> Bool {
+        guard epoch == topologyEpoch, canSetDefault(),
+              let target = eligibleOutputs()?.first(where: { $0.option.uid == uid }),
+              target.id != device.objectID, uid != device.uid,
+              eligibleOutput(target.id)?.uid == uid,
+              (try? HAL.string(device.objectID, kAudioDevicePropertyDeviceUID)) == device.uid,
+              HAL.defaultOutput() == device.objectID, epoch == topologyEpoch else { return false }
+        var address = HAL.address(kAudioHardwarePropertyDefaultOutputDevice)
+        var objectID = target.id
+        return AudioObjectSetPropertyData(system, &address, 0, nil,
+                                          UInt32(MemoryLayout<AudioObjectID>.size), &objectID) == noErr
+    }
+
+    private func canSetDefault() -> Bool {
+        var address = HAL.address(kAudioHardwarePropertyDefaultOutputDevice)
+        var writable: DarwinBoolean = false
+        return AudioObjectIsPropertySettable(system, &address, &writable) == noErr && writable.boolValue
+    }
+
+    private func eligibleOutputs() -> [(id: AudioObjectID, option: SystemOutputOption)]? {
+        guard let ids = try? HAL.ids(system, kAudioHardwarePropertyDevices) else { return nil }
+        let matches = ids.compactMap { id in eligibleOutput(id).map { (id: id, option: $0) } }
+        return Dictionary(grouping: matches, by: { $0.option.uid }).values.compactMap { rows in
+            rows.count == 1 ? rows.first : nil
+        }.sorted {
+            let order = $0.option.name.localizedStandardCompare($1.option.name)
+            return order == .orderedSame ? $0.option.uid < $1.option.uid : order == .orderedAscending
+        }
+    }
+
+    private func eligibleOutput(_ object: AudioObjectID) -> SystemOutputOption? {
+        guard object != 0,
+              (try? HAL.value(object, kAudioDevicePropertyDeviceIsAlive, UInt32(0))) == 1,
+              (try? HAL.value(object, kAudioDevicePropertyDeviceCanBeDefaultDevice, UInt32(0),
+                              scope: kAudioDevicePropertyScopeOutput)) == 1,
+              let streams = try? HAL.ids(object, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput),
+              !streams.isEmpty,
+              let uid = try? HAL.string(object, kAudioDevicePropertyDeviceUID), !uid.isEmpty,
+              !uid.hasPrefix("local.appmixer."),
+              let name = try? HAL.string(object, kAudioObjectPropertyName), !name.isEmpty else { return nil }
+        return SystemOutputOption(uid: uid, name: name)
+    }
+
     func monitor(_ reading: SystemOutputReading?) -> SystemOutputMonitoring {
         var requested: Set<AudioObjectPropertySelector> = []
         if reading?.volume != nil { requested.insert(kAudioDevicePropertyVolumeScalar) }

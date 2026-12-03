@@ -2860,6 +2860,22 @@
         }
       }
     },
+    "Switching system output": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switching system output"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在切换系统输出"
+          }
+        }
+      }
+    },
     "System Output": {
       "extractionState": "manual",
       "localizations": {
@@ -3010,6 +3026,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 的系统音量"
+          }
+        }
+      }
+    },
+    "Choose system output": {
+      "comment": "Accessibility label for the system default output device menu.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose system output"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择系统输出"
           }
         }
       }

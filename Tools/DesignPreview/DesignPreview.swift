@@ -205,11 +205,19 @@ struct Preference {
 @MainActor private final class PreviewSystemOutputBackend: SystemOutputBackend {
     let topologyEpoch: UInt64 = 0
     let reading: SystemOutputReading?
+    let options: [SystemOutputOption]
 
-    init(reading: SystemOutputReading?) { self.reading = reading }
+    init(reading: SystemOutputReading?, options: [SystemOutputOption] = []) {
+        self.reading = reading
+        self.options = options
+    }
     func startObserving(_ changed: @escaping @MainActor @Sendable () -> Void) -> Bool { true }
     func stopObserving() {}
     func read() -> SystemOutputReading? { reading }
+    func outputInventory() -> SystemOutputInventory? {
+        SystemOutputInventory(options: options, canSetDefault: true)
+    }
+    func switchOutput(uid: String, from device: SystemOutputDevice, epoch: UInt64) -> Bool { false }
     func monitor(_ reading: SystemOutputReading?) -> SystemOutputMonitoring {
         SystemOutputMonitoring(volume: reading?.volume != nil, mute: reading?.muted != nil)
     }
@@ -305,7 +313,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
 
         let dark = args[1].hasSuffix("-dark")
         let fixedSystemOutput = args[1].hasPrefix("system-fixed")
-        let model = MixerModel(previewOutputName: fixedSystemOutput ? "External Display Audio" : nil)
+        let model = MixerModel(previewOutputName: fixedSystemOutput ? "External Display Audio — Recording Workstation" : nil)
         #if PRODUCTION_PANEL
         if args[1].hasPrefix("review-scene-create") {
             let content = VolumeScenesView(previewModel: model, name: model.fixtureSceneName, appIDs: ["safari", "music"])
@@ -341,15 +349,28 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             dark ? "no-match" : "Safari"
         } else { nil }
         let draft = dark && !reviewing && search == nil && !showingActivity ? MixerVolumeDraft(appID: "safari", openingFocus: nil, text: "37") : nil
+        let builtIn = SystemOutputOption(uid: "preview-speaker", name: dark ? "Mac mini Speakers" : "Mac mini 扬声器")
+        let display = SystemOutputOption(uid: "preview-display", name: dark ? "External Display Audio — Recording Workstation" : "外接显示器音频")
+        let selected = fixedSystemOutput ? display : builtIn
         let systemReading: SystemOutputReading? = if systemOutputCase {
-            SystemOutputReading(device: SystemOutputDevice(objectID: 1, uid: "preview-device"),
-                                name: model.devices[0].name,
-                                volume: dark ? nil : 0.42, muted: dark ? nil : false)
+            SystemOutputReading(device: SystemOutputDevice(objectID: 1, uid: selected.uid),
+                                name: selected.name, volume: fixedSystemOutput ? nil : 0.42,
+                                muted: fixedSystemOutput ? nil : false)
         } else { nil }
-        let outputModel = SystemOutputModel(backend: PreviewSystemOutputBackend(reading: systemReading))
+        let showMenu = args[1].contains("-menu-")
+        let outputModel = SystemOutputModel(backend: PreviewSystemOutputBackend(
+            reading: systemReading, options: systemOutputCase ? [builtIn, display] : []
+        ))
         outputModel.start()
         let panel = MixerPanel(previewModel: model, width: width, draft: draft, search: search,
                                previewSystemOutput: outputModel)
+            .overlay(alignment: .topLeading) {
+                if showMenu {
+                    previewOutputMenu(outputModel.state)
+                        .padding(.leading, dark ? 93 : 70)
+                        .padding(.top, 74)
+                }
+            }
         #else
         let panel = args[1].hasPrefix("prior-") ? AnyView(ProposedMixerPanel(model: model, proposedWidth: width))
             : AnyView(LeadingPinMixerPanel(model: model, proposedWidth: width))
@@ -364,19 +385,45 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         )
     }
 
+    #if PRODUCTION_PANEL
+    private static func previewOutputMenu(_ state: SystemOutputControlState) -> some View {
+        // Native menus are drawn in a separate window. This fixture mirrors the
+        // same options and system-confirmed selection without opening that window.
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(state.outputDevices) { option in
+                HStack(spacing: 7) {
+                    Image(systemName: "checkmark")
+                        .frame(width: 13)
+                        .opacity(option.uid == state.defaultUID ? 1 : 0)
+                    Text(option.name).lineLimit(1)
+                    Spacer(minLength: 8)
+                }
+                .font(.callout)
+                .padding(.vertical, 5)
+                .padding(.horizontal, 9)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.vertical, 3)
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.secondary.opacity(0.25)))
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+    }
+    #endif
+
     private static func systemOutputBoard(before: String, after: String) -> some View {
         let cases = [("可调音量与静音 · 简体中文／浅色", "available"), ("固定电平输出 · English／深色", "fixed")]
         return VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("AppMixer · 系统输出").font(.system(size: 30, weight: .semibold))
-                Text("生产 SwiftUI 与原生音量控件 · 模拟数据离屏渲染")
+                Text("AppMixer · 选择系统输出").font(.system(size: 30, weight: .semibold))
+                Text("生产 SwiftUI 离屏渲染 · 模拟数据 · 展开的菜单为同数据示意")
                     .font(.system(size: 14)).foregroundStyle(.secondary)
             }
             ForEach(cases, id: \.1) { title, key in
                 VStack(alignment: .leading, spacing: 7) {
                     Text(title).font(.system(size: 17, weight: .semibold))
                     HStack(alignment: .top, spacing: 16) {
-                        card("0.1.12", detail: "", image: NSImage(contentsOfFile: "\(before)/\(key).png")!, headline: false)
+                        card("调整前", detail: "", image: NSImage(contentsOfFile: "\(before)/\(key).png")!, headline: false)
                         card(previewVersion, detail: "", image: NSImage(contentsOfFile: "\(after)/\(key).png")!, headline: true)
                     }
                 }

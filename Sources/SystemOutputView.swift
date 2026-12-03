@@ -8,7 +8,7 @@ import SwiftUI
 
     var body: some View {
         let state = model.state
-        let deviceName = state.deviceName ?? L10n.text("Default output unknown")
+        let canAdjustOutput = controlsEnabled && !state.switchPending
 
         HStack(spacing: 8) {
             Text(L10n.text("System Output"))
@@ -17,18 +17,14 @@ import SwiftUI
                 .fixedSize()
                 .accessibilityAddTraits(.isHeader)
 
-            Text(deviceName)
-                .font(.callout)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .help(deviceName)
+            outputMenu(state)
 
             Spacer(minLength: 4)
 
             Group {
                 if let volume = state.volume {
                     SystemVolumeSlider(volume: volume, token: state.token, deviceName: state.deviceName,
-                                       cancellationRevision: $cancellationRevision, enabled: controlsEnabled) {
+                                       cancellationRevision: $cancellationRevision, enabled: canAdjustOutput) {
                         let accepted = model.setVolume($0, token: $1)
                         let state = model.state
                         return (accepted, state.token == $1 ? state.volume : nil)
@@ -43,11 +39,15 @@ import SwiftUI
             }
             .frame(width: 124, height: 24)
 
-            muteButton(muted: state.muted, token: state.token)
+            muteButton(muted: state.muted, token: state.token, enabled: canAdjustOutput)
                 .id(state.token)
 
             ZStack {
-                if state.writeFailed {
+                if state.switchPending {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityLabel(L10n.text("Switching system output"))
+                } else if state.writeFailed {
                     Image(systemName: "exclamationmark.circle")
                         .foregroundStyle(.secondary)
                         .accessibilityLabel(L10n.text("Could not change system output."))
@@ -59,7 +59,49 @@ import SwiftUI
         .padding(.horizontal, 12)
     }
 
-    private func muteButton(muted: Bool?, token: SystemOutputToken?) -> some View {
+    private func outputMenu(_ state: SystemOutputControlState) -> some View {
+        let deviceName = state.deviceName ?? L10n.text("Default output unknown")
+
+        var devices = state.outputDevices
+        if let uid = state.defaultUID, let name = state.deviceName, !devices.contains(where: { $0.uid == uid }) {
+            devices.insert(SystemOutputOption(uid: uid, name: name), at: 0)
+        }
+        let duplicateNames = Set(Dictionary(grouping: devices, by: \.name)
+            .filter { $0.value.count > 1 }.keys)
+
+        return Menu {
+            ForEach(devices) { device in
+                let isCurrent = state.defaultUID == device.uid
+                let title = duplicateNames.contains(device.name)
+                    ? L10n.text("%1$@ (%2$@)", device.name, device.uid) : device.name
+                Button {
+                    guard controlsEnabled, let token = state.selectionToken else { return }
+                    model.selectOutput(uid: device.uid, expectedToken: token)
+                } label: {
+                    if isCurrent {
+                        Label(title, systemImage: "checkmark")
+                    } else {
+                        Text(title)
+                    }
+                }
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            }
+        } label: {
+            Text(deviceName)
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 174, alignment: .leading)
+        }
+        .menuStyle(.borderlessButton)
+        .controlSize(.small)
+        .disabled(!controlsEnabled || !state.canSelectOutput || state.switchPending)
+        .accessibilityLabel(L10n.text("Choose system output"))
+        .accessibilityValue(deviceName)
+        .help(deviceName)
+    }
+
+    private func muteButton(muted: Bool?, token: SystemOutputToken?, enabled: Bool) -> some View {
         let label = if let muted {
             muted ? L10n.text("Unmute system output") : L10n.text("Mute system output")
         } else {
@@ -68,7 +110,7 @@ import SwiftUI
 
         let renderedRevision = cancellationRevision
         return Button {
-            guard controlsEnabled, renderedRevision == cancellationRevision, let muted, let token else { return }
+            guard enabled, renderedRevision == cancellationRevision, let muted, let token else { return }
             _ = model.setMute(!muted, token: token)
         } label: {
             Image(systemName: muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -77,7 +119,7 @@ import SwiftUI
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .disabled(!controlsEnabled || muted == nil || token == nil)
+        .disabled(!enabled || muted == nil || token == nil)
         .accessibilityLabel(label)
         .help(label)
     }

@@ -75,6 +75,14 @@ extension MixerPanel {
 """.replace("INJECT_SYSTEM_OUTPUT", output_fixture)
 scratch = Path(sys.argv[1])
 (scratch / "ProductionPanel.swift").write_text(panel)
+# The earlier baseline may not yet contain a system row. Its panel won't use the fallback view.
+output_view = "Sources/SystemOutputView.swift"
+if sys.argv[2]:
+    check = subprocess.run(["git", "cat-file", "-e", f"{sys.argv[2]}:{output_view}"], capture_output=True)
+    output_source = production(output_view) if check.returncode == 0 else Path(output_view).read_text()
+else:
+    output_source = production(output_view)
+(scratch / "ProductionSystemOutputView.swift").write_text(output_source)
 scenes = Path("Sources/VolumeScenes.swift").read_text()
 projection, marker, _ = scenes.partition("struct VolumeSceneUndo:")
 assert marker, "Cannot locate the production scene presentation boundary"
@@ -106,12 +114,14 @@ EXTRACT
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
-    Sources/Localization.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Sources/ProcessOutputActivity.swift Sources/RouteNotice.swift Sources/SystemOutputModel.swift Sources/SystemOutputView.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
+    Sources/Localization.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Sources/ProcessOutputActivity.swift Sources/RouteNotice.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
   if [[ "$1" == --system-output-capture ]]; then
     capture="$2"
     mkdir -p "$capture"
-    "$preview" system-available-light "$capture/available.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-    "$preview" system-fixed-dark "$capture/fixed.png" -AppleLanguages '(en)' -AppleLocale en_US
+    menu_suffix=''
+    if [[ -n "${4:-}" ]]; then menu_suffix='-menu'; fi
+    "$preview" "system-available$menu_suffix-light" "$capture/available.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" "system-fixed$menu_suffix-dark" "$capture/fixed.png" -AppleLanguages '(en)' -AppleLocale en_US
     if [[ -n "${4:-}" ]]; then
       board="$out/AppMixer-$version-系统输出离屏对照.png"
       "$preview" compose-system-output "$board" "$4" "$capture"

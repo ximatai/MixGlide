@@ -11,6 +11,10 @@ import Foundation
     var accepted = true
     var observingAvailable = true
     var deferReadback = false
+    var inventory: SystemOutputInventory?
+    var acceptSwitch = true
+    var afterSwitchWrite: (() -> Void)?
+    private(set) var switchAttempts: [String] = []
     private(set) var attempts: [SystemOutputDevice] = []
     private(set) var writes: [(SystemOutputDevice, SystemOutputChange)] = []
 
@@ -44,11 +48,25 @@ import Foundation
         return true
     }
 
+    func outputInventory() -> SystemOutputInventory? { inventory }
+    func switchOutput(uid: String, from device: SystemOutputDevice, epoch: UInt64) -> Bool {
+        switchAttempts.append(uid)
+        guard acceptSwitch && topologyEpoch == epoch && reading?.device == device
+            && inventory?.canSetDefault == true && inventory?.options.contains(where: { $0.uid == uid }) == true else { return false }
+        afterSwitchWrite?()
+        return true
+    }
+
     func publish() { subscriber?() }
 }
 
 @main @MainActor struct SystemOutputChecks {
-    static func main() {
+    static func main() async {
+        await checkSelection()
+        checkVolumeAndMute()
+    }
+
+    private static func checkVolumeAndMute() {
         let a = SystemOutputDevice(objectID: 9, uid: "built-in")
         let b = SystemOutputDevice(objectID: 10, uid: "headphones")
         let retainedID = SystemOutputDevice(objectID: 9, uid: "replacement")
@@ -134,4 +152,118 @@ import Foundation
         model.stop()
         print("PASS: mocked system output external updates, stale gestures, replacement/disconnect, independent controls, write failure, delayed readback and observer lifecycle")
     }
+
+    private static func checkSelection() async {
+        let a = SystemOutputDevice(objectID: 9, uid: "built-in")
+        let b = SystemOutputDevice(objectID: 10, uid: "display")
+        let c = SystemOutputDevice(objectID: 11, uid: "headset")
+        let speaker = SystemOutputReading(device: a, name: "Speakers", volume: 0.25, muted: false)
+        let display = SystemOutputReading(device: b, name: "Display", volume: nil, muted: nil)
+        let headset = SystemOutputReading(device: c, name: "Headset", volume: nil, muted: true)
+        let options = [speaker, display, headset].map { SystemOutputOption(uid: $0.device.uid, name: $0.name) }
+        let mock = MockSystemOutput()
+        mock.reading = speaker
+        mock.inventory = SystemOutputInventory(options: options, canSetDefault: true)
+        let model = SystemOutputModel(backend: mock)
+        model.start()
+        assert(model.state.defaultUID == a.uid && model.state.outputDevices == options && model.state.canSelectOutput)
+        func choose(_ model: SystemOutputModel, _ uid: String) {
+            if let token = model.state.selectionToken { model.selectOutput(uid: uid, expectedToken: token) }
+        }
+        let oldMenu = model.state.selectionToken!
+        mock.reading = display
+        mock.topologyEpoch += 1
+        mock.publish()
+        mock.reading = speaker
+        mock.topologyEpoch += 1
+        mock.publish()
+        model.selectOutput(uid: b.uid, expectedToken: oldMenu)
+        assert(mock.switchAttempts.isEmpty, "A menu token from before A to B to A is invalid.")
+        let beforeNewObject = model.state.selectionToken!
+        let replacement = SystemOutputDevice(objectID: 12, uid: a.uid)
+        mock.reading = SystemOutputReading(device: replacement, name: speaker.name, volume: 0.25, muted: false)
+        mock.publish()
+        model.selectOutput(uid: b.uid, expectedToken: beforeNewObject)
+        assert(mock.switchAttempts.isEmpty, "The same UID with a replacement object does not validate an old menu.")
+        mock.reading = speaker
+        mock.publish()
+        let beforeReopen = model.state.selectionToken!
+        model.stop()
+        model.start()
+        model.selectOutput(uid: b.uid, expectedToken: beforeReopen)
+        assert(mock.switchAttempts.isEmpty, "A closed panel's menu token cannot write in a reopened session.")
+        let oldDrag = model.state.token!
+        choose(model, a.uid)
+        assert(mock.switchAttempts.isEmpty && model.state.token == oldDrag, "Picking the current device is a no-op.")
+        choose(model, b.uid)
+        assert(mock.switchAttempts == [b.uid] && model.state.defaultUID == a.uid,
+               "A successful setter alone must not change the reported selection.")
+        assert(model.state.switchPending && !model.state.canSelectOutput && model.state.token == nil)
+        assert(!model.setVolume(0.5, token: oldDrag) && !model.setMute(true, token: oldDrag))
+        choose(model, c.uid)
+        assert(mock.switchAttempts == [b.uid], "Do not queue a second selection behind a pending request.")
+
+        mock.reading = display
+        mock.topologyEpoch += 1
+        mock.publish()
+        assert(!model.state.switchPending && !model.state.writeFailed && model.state.canSelectOutput)
+        assert(model.state.defaultUID == b.uid && model.state.volume == nil && model.state.muted == nil)
+        assert(!model.setVolume(0.5, token: oldDrag) && mock.writes.isEmpty)
+
+        mock.acceptSwitch = false
+        choose(model, a.uid)
+        assert(model.state.defaultUID == b.uid && !model.state.switchPending && model.state.writeFailed)
+        mock.acceptSwitch = true
+        choose(model, a.uid)
+        mock.reading = headset
+        mock.topologyEpoch += 1
+        mock.publish()
+        assert(model.state.defaultUID == c.uid && !model.state.switchPending && model.state.writeFailed)
+        assert(model.state.volume == nil && model.state.muted == true && model.state.token != nil)
+        assert(mock.switchAttempts == [b.uid, a.uid, a.uid], "An external selection is never countermanded.")
+
+        choose(model, b.uid)
+        mock.inventory = SystemOutputInventory(options: options.filter { $0.uid != b.uid }, canSetDefault: true)
+        mock.topologyEpoch += 1
+        mock.publish()
+        assert(!model.state.switchPending && model.state.writeFailed && model.state.defaultUID == c.uid)
+
+        mock.inventory = SystemOutputInventory(options: options, canSetDefault: true)
+        mock.publish()
+        mock.inventory = SystemOutputInventory(options: options.filter { $0.uid != b.uid }, canSetDefault: true)
+        choose(model, b.uid)
+        assert(model.state.writeFailed && model.state.defaultUID == c.uid, "Re-resolve a row that vanished after the menu was drawn.")
+        model.stop()
+
+        let timed = SystemOutputModel(backend: mock, confirmationTimeout: .zero)
+        timed.start()
+        choose(timed, a.uid)
+        assert(timed.state.switchPending && timed.state.defaultUID == c.uid)
+        try? await Task.sleep(for: .milliseconds(20))
+        assert(!timed.state.switchPending && timed.state.writeFailed && timed.state.defaultUID == c.uid)
+        let attempts = mock.switchAttempts.count
+        mock.reading = speaker
+        mock.topologyEpoch += 1
+        mock.publish()
+        assert(timed.state.defaultUID == a.uid && !timed.state.writeFailed && mock.switchAttempts.count == attempts,
+               "A late HAL update can be reported without retry or rollback.")
+        mock.inventory = SystemOutputInventory(options: options, canSetDefault: false)
+        mock.publish()
+        assert(!timed.state.canSelectOutput && timed.state.volume == 0.25)
+        choose(timed, c.uid)
+        assert(mock.switchAttempts.count == attempts, "A read-only selector does not disable the existing hardware controls or write a default.")
+        mock.inventory = SystemOutputInventory(options: options, canSetDefault: true)
+        mock.publish()
+        mock.reading = display
+        choose(timed, c.uid)
+        assert(timed.state.defaultUID == b.uid && mock.switchAttempts.count == attempts,
+               "An external switch detected before the setter must win.")
+        mock.afterSwitchWrite = { mock.reading = headset; mock.topologyEpoch += 1 }
+        choose(timed, c.uid)
+        assert(timed.state.defaultUID == c.uid && !timed.state.switchPending && timed.state.muted == true,
+               "An immediate matching readback can confirm the request without waiting for another event.")
+        timed.stop()
+        print("PASS: system selector confirmation, fixed-level outputs, stale drag, failure, hot unplug, external change, timeout and no-op")
+    }
+
 }

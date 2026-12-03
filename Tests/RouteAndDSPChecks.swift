@@ -653,6 +653,12 @@ enum RouteAndDSPChecks {
         )
 
         var manualFallback = Preference(volume: 40, outputUID: headset.uid, name: "Test Source")
+        try require(
+            decideRoute(manualFallback, devices: [speaker, headset], defaultID: headset.id) == .explicit(headset.id)
+                && decideRoute(manualFallback, devices: [speaker, headset], defaultID: speaker.id) == .explicit(headset.id)
+                && manualFallback.outputUID == headset.uid,
+            "Switching the OS default must never overwrite an explicitly assigned source."
+        )
         manualFallback.outputUID = nil
         try require(
             decideRoute(manualFallback, devices: [speaker], defaultID: speaker.id) == .follow(speaker.id),

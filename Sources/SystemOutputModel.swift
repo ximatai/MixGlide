@@ -13,12 +13,28 @@ struct SystemOutputReading: Equatable, Sendable {
     var muted: Bool?
 }
 
+struct SystemOutputOption: Identifiable, Equatable, Sendable {
+    let uid: String
+    let name: String
+    var id: String { uid }
+}
+
+struct SystemOutputInventory {
+    let options: [SystemOutputOption]
+    let canSetDefault: Bool
+}
+
 struct SystemOutputToken: Equatable, Hashable {
     let identity: UUID
 }
 
 struct SystemOutputControlState: Equatable {
     var deviceName: String?
+    var defaultUID: String?
+    var outputDevices: [SystemOutputOption] = []
+    var selectionToken: SystemOutputToken?
+    var canSelectOutput: Bool { selectionToken != nil }
+    var switchPending = false
     var volume: Double?
     var muted: Bool?
     var token: SystemOutputToken?
@@ -40,6 +56,8 @@ struct SystemOutputMonitoring {
     func startObserving(_ changed: @escaping @MainActor @Sendable () -> Void) -> Bool
     func stopObserving()
     func read() -> SystemOutputReading?
+    func outputInventory() -> SystemOutputInventory?
+    func switchOutput(uid: String, from device: SystemOutputDevice, epoch: UInt64) -> Bool
     func monitor(_ reading: SystemOutputReading?) -> SystemOutputMonitoring
     func write(_ change: SystemOutputChange, to device: SystemOutputDevice, epoch: UInt64) -> Bool
 }
@@ -51,9 +69,18 @@ struct SystemOutputMonitoring {
     private var device: SystemOutputDevice?
     private var epoch: UInt64?
     private var observing = false
+    private struct OutputRequest {
+        let id = UUID()
+        let uid: String
+        let origin: SystemOutputDevice
+    }
+    private var pendingOutput: OutputRequest?
+    private var confirmationTask: Task<Void, Never>?
+    private let confirmationTimeout: Duration
 
-    init(backend: any SystemOutputBackend) {
+    init(backend: any SystemOutputBackend, confirmationTimeout: Duration = .seconds(2)) {
         self.backend = backend
+        self.confirmationTimeout = confirmationTimeout
     }
 
     func start() {
@@ -71,10 +98,55 @@ struct SystemOutputMonitoring {
         guard session != nil else { return }
         session = nil
         observing = false
+        finishOutputRequest()
         backend.stopObserving()
         device = nil
         epoch = nil
         state = SystemOutputControlState()
+    }
+
+    func selectOutput(uid: String, expectedToken: SystemOutputToken) {
+        guard observing, expectedToken == state.selectionToken, pendingOutput == nil,
+              let device, let epoch, uid != device.uid else { return }
+        guard state.outputDevices.contains(where: { $0.uid == uid }),
+              backend.topologyEpoch == epoch,
+              backend.read()?.device == device, backend.topologyEpoch == epoch else {
+            refresh(selectionFailed: true)
+            return
+        }
+        let request = OutputRequest(uid: uid, origin: device)
+        pendingOutput = request
+        var pendingState = state
+        pendingState.switchPending = true
+        pendingState.selectionToken = nil
+        pendingState.token = nil
+        pendingState.writeFailed = false
+        state = pendingState
+
+        let accepted = backend.switchOutput(uid: uid, from: device, epoch: epoch)
+        guard pendingOutput?.id == request.id else { return }
+        guard accepted else {
+            finishOutputRequest()
+            refresh(selectionFailed: true)
+            return
+        }
+        refresh()
+        guard pendingOutput?.id == request.id else { return }
+        confirmationTask = Task { [weak self, confirmationTimeout] in
+            do { try await Task.sleep(for: confirmationTimeout) } catch { return }
+            guard let self, self.pendingOutput?.id == request.id else { return }
+            self.refresh()
+            if self.pendingOutput?.id == request.id {
+                self.finishOutputRequest()
+                self.refresh(selectionFailed: true)
+            }
+        }
+    }
+
+    private func finishOutputRequest() {
+        pendingOutput = nil
+        confirmationTask?.cancel()
+        confirmationTask = nil
     }
 
     @discardableResult func setVolume(_ value: Double, token: SystemOutputToken) -> Bool {
@@ -95,7 +167,7 @@ struct SystemOutputMonitoring {
 
     private func perform(token: SystemOutputToken,
                          change: (SystemOutputReading) -> SystemOutputChange?) -> Bool {
-        guard observing, token == state.token, let device, let epoch else { return false }
+        guard observing, pendingOutput == nil, token == state.token, let device, let epoch else { return false }
         guard backend.topologyEpoch == epoch,
               let live = backend.read(), live.device == device,
               backend.topologyEpoch == epoch else {
@@ -112,9 +184,11 @@ struct SystemOutputMonitoring {
         return success
     }
 
-    private func refresh(writeResult: (device: SystemOutputDevice, succeeded: Bool)? = nil) {
+    private func refresh(writeResult: (device: SystemOutputDevice, succeeded: Bool)? = nil,
+                         selectionFailed: Bool = false) {
         guard session != nil else { return }
         let before = backend.topologyEpoch
+        var inventory = backend.outputInventory()
         var reading = backend.read()
         let monitoring = backend.monitor(observing ? reading : nil)
         if (monitoring.volume || monitoring.mute), let first = reading {
@@ -126,17 +200,39 @@ struct SystemOutputMonitoring {
         if !observing || !monitoring.volume { reading?.volume = nil }
         if !observing || !monitoring.mute { reading?.muted = nil }
         let after = backend.topologyEpoch
-        if before != after { reading = nil }
+        if before != after {
+            reading = nil
+            inventory = nil
+        }
+        var switchFailed = selectionFailed
+        if let request = pendingOutput {
+            if reading?.device.uid == request.uid {
+                finishOutputRequest()
+            } else if reading.map({ $0.device != request.origin }) == true
+                || inventory.map({ !$0.options.contains(where: { $0.uid == request.uid }) }) == true {
+                finishOutputRequest()
+                switchFailed = true
+            }
+        }
         let sameTarget = reading?.device == device && epoch == after
         let sameControls = (state.volume != nil) == (reading?.volume != nil)
             && (state.muted != nil) == (reading?.muted != nil)
-        let interactive = observing && (reading?.volume != nil || reading?.muted != nil)
+        let interactive = observing && pendingOutput == nil && (reading?.volume != nil || reading?.muted != nil)
         let token = interactive ? (sameTarget && sameControls ? state.token : nil)
             ?? SystemOutputToken(identity: UUID()) : nil
-        let failed = writeResult.map { $0.device == reading?.device && !$0.succeeded }
-            ?? (sameTarget && state.writeFailed)
-        let next = SystemOutputControlState(deviceName: reading?.name, volume: reading?.volume, muted: reading?.muted,
-                                            token: token, writeFailed: failed)
+        let failed = switchFailed || (writeResult.map { $0.device == reading?.device && !$0.succeeded }
+            ?? (sameTarget && state.writeFailed))
+        let options = inventory?.options ?? []
+        let canSelect = observing && pendingOutput == nil && reading != nil
+            && inventory?.canSetDefault == true && !options.isEmpty
+        let selectionToken = canSelect ? (sameTarget && options == state.outputDevices ? state.selectionToken : nil)
+            ?? SystemOutputToken(identity: UUID()) : nil
+        let next = SystemOutputControlState(
+            deviceName: reading?.name, defaultUID: reading?.device.uid, outputDevices: options,
+            selectionToken: selectionToken,
+            switchPending: pendingOutput != nil, volume: reading?.volume, muted: reading?.muted, token: token,
+            writeFailed: failed
+        )
         device = reading?.device
         epoch = after
         if next != state { state = next }
