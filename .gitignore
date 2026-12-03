@@ -1,0 +1,28 @@
+# Reproducible build outputs, previews and performance captures
+/build/
+/.build/
+/DerivedData/
+/preview-tmp/
+*.app/
+*.xcarchive/
+*.dSYM/
+*.trace/
+*.zip
+*.log
+
+# Local macOS and IDE state
+.DS_Store
+xcuserdata/
+*.xcuserstate
+.idea/
+.vscode/
+__pycache__/
+
+# Local credentials and signing material
+.env
+.env.*
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision

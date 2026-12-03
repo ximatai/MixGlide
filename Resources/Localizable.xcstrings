@@ -1,0 +1,1284 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%1$@: error %2$d (0x%3$@). Check System Audio Recording permission and the device, then retry manually.": {
+      "comment": "Core Audio diagnostic. First placeholder is the failed action, second is the signed OSStatus, third is its hexadecimal value.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: error %2$d (0x%3$@). Check System Audio Recording permission and the device, then retry manually."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@：错误 %2$d（0x%3$@）。请检查系统音频录制权限和设备，然后手动重试。"
+          }
+        }
+      }
+    },
+    "%@ when unmuted": {
+      "comment": "Slider's accessibility value while muted. %@ is the stored volume, formatted as a percentage.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ when unmuted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消静音后为 %@"
+          }
+        }
+      }
+    },
+    "%@, idle": {
+      "comment": "Accessibility label for a source app. %@ is the app name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, idle"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@，当前闲置"
+          }
+        }
+      }
+    },
+    "%@, output active": {
+      "comment": "Accessibility label for a source app. %@ is the app name. Output IO activity does not imply audible playback.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, output active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@，音频输出活跃"
+          }
+        }
+      }
+    },
+    "Apps appear here when they play audio.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apps appear here when they play audio."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用播放音频时会出现在这里。"
+          }
+        }
+      }
+    },
+    "Audio IO callback is unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio IO callback is unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频 I/O 回调不可用"
+          }
+        }
+      }
+    },
+    "Audio cleanup could not be confirmed. Quit AppMixer before starting another route. %@": {
+      "comment": "Panel-wide warning. The placeholder is a diagnostic about releasing Core Audio resources.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio cleanup could not be confirmed. Quit AppMixer before starting another route. %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认音频资源已清理。请退出并重新打开 AppMixer，再切换输出。%@"
+          }
+        }
+      }
+    },
+    "Cannot create lock-free render state": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot create lock-free render state"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法创建无锁渲染状态"
+          }
+        }
+      }
+    },
+    "Cannot destroy private aggregate device": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot destroy private aggregate device"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法销毁私有聚合设备"
+          }
+        }
+      }
+    },
+    "Cannot destroy process tap": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot destroy process tap"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法销毁进程音频捕获"
+          }
+        }
+      }
+    },
+    "Cannot uniquely identify the tap stream; this device is unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot uniquely identify the tap stream; this device is unsupported"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法唯一识别捕获音频流，此设备不受支持"
+          }
+        }
+      }
+    },
+    "Cannot unregister audio callback; keep its memory alive until process exit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot unregister audio callback; keep its memory alive until process exit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法注销音频回调，相关内存会保留到 AppMixer 退出"
+          }
+        }
+      }
+    },
+    "Checking…": {
+      "comment": "Transient route status before the controller publishes its first result.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检测…"
+          }
+        }
+      }
+    },
+    "Create private aggregate device": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create private aggregate device"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建私有聚合设备"
+          }
+        }
+      }
+    },
+    "Create process tap": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create process tap"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建进程音频捕获"
+          }
+        }
+      }
+    },
+    "Device state is unknown: %@": {
+      "comment": "Live status. The placeholder is a diagnostic from Core Audio.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device state is unknown: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备状态未确认：%@"
+          }
+        }
+      }
+    },
+    "Device unavailable": {
+      "comment": "Compact output button title when the chosen device cannot be selected.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备不可用"
+          }
+        }
+      }
+    },
+    "Device unavailable · source mute requested": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device unavailable · source mute requested"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备不可用 · 已请求将原始输出静音"
+          }
+        }
+      }
+    },
+    "Disable physical input streams": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disable physical input streams"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停用物理设备的输入流"
+          }
+        }
+      }
+    },
+    "Enable audio processing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable audio processing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用音频处理"
+          }
+        }
+      }
+    },
+    "Follow System": {
+      "comment": "Output menu item that follows the system's default device.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow System"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随系统"
+          }
+        }
+      }
+    },
+    "Following System: %1$@\n%2$@": {
+      "comment": "Output selector tooltip. First placeholder is the full device name, second is the current route status.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Following System: %1$@\n%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随系统：%1$@\n%2$@"
+          }
+        }
+      }
+    },
+    "Host app is unknown · this helper is not controlled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host app is unknown · this helper is not controlled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宿主应用未知 · AppMixer 未接管此辅助进程"
+          }
+        }
+      }
+    },
+    "Invalid stream configuration": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid stream configuration"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频流配置无效"
+          }
+        }
+      }
+    },
+    "Later": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稍后"
+          }
+        }
+      }
+    },
+    "Let AppMixer process the audio of the apps you choose?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let AppMixer process the audio of the apps you choose?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许 AppMixer 处理所选应用的音频？"
+          }
+        }
+      }
+    },
+    "Mute": {
+      "comment": "Mute button tooltip.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mute"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静音"
+          }
+        }
+      }
+    },
+    "Mute %@": {
+      "comment": "Mute button accessibility label; %@ is the app name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mute %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将 %@ 静音"
+          }
+        }
+      }
+    },
+    "No rendered frames for 4 seconds after one recovery attempt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No rendered frames for 4 seconds after one recovery attempt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尝试恢复后 4 秒内仍未生成输出帧"
+          }
+        }
+      }
+    },
+    "Only packed native Float32 stereo at one sample rate is supported; device formats are not changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only packed native Float32 stereo at one sample rate is supported; device formats are not changed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅支持采样率一致的原生字节序紧凑 Float32 立体声，AppMixer 不会改动设备格式"
+          }
+        }
+      }
+    },
+    "Only stereo output is supported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only stereo output is supported"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅支持立体声输出"
+          }
+        }
+      }
+    },
+    "Original app playback path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original app playback path"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沿用应用原始播放路径"
+          }
+        }
+      }
+    },
+    "Original output: %@": {
+      "comment": "The placeholder is a human-readable list of system-supplied device names.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original output: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原始输出：%@"
+          }
+        }
+      }
+    },
+    "Output for %@": {
+      "comment": "Output menu accessibility label. %@ is the app name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Output for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 的输出设备"
+          }
+        }
+      }
+    },
+    "Output: %1$@\n%2$@": {
+      "comment": "Output selector tooltip when AppMixer is not processing the app. First placeholder is the full device name or the selector's fallback label, second is the route status.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Output: %1$@\n%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输出：%1$@\n%2$@"
+          }
+        }
+      }
+    },
+    "Pause audio processing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause audio processing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停音频处理"
+          }
+        }
+      }
+    },
+    "Paused · output released, source mute requested": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused · output released, source mute requested"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已暂停 · 已释放输出设备并请求将原始输出静音"
+          }
+        }
+      }
+    },
+    "Processing and source mute failed: %@ Original playback may continue.": {
+      "comment": "The placeholder is a complete diagnostic about the processing failure.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processing and source mute failed: %@ Original playback may continue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频处理和原始输出静音失败：%@ 应用可能继续沿用原始播放路径。"
+          }
+        }
+      }
+    },
+    "Processing paused: %@ Source mute requested; restore defaults manually if needed.": {
+      "comment": "The placeholder is a complete diagnostic about the processing failure.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processing paused: %@ Source mute requested; restore defaults manually if needed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "处理已暂停：%@ 已请求将原始输出静音。需要时可手动恢复默认设置。"
+          }
+        }
+      }
+    },
+    "Quit AppMixer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit AppMixer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出 AppMixer"
+          }
+        }
+      }
+    },
+    "Read Core Audio property": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read Core Audio property"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取 Core Audio 属性"
+          }
+        }
+      }
+    },
+    "Read object list": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read object list"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取对象列表"
+          }
+        }
+      }
+    },
+    "Read object list size": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read object list size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取对象列表大小"
+          }
+        }
+      }
+    },
+    "Read stream configuration": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read stream configuration"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取音频流配置"
+          }
+        }
+      }
+    },
+    "Read stream configuration size": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read stream configuration size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取音频流配置大小"
+          }
+        }
+      }
+    },
+    "Read string property": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read string property"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取字符串属性"
+          }
+        }
+      }
+    },
+    "Recovering audio IO · playback is not verified": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recovering audio IO · playback is not verified"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在恢复音频 I/O · 播放尚未确认"
+          }
+        }
+      }
+    },
+    "Register audio IO callback": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Register audio IO callback"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "注册音频 I/O 回调"
+          }
+        }
+      }
+    },
+    "Rendering to %@ · device playback is not verified": {
+      "comment": "The placeholder is an output device name. The callback rendered frames into the buffer; audible playback is not verified.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rendering to %@ · device playback is not verified"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在向 %@ 写入音频 · 设备播放尚未确认"
+          }
+        }
+      }
+    },
+    "Restore defaults": {
+      "comment": "Row context menu item. Restores 100%% volume, unmuted, follow system output.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore defaults"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复默认设置"
+          }
+        }
+      }
+    },
+    "Retry": {
+      "comment": "Retry discovery or route setup after an error.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试"
+          }
+        }
+      }
+    },
+    "Saved · processing is off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved · processing is off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存 · 音频处理已关闭"
+          }
+        }
+      }
+    },
+    "Saved · waiting for the app to start": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved · waiting for the app to start"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存 · 等待应用启动"
+          }
+        }
+      }
+    },
+    "Selected Output: %1$@\n%2$@": {
+      "comment": "Output selector tooltip. First placeholder is the full chosen device name or its availability, second is the current route status.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected Output: %1$@\n%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指定输出：%1$@\n%2$@"
+          }
+        }
+      }
+    },
+    "Selected device unavailable": {
+      "comment": "Inactive entry in the output menu when the chosen device is disconnected.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected device unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选设备不可用"
+          }
+        }
+      }
+    },
+    "Sleeping · source mute requested": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sleeping · source mute requested"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "睡眠暂停 · 已请求将原始输出静音"
+          }
+        }
+      }
+    },
+    "Start audio processing / System Audio Recording permission": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start audio processing / System Audio Recording permission"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动音频处理／系统音频录制权限"
+          }
+        }
+      }
+    },
+    "Start processing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start processing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始处理"
+          }
+        }
+      }
+    },
+    "Starting · no output frames observed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting · no output frames observed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在启动 · 尚未检测到输出帧"
+          }
+        }
+      }
+    },
+    "Unmute %@": {
+      "comment": "Mute button accessibility label; %@ is the app name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unmute %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消 %@ 的静音"
+          }
+        }
+      }
+    },
+    "Unmute and restore %@": {
+      "comment": "Mute button tooltip; %@ is the stored volume, formatted as a percentage.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unmute and restore %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消静音并恢复至 %@"
+          }
+        }
+      }
+    },
+    "Unsupported tap buffer layout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unsupported tap buffer layout"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不支持此捕获缓冲区布局"
+          }
+        }
+      }
+    },
+    "Update process tap": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update process tap"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新进程音频捕获"
+          }
+        }
+      }
+    },
+    "Volume for %@": {
+      "comment": "Slider's accessibility label. %@ is the app name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volume for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 的音量"
+          }
+        }
+      }
+    },
+    "WebKit audio process (owner unknown)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WebKit audio process (owner unknown)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WebKit 音频进程（宿主未知）"
+          }
+        }
+      }
+    },
+    "macOS will ask for permission to record system audio. AppMixer adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow AppMixer in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS will ask for permission to record system audio. AppMixer adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow AppMixer in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 会请求系统音频录制权限。AppMixer 仅在内存中处理音频，不使用麦克风，不保存录音，也不会上传音频。如果拒绝授权，可在「系统设置」的「隐私与安全性」→「屏幕与系统音频录制」中允许 AppMixer，然后退出并重新打开 AppMixer。"
+          }
+        }
+      }
+    },
+    "Outputs with physical input streams are unsupported until tap stream identity is verified": {
+      "comment": "Conservative v0.1 routing limitation; physical inputs must never be mistaken for process audio.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outputs with physical input streams are unsupported until tap stream identity is verified"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在确认 tap 流身份之前，暂不支持带物理输入流的输出设备"
+          }
+        }
+      }
+    },
+    "An audio callback is still finishing; its memory is retained": {
+      "comment": "Transient routing or cleanup status. Do not imply successful hardware playback.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An audio callback is still finishing; its memory is retained"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频回调尚未结束，已保留其内存"
+          }
+        }
+      }
+    },
+    "Switching output · playback is not verified": {
+      "comment": "Transient routing or cleanup status. Do not imply successful hardware playback.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switching output · playback is not verified"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在切换输出 · 尚未确认实际播放"
+          }
+        }
+      }
+    },
+    "Output identity changed before audio start": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Output identity changed before audio start"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动音频前，输出设备身份已变化"
+          }
+        }
+      }
+    },
+    "Aggregate output does not match the selected device": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggregate output does not match the selected device"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聚合设备的实际输出与所选设备不符"
+          }
+        }
+      }
+    },
+    "Audio stop could not be confirmed; its callback memory is retained": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio stop could not be confirmed; its callback memory is retained"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认音频已停止，已保留回调内存"
+          }
+        }
+      }
+    },
+    "Process membership is unknown · old source mute requested": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Process membership is unknown · old source mute requested"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进程归属尚未确认 · 已请求保持旧源静音"
+          }
+        }
+      }
+    },
+    "Not applied: %@ Original playback may continue.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not applied: %@ Original playback may continue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未生效：%@ 原始播放可能继续。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

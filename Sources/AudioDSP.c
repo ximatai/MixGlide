@@ -1,0 +1,114 @@
+#include "AudioDSP.h"
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <stddef.h>
+#include <stdio.h>
+struct AMRenderState {
+ _Atomic(float) target;
+ _Atomic(bool) fenced;
+ _Atomic(uint32_t) inFlight;
+ _Atomic(uint64_t) callbacks;
+ _Atomic(uint64_t) nonzeroFrames;
+ _Atomic(uint64_t) renderedFrames;
+ float current, step;
+ uint32_t inputOffset;
+};
+AMRenderState *AMCreate(float rate, uint32_t offset) {
+ AMRenderState *s = calloc(1, sizeof(*s));
+ if (!s) return NULL;
+ atomic_init(&s->target, 0); atomic_init(&s->fenced, false); atomic_init(&s->inFlight, 0); atomic_init(&s->callbacks, 0); atomic_init(&s->nonzeroFrames, 0); atomic_init(&s->renderedFrames, 0);
+ if (!atomic_is_lock_free(&s->target) || !atomic_is_lock_free(&s->fenced) || !atomic_is_lock_free(&s->inFlight) || !atomic_is_lock_free(&s->callbacks) || !atomic_is_lock_free(&s->nonzeroFrames) || !atomic_is_lock_free(&s->renderedFrames)) { free(s); return NULL; }
+ s->step = 1.0f / fmaxf(rate * 0.01f, 1); s->inputOffset = offset; return s;
+}
+void AMDestroy(AMRenderState *s) { free(s); }
+void AMFenceOutput(AMRenderState *s) { atomic_store_explicit(&s->fenced,true,memory_order_release); }
+void AMSetGain(AMRenderState *s, float g) { atomic_store_explicit(&s->target, fmaxf(0,fminf(1,g)), memory_order_relaxed); }
+uint32_t AMInFlight(AMRenderState *s) { return atomic_load_explicit(&s->inFlight,memory_order_acquire); }
+uint64_t AMCallbacks(AMRenderState *s) { return atomic_load_explicit(&s->callbacks,memory_order_relaxed); }
+uint64_t AMRenderedFrames(AMRenderState *s) { return atomic_load_explicit(&s->renderedFrames,memory_order_relaxed); }
+uint64_t AMNonzeroFrames(AMRenderState *s) { return atomic_load_explicit(&s->nonzeroFrames,memory_order_relaxed); }
+// Channel lookup is bounded by the device's AudioBufferList. No allocations, locks, logging or ARC.
+static float *channel(const AudioBufferList *list, uint32_t ch, uint32_t *stride, uint32_t *frames) {
+ if (!list) return NULL;
+ for (uint32_t b=0;b<list->mNumberBuffers;b++) {
+  const AudioBuffer *v=&list->mBuffers[b];
+  if (ch < v->mNumberChannels) {
+   *stride=v->mNumberChannels; *frames= v->mNumberChannels ? v->mDataByteSize/(sizeof(float)*v->mNumberChannels):0;
+   return v->mData ? ((float*)v->mData)+ch : NULL;
+  }
+  ch-=v->mNumberChannels;
+ }
+ return NULL;
+}
+OSStatus AMIOProc(AudioDeviceID d,const AudioTimeStamp *n,const AudioBufferList *in,const AudioTimeStamp *it,AudioBufferList *out,const AudioTimeStamp *ot,void *ctx) {
+ AMRenderState *s=ctx;
+ if (!s || !out) return noErr;
+ atomic_fetch_add_explicit(&s->inFlight,1,memory_order_acquire);
+ for(uint32_t b=0;b<out->mNumberBuffers;b++) if(out->mBuffers[b].mData) memset(out->mBuffers[b].mData,0,out->mBuffers[b].mDataByteSize);
+ if(atomic_load_explicit(&s->fenced,memory_order_acquire)) {
+  atomic_fetch_sub_explicit(&s->inFlight,1,memory_order_release);
+  return noErr;
+ }
+ uint32_t inputChannels=0,outputChannels=0;
+ if(in) for(uint32_t b=0;b<in->mNumberBuffers;b++) inputChannels+=in->mBuffers[b].mNumberChannels;
+ for(uint32_t b=0;b<out->mNumberBuffers;b++) outputChannels+=out->mBuffers[b].mNumberChannels;
+ const int layoutValid=inputChannels==s->inputOffset+2 && outputChannels==2;
+ uint32_t is[2]={0},os[2]={0},nf[2]={0},of[2]={0};
+ float *ip[2],*op[2];
+ for(uint32_t c=0;c<2;c++) { ip[c]=channel(in,s->inputOffset+c,&is[c],&nf[c]); op[c]=channel(out,c,&os[c],&of[c]); }
+ uint32_t frames = fminf(fminf(nf[0],nf[1]),fminf(of[0],of[1]));
+ float target=atomic_load_explicit(&s->target,memory_order_relaxed); uint64_t nonzero=0;
+ if(layoutValid&&ip[0]&&ip[1]&&op[0]&&op[1]) for(uint32_t f=0;f<frames;f++) {
+  float delta=target-s->current; s->current += fmaxf(-s->step,fminf(s->step,delta));
+  float l=ip[0][f*is[0]],r=ip[1][f*is[1]];
+  if (s->current > 0) { op[0][f*os[0]]=l*s->current; op[1][f*os[1]]=r*s->current; }
+  if(fabsf(l)>0.000001f || fabsf(r)>0.000001f) nonzero++;
+ }
+ if(layoutValid&&ip[0]&&ip[1]&&op[0]&&op[1]) atomic_fetch_add_explicit(&s->renderedFrames,frames,memory_order_relaxed);
+ atomic_fetch_add_explicit(&s->callbacks,1,memory_order_relaxed);
+ atomic_fetch_add_explicit(&s->nonzeroFrames,nonzero,memory_order_relaxed);
+ atomic_fetch_sub_explicit(&s->inFlight,1,memory_order_release);
+ return noErr;
+}
+OSStatus AMRegister(AudioDeviceID d, AMRenderState *s, AudioDeviceIOProcID *proc) { return AudioDeviceCreateIOProcID(d, AMIOProc, s, proc); }
+OSStatus AMEnableTapInputOnly(AudioDeviceID d, AudioDeviceIOProcID proc, uint32_t tapStreamIndex) {
+ AudioObjectPropertyAddress a={kAudioDevicePropertyStreams,kAudioDevicePropertyScopeInput,kAudioObjectPropertyElementMain};
+ UInt32 bytes=0; OSStatus e=AudioObjectGetPropertyDataSize(d,&a,0,NULL,&bytes); if(e) return e;
+ UInt32 count=bytes/sizeof(AudioStreamID); if(!count || tapStreamIndex>=count) return kAudioHardwareBadDeviceError;
+ size_t size=offsetof(AudioHardwareIOProcStreamUsage,mStreamIsOn)+count*sizeof(UInt32);
+ AudioHardwareIOProcStreamUsage *u=calloc(1,size); if(!u) return kAudioHardwareUnspecifiedError;
+ u->mIOProc=(void*)proc; u->mNumberStreams=count; u->mStreamIsOn[tapStreamIndex]=1;
+ a.mSelector=kAudioDevicePropertyIOProcStreamUsage;
+ e=AudioObjectSetPropertyData(d,&a,0,NULL,(UInt32)size,u); free(u); return e;
+}
+int AMSelfTest(void) {
+ float in[2048],out[2048]; for(int i=0;i<2048;i++) in[i]=1;
+ AudioBufferList a={.mNumberBuffers=1,.mBuffers={{2,sizeof(in),in}}};
+ AudioBufferList b={.mNumberBuffers=1,.mBuffers={{2,sizeof(out),out}}};
+ AMRenderState *s=AMCreate(48000,0); if(!s) return 1;
+ AMSetGain(s,0.5); AMIOProc(0,NULL,&a,NULL,&b,NULL,s);
+ if(fabsf(out[2047]-0.5f)>0.00001 || !(out[0]>0&&out[0]<0.01)) return 2;
+ AMSetGain(s,0); AMIOProc(0,NULL,&a,NULL,&b,NULL,s);
+ if(fabsf(out[2047])>0.00001 || AMCallbacks(s)!=2 || AMNonzeroFrames(s)!=2048) return 3;
+ AMDestroy(s);
+ // Two independent render states. This verifies DSP isolation, not Core Audio process isolation.
+ AMRenderState *x=AMCreate(48000,0), *y=AMCreate(48000,0); if(!x||!y) return 4;
+ AMSetGain(x,0.25f); AMSetGain(y,0.75f);
+ AMIOProc(0,NULL,&a,NULL,&b,NULL,x); if(fabsf(out[2047]-0.25f)>0.00001f) return 5;
+ AMIOProc(0,NULL,&a,NULL,&b,NULL,y); if(fabsf(out[2047]-0.75f)>0.00001f) return 6;
+ AMDestroy(x); AMDestroy(y);
+ // Planar stereo, plus a physical-input prefix that must not be copied to output.
+ float physical[1024],left[1024],right[1024],ol[1024],orr[1024];
+ for(int i=0;i<1024;i++) { physical[i]=99; left[i]=0.5f; right[i]=-0.5f; }
+ struct { UInt32 count; AudioBuffer buffers[3]; } pi={3,{{1,sizeof(physical),physical},{1,sizeof(left),left},{1,sizeof(right),right}}};
+ struct { UInt32 count; AudioBuffer buffers[2]; } po={2,{{1,sizeof(ol),ol},{1,sizeof(orr),orr}}};
+ s=AMCreate(48000,1); AMSetGain(s,1); AMIOProc(0,NULL,(AudioBufferList*)&pi,NULL,(AudioBufferList*)&po,NULL,s);
+ if(fabsf(ol[1023]-0.5f)>0.00001f || fabsf(orr[1023]+0.5f)>0.00001f) return 7;
+ for(int i=1;i<480;i++) if(fabsf(ol[i]-ol[i-1])>0.0011f) return 8;
+ pi.buffers[1].mData=NULL; AMIOProc(0,NULL,(AudioBufferList*)&pi,NULL,(AudioBufferList*)&po,NULL,s);
+ for(int i=0;i<1024;i++) if(ol[i]!=0 || orr[i]!=0) return 9;
+ AMDestroy(s); puts("DSP PASS: interleaved/planar stereo gain, 10ms slew, mute, independent states, input offset, null-input silence, counters, lock-free atomics"); return 0;
+}

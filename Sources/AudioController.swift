@@ -1,0 +1,292 @@
+import Foundation
+import CoreAudio
+
+struct AudioSnapshot: Sendable {
+    var revision: UInt64
+    var sequence: UInt64
+    var apps: [AudioApp]
+    var devices: [OutputDevice]
+    var defaultID: AudioObjectID
+    var statuses: [String: String]
+    // Observed output-buffer rendering, never proof of acoustic playback.
+    var activeRouteIDs: Set<String>
+    var error: String?
+}
+private struct AttemptKey: Equatable {
+    var processes:[AudioObjectID]
+    var route:RouteDecision
+    var uid:String?
+    var layout:[UInt64]
+    var active:Bool
+}
+// The only owner of listeners, device discovery, routing state and all tap/aggregate handles.
+// Resource transitions contain no await; a transition cannot interleave with another transition.
+actor AudioController {
+    private let intent: RouteRevision
+
+    init(intent: RouteRevision) { self.intent = intent }
+
+    private var apps:[AudioApp]=[]
+    private var ownerCache:[AudioObjectID:CachedProcessOwner]=[:]
+    private var devices:[OutputDevice]=[]
+    private var preferences:[String:Preference]=[:]
+    private var statuses:[String:String]=[:]
+    private var activeRouteIDs:Set<String>=[]
+    private var enabled=false
+    private var defaultID:AudioObjectID=0
+    private var liveObjects: Set<AudioObjectID>?
+    private var topologyKnown = false
+    private var globalError:String?
+    private var fatalError:String?
+    private var sessions:[String:TapSession]=[:]
+    private var quarantined:[String:TapSession]=[:]
+    private var failed:Set<String>=[]
+    private var attempts:[String:AttemptKey]=[:]
+    private var appliedLayouts:[String:[UInt64]]=[:]
+    private var recoveryCount:[String:Int]=[:]
+    private var previousFrames:[String:(UInt64,Date)]=[:]
+    private var idleSince:[String:Date]=[:]
+    private var orderingFreezeUntil=Date.distantPast
+    private var rescanNeeded=false
+    private var retryNeeded=false
+    private var sleeping=false
+    private var closed=false
+    private var revision:UInt64=0
+    private var sequence:UInt64=0
+    private var sink:(@MainActor @Sendable (AudioSnapshot)->Void)?
+    private let notificationQueue=DispatchQueue(label:"local.appmixer.hal-notifications")
+    private var listeners:[(AudioObjectPropertyAddress,AudioObjectPropertyListenerBlock)]=[]
+
+    func start(sink:@escaping @MainActor @Sendable (AudioSnapshot)->Void) {
+        guard !closed,self.sink==nil else { return }; self.sink=sink
+        for selector in [kAudioHardwarePropertyDevices,kAudioHardwarePropertyDefaultOutputDevice,kAudioHardwarePropertyProcessObjectList] {
+            var address=HAL.address(selector)
+            let block:AudioObjectPropertyListenerBlock={ [weak self] _,_ in
+                // This is a HAL property-notification callback, not the realtime IO callback.
+                Task { await self?.hardwareChanged() }
+            }
+            if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject),&address,notificationQueue,block)==noErr { listeners.append((address,block)) }
+        }
+    }
+    func update(preferences:[String:Preference],enabled:Bool,revision:UInt64,scan:Bool,retry:Bool=false) {
+        guard !closed,revision>=self.revision else { return }
+        rescanNeeded = rescanNeeded || scan
+        retryNeeded = retryNeeded || retry
+        guard intent.isCurrent(revision) else { return }
+        for (id,p) in preferences where p.outputUID != self.preferences[id]?.outputUID { orderingFreezeUntil=Date().addingTimeInterval(2) }
+        // Gain changes never clear a failed route; dragging a slider cannot repeat a permission/start failure.
+        if retryNeeded || self.enabled != enabled { failed.removeAll(); recoveryCount.removeAll() }
+        self.preferences=preferences; self.enabled=enabled; self.revision=revision
+        let shouldScan = rescanNeeded
+        rescanNeeded = false
+        retryNeeded = false
+        if shouldScan { refresh() } else { reconcile() }
+        publish()
+    }
+    private func hardwareChanged() { guard !closed else { return }; refresh(); publish() }
+    func setSleeping(_ value:Bool) {
+        guard !closed else { return }; sleeping=value; activeRouteIDs.removeAll()
+        if value {
+            for (id,s) in sessions {
+                do { try s.hold(); statuses[id]=L10n.text("Sleeping · source mute requested") }
+                catch { fail(id,error) }
+            }
+        } else { failed.removeAll(); recoveryCount.removeAll(); refresh() }
+        publish()
+    }
+    private func publish() {
+        sequence &+= 1
+        let snapshot=AudioSnapshot(revision:revision,sequence:sequence,apps:apps,devices:devices,defaultID:defaultID,statuses:statuses,activeRouteIDs:activeRouteIDs,error:fatalError ?? globalError)
+        if let sink { Task { @MainActor in sink(snapshot) } }
+    }
+    private func refresh() {
+        do {
+            devices=try HAL.devices(); defaultID=HAL.defaultOutput(); globalError=nil
+            var observedObjects: Set<AudioObjectID> = []
+            var discovered=try HAL.apps(cache:&ownerCache, liveObjects:&observedObjects)
+            liveObjects = observedObjects
+            topologyKnown = true
+            for (id,p) in preferences where !discovered.contains(where:{$0.id==id}) {
+                discovered.append(AudioApp(id:id,name:p.name,url:p.appPath.map { URL(fileURLWithPath:$0) },processes:[],active:false,sourceDevices:[]))
+            }
+            let oldOrder=Dictionary(uniqueKeysWithValues:apps.enumerated().map { ($0.element.id,$0.offset) })
+            let freeze=Date()<orderingFreezeUntil
+            apps=discovered.filter { $0.active || preferences[$0.id]?.customized==true }.sorted {
+                if freeze { return (oldOrder[$0.id] ?? Int.max)<(oldOrder[$1.id] ?? Int.max) }
+                if $0.active != $1.active { return $0.active }
+                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+            reconcile()
+        } catch {
+            topologyKnown = false
+            liveObjects = nil
+            globalError=L10n.text("Device state is unknown: %@",error.localizedDescription)
+            activeRouteIDs.removeAll()
+            for (id, session) in sessions {
+                do { try session.hold() }
+                catch { recordHoldFailure(id, session, error) }
+            }
+        }
+    }
+    private func fingerprint(_ output:OutputDevice) throws->[UInt64] {
+        guard try HAL.string(output.id, kAudioDevicePropertyDeviceUID) == output.uid,
+              try HAL.value(output.id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) == 1 else {
+            throw HALFailure(operation:L10n.text("Output identity changed before audio start"),code:-32)
+        }
+        var result:[UInt64]=[UInt64(try HAL.ids(output.id,kAudioDevicePropertyStreams,scope:kAudioDevicePropertyScopeInput).count)]
+        for stream in try HAL.ids(output.id,kAudioDevicePropertyStreams,scope:kAudioDevicePropertyScopeOutput) {
+            let f=try HAL.streamFormat(stream)
+            result += [UInt64(stream),f.mSampleRate.bitPattern,UInt64(f.mFormatID),UInt64(f.mFormatFlags),UInt64(f.mBytesPerFrame),UInt64(f.mFramesPerPacket),UInt64(f.mBytesPerPacket),UInt64(f.mChannelsPerFrame),UInt64(f.mBitsPerChannel)]
+        }
+        return result
+    }
+    private func retire(_ id:String) {
+        guard let session=sessions.removeValue(forKey:id) else { return }
+        if session.close() {
+            quarantined.removeValue(forKey:id)
+            if quarantined.isEmpty { fatalError = nil }
+        } else {
+            quarantined[id]=session
+            fatalError=L10n.text("Audio cleanup could not be confirmed. Quit AppMixer before starting another route. %@",session.cleanupError?.localizedDescription ?? "")
+        }
+        previousFrames.removeValue(forKey:id); appliedLayouts.removeValue(forKey:id); idleSince.removeValue(forKey:id)
+    }
+    private func reconcile() {
+        guard !sleeping else { return }; activeRouteIDs.removeAll()
+        let wanted=Set(apps.filter { preferences[$0.id]?.customized==true && !$0.processes.isEmpty }.map(\.id))
+        // A missing process in a scan is insufficient proof it exited. Preserve
+        // the old explicit tap and silence its playback path until discovery recovers.
+        for id in Array(sessions.keys) where !enabled || !wanted.contains(id) {
+            if let session = sessions[id],
+               retainExplicitTap(enabled: enabled, preference: preferences[id], tracked: session.processes, live: liveObjects) {
+                if quarantined[id] == nil {
+                    do { try session.hold() }
+                    catch { recordHoldFailure(id, session, error) }
+                }
+            } else if intent.isCurrent(revision) { retire(id) }
+        }
+        guard topologyKnown else { return }
+        for app in apps {
+            let p=preferences[app.id] ?? Preference(name:app.name,appPath:app.url?.path)
+            guard app.controllable else { statuses[app.id]=L10n.text("Host app is unknown · this helper is not controlled"); continue }
+            guard p.customized else {
+                let names=app.sourceDevices.compactMap { id in devices.first(where:{$0.id==id})?.name }.sorted()
+                statuses[app.id]=names.isEmpty ? L10n.text("Original app playback path"):L10n.text("Original output: %@",ListFormatter.localizedString(byJoining:names))
+                continue
+            }
+            guard enabled else { statuses[app.id]=L10n.text("Saved · processing is off"); continue }
+            guard !app.processes.isEmpty else { statuses[app.id]=L10n.text("Saved · waiting for the app to start"); continue }
+            let decision=decideRoute(p,devices:devices,defaultID:defaultID)
+            let target:AudioObjectID
+            switch decision { case .follow(let id),.explicit(let id):target=id; case .wait:target=0 }
+            let output=devices.first(where:{$0.id==target})
+            let layout:(Result<[UInt64],Error>)=Result { try output.map(fingerprint) ?? [] }
+            let key=AttemptKey(processes:app.processes.sorted(),route:decision,uid:output?.uid,layout:(try? layout.get()) ?? [],active:app.active)
+            if attempts[app.id] != key { failed.remove(app.id); recoveryCount[app.id]=0 }
+            attempts[app.id]=key
+            guard !failed.contains(app.id), quarantined[app.id] == nil else { continue }
+            guard intent.isCurrent(revision) else { continue }
+            do {
+                let s:TapSession
+                if let existing=sessions[app.id] {
+                    s=existing
+                    let unclassified = Set(s.processes).subtracting(app.processes).intersection(liveObjects ?? [])
+                    if p.outputUID != nil, !unclassified.isEmpty {
+                        try s.hold()
+                        statuses[app.id]=L10n.text("Process membership is unknown · old source mute requested")
+                        continue
+                    }
+                    do { try s.updateProcesses(app.processes) }
+                    catch {
+                        // Holding an old tap does not confirm the new helper is muted.
+                        try? s.hold()
+                        recordHoldFailure(app.id, s, error)
+                        continue
+                    }
+                }
+                else { s=try TapSession(processes:app.processes); sessions[app.id]=s }
+                guard let output else {
+                    try s.hold(); statuses[app.id]=L10n.text("Device unavailable · source mute requested"); continue
+                }
+                if !app.active {
+                    if idleSince[app.id]==nil { idleSince[app.id]=Date() }
+                    if s.outputID==0 || Date().timeIntervalSince(idleSince[app.id]!)>=2 {
+                        try s.hold(); statuses[app.id]=L10n.text("Paused · output released, source mute requested"); continue
+                    }
+                } else { idleSince.removeValue(forKey:app.id) }
+                let currentLayout=try layout.get()
+                if s.outputID != target || s.outputUID != output.uid || appliedLayouts[app.id] != currentLayout {
+                    guard quarantined.isEmpty, intent.isCurrent(revision) else {
+                        try s.hold()
+                        continue
+                    }
+                    try s.start(output:output)
+                    appliedLayouts[app.id]=currentLayout
+                    previousFrames[app.id]=(0,Date())
+                    guard try intent.finishPreparation(revision, activate: { s.setGain(p.gain) }, discard: { try s.hold() }) else { continue }
+                } else {
+                    guard intent.commit(revision, { s.setGain(p.gain) }) else { continue }
+                }
+                let frames=s.renderedFrames
+                if let previous=previousFrames[app.id],frames==previous.0,Date().timeIntervalSince(previous.1)>4,app.active {
+                    if recoveryCount[app.id,default:0]<1, quarantined.isEmpty, intent.isCurrent(revision) {
+                        recoveryCount[app.id,default:0]+=1
+                        try s.hold()
+                        guard intent.isCurrent(revision) else { continue }
+                        try s.start(output:output)
+                        guard try intent.finishPreparation(revision, activate: { s.setGain(p.gain) }, discard: { try s.hold() }) else { continue }
+                        previousFrames[app.id]=(0,Date()); statuses[app.id]=L10n.text("Recovering audio IO · playback is not verified"); continue
+                    }
+                    throw HALFailure(operation:L10n.text("No rendered frames for 4 seconds after one recovery attempt"),code:-20)
+                }
+                if previousFrames[app.id]?.0 != frames { previousFrames[app.id]=(frames,Date()) }
+                if frames>0 {
+                    activeRouteIDs.insert(app.id)
+                    statuses[app.id]=L10n.text("Rendering to %@ · device playback is not verified",output.name)
+                } else { statuses[app.id]=L10n.text("Starting · no output frames observed") }
+            } catch { fail(app.id,error) }
+        }
+    }
+    private func recordHoldFailure(_ id: String, _ session: TapSession, _ error: Error) {
+        activeRouteIDs.remove(id)
+        failed.insert(id)
+        if session.cleanupError != nil {
+            // Do not call close() here: it also destroys the source-muting tap.
+            quarantined[id] = session
+            fatalError=L10n.text("Audio cleanup could not be confirmed. Quit AppMixer before starting another route. %@", session.cleanupError?.localizedDescription ?? "")
+        }
+        statuses[id]=L10n.text("Processing and source mute failed: %@ Original playback may continue.",error.localizedDescription)
+    }
+
+    private func fail(_ id:String,_ error:Error) {
+        failed.insert(id)
+        activeRouteIDs.remove(id)
+        guard let session = sessions[id] else {
+            statuses[id]=L10n.text("Not applied: %@ Original playback may continue.",error.localizedDescription)
+            return
+        }
+        if session.cleanupError != nil {
+            if retainExplicitTap(enabled: enabled, preference: preferences[id]), !session.sourceMuteRequested { try? session.requestSourceMute() }
+            recordHoldFailure(id, session, error)
+            return
+        }
+        if session.sourceMuteRequested || retainExplicitTap(enabled: enabled, preference: preferences[id]) {
+            do {
+                try session.hold()
+                statuses[id]=L10n.text("Processing paused: %@ Source mute requested; restore defaults manually if needed.",error.localizedDescription)
+            } catch { recordHoldFailure(id, session, error) }
+        } else {
+            if intent.isCurrent(revision) { retire(id) }
+            else { session.silenceOutput() }
+            statuses[id]=L10n.text("Not applied: %@ Original playback may continue.",error.localizedDescription)
+        }
+    }
+    func shutdown() {
+        guard !closed else { return }; closed=true
+        for (var address,block) in listeners { AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject),&address,notificationQueue,block) }
+        listeners.removeAll(); sink=nil
+        for id in Array(sessions.keys) { retire(id) }
+        for session in quarantined.values { _ = session.close() }
+        // A session still uncertain retains its callback memory until process exit.
+    }
+}

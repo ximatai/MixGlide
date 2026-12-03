@@ -1,0 +1,57 @@
+# Validation — 2026-12-03
+
+## Result and environment
+
+**Build/launch/offline tests pass; the real two-app audio gate has not passed.** No system audio recording permission was granted or bypassed. No tap/aggregate audio session was started by the agent. The optional synthetic sources were built but not played. A locally running process proves the bundle launches; it does not prove the popup looks correct or any sound is processed.
+
+Host: the test Mac, Apple Silicon arm64, system-reported macOS 27.2.1 (26B131), Mac mini with 64 GiB RAM. Xcode 27.2 (27B52), Swift 6.4.2, SDK 27.2; product minimum deployment macOS 26.0. No physical Bluetooth headset or USB DAC was tested. Device inventory contained Mac mini speakers plus Loopback Audio, MiRemoteV 2ch and Splashtop Remote Sound. The three existing virtual outputs advertise inputs and are intentionally unsupported in v0.1. Only an output-only speaker route is presently a candidate for this implementation.
+
+Existing FineTune and remote-audio components were observed in the read-only inventory and left untouched. Tests must not silently alter them; their presence can confound audio comparisons. No global device/default/volume setting, login item, system extension, background upload or publication was changed.
+
+## Actual checks and evidence
+
+| Check | Actual result | Evidence / limit |
+|---|---|---|
+| Local build, arm64, min macOS 26, Swift 6 strict concurrency | PASS | `./scripts/check.sh`; `build/check.log`; ad-hoc bundle signature verified. No third-party packages. |
+| Final bundle startup from `.app` path | PASS, process observed | `open -n build/AppMixer.app`, `pgrep -x AppMixer`. Repeated no-processing launches also used for measurements. No normal UI quit was verified. |
+| Private HAL device/process discovery | PASS, read-only | `--inventory`; `build/final/inventory.txt`. Output IO active is not proof of audible/nonzero audio. |
+| DSP and route decisions using production source | PASS | `./Tests/run-route-dsp.sh`, `build/final/route-dsp.log`; source in `Tests/RouteAndDSPChecks.swift`. No devices opened. |
+| DSP details | PASS offline | Packed format validation, interleaved/planar stereo, channel offsets, null-input zero output, one-sided L and R, independent render states, zero-gain first buffer, slew, mute/unmute volume restoration, counter semantics. No hardware, latency or acoustics claim. |
+| Route details | PASS pure model | Explicit UID missing waits; reconnect resolves by UID with new HAL ID; same-name devices do not alias; follow-system changes; saved mute/volume roundtrip; default customization predicate. No lifecycle fault injection or real disconnection. |
+| Final app EN/ZH resource selection and English fallback | PASS | `./scripts/check-localization.sh`; `build/final/localization.log`; 70 complete keys plus localized InfoPlist. Permission, status/error and AX template substitution checked using a no-UI diagnostic flag on final app binary. |
+| Locale-aware percentage | PASS | en/zh 37%; fr_FR 37 + nonbreaking space + %. App/device names remain unchanged parameters. |
+| Extended pseudo-localization compilation | PASS, resource/probe only | Same script compiles a temporary extended catalog and substitutes long names without literal placeholders. This is not an actual layout/VoiceOver test. No pseudo language ships in the app. |
+| Actual popup, keyboard focus, VoiceOver, light/dark, reduced transparency, right edge/multiple displays | NOT VERIFIED | Computer Use requested access to AppMixer and timed out while its access card remained pending. No alternative automation bypass was used. |
+| Two apps independently attenuated, muted and routed through Core Audio | NOT VERIFIED | Requires user's system audio permission and manual/assisted real `.app` experiment. Only one supported output is present. |
+| Permission refusal/revocation and retry | NOT VERIFIED on OS | Error paths and desired/observed distinction implemented; real prompt not exercised. |
+| Headphone disconnect, sleep/wake, helper restart, default change, pause/resume | NOT VERIFIED on hardware | Pure missing-UID rule passes. Full scenarios below remain open; duplex headset support itself is currently blocked. |
+| Cleanup failure / IO callback in flight | NOT FAULT-INJECTED | Code checks unregister, in-flight counter and resource destruction; uncertain memory quarantined and new routes blocked. Real HAL failures remain an acceptance gap. |
+
+## Performance measurement actually performed
+
+Scenario: processing disabled, no tap/aggregate created, popup closed, existing audio tools left running. Process CPU time delta from `ps` divided by monotonic elapsed wall time; **100% means one full CPU core**, not all-core capacity. RSS is the macOS `ps` KiB value. CPU time has 0.01 s resolution. `scripts/compare-idle.py` reopens each task-owned app with a clean environment, warms for five seconds, then samples for twenty seconds; it refuses to stop an AppMixer outside this task or when processing is explicitly enabled.
+
+| Build | Warmup | Measured elapsed | Process CPU delta | One-core CPU | RSS range |
+|---|---:|---:|---:|---:|---:|
+| Archived initial main-thread implementation | 5 s | 20.413 s | 0.69 s | 3.380% | 81,472–84,208 KiB |
+| Actor/cached-identity implementation | 5 s | 20.400 s | 0.25 s | 1.226% | 82,048–84,800 KiB |
+
+Evidence: `build/baseline/idle-controlled.json`, `build/final/idle-controlled.json`; initial source and binary in `build/baseline/`. This is one local sequential comparison, not statistical benchmarking or a general battery/latency claim. Other processes were not frozen. Initial indicative runs without equalized warmup measured 3.003% and 1.226%; those remain separately named `idle.json` and are not the controlled comparison. `idle-with-profiler.json` overlapped instrumentation and is excluded from comparison.
+
+Instruments templates were actually available via `xcrun xctrace list templates`. Separate eight-second **Time Profiler** traces yielded 275 baseline and 109 revised sample rows. The baseline contained repeated `HAL.owner` identity lookup frames; the later selected table did not. The snapshot/path change is consistent with the intended removal of repeated identity reads; sample-row count is not an inclusive-time attribution. Tables: `build/baseline/time-profile.xml`, `build/final/time-profile.xml`.
+
+An eight-second **SwiftUI** recording of the revised, closed popup yielded zero `swiftui-updates` rows (`build/final/swiftui-updates.xml`, `profile-summary.json`). That is expected for this scenario and says nothing about open-panel dragging performance. **No playback-takeover or fast-slider CPU/UI result was measured.** Those need audio permission and GUI access; no synthetic throughput number substitutes for them.
+
+Full Instruments traces can include process environments. The first full TOC exposed environment metadata; it was not retained as a deliverable. Only selected non-environment tables are kept, and later launches used a clean environment. `scripts/profile-idle.sh PID NEW_OUTPUT_DIRECTORY` reproduces sequential CPU/Time Profiler/SwiftUI capture and removes the temporary full traces. No recordings contain PCM audio. `build/final/measured-binary.sha256` identifies the pre-final-audit measured executable; final additional pending-route/in-flight cleanup guards have been compiled/tested but not profiled. The no-session idle path is unchanged by those guards, but the final byte-identical binary was not remeasured.
+
+Workflow references: [WWDC26 profile/fix/verify](https://developer.apple.com/videos/play/wwdc2026/268/) and [WWDC25 SwiftUI Instruments](https://developer.apple.com/videos/play/wwdc2025/306/). New instruments were a local measurement tool; the product did not acquire a macOS 27 API dependency.
+
+## Minimal next human acceptance
+
+1. **GUI and access.** If desired, allow Computer Use to inspect AppMixer using its pending access card; this is separate from macOS audio recording permission. Open the final `.app`, click its real menu-bar icon. Confirm the A rows, fixed practical slider width, single percentage, mute restoration, native output menu and real app names. Test Tab/Shift-Tab, arrows, Space, Command-Q, VoiceOver names/values; separately inspect EN/ZH, long pseudo labels, dark/light, reduced transparency and right-edge/multi-display behavior. Do not change global accessibility/display preferences without the user's choice.
+2. **Real two-app prototype gate.** Open Tone A/B, click Play in each, first keep output volume comfortable. Set 25%/75% in AppMixer; accept its explanation and personally grant/deny the OS system audio recording prompt. Verify A changes never affect B. Mute A, edit its stored volume while muted, unmute and confirm restored value. Inspect first buffers/subjective onset at safe low source amplitude. Refusal must not look applied; then grant/reopen/retry as macOS requests. No microphone permission should appear.
+3. **One-output lifecycle.** Restore defaults and confirm original playback and release of our private resources; reapply settings, pause ≥8 minutes, resume, restart source/helper, sleep/wake and quit normally. Check R01/R02/R05/R06/R09 in EVIDENCE; no unbounded retry, stale success or first-sound spike. A renderer counter is insufficient: verify actual destination output/listening.
+4. **A second supported output is required.** Cross-route A/B, change system default while one follows and the other is explicit, disconnect the explicit output, then reconnect. The build must request source mute and wait rather than actively selecting speakers. Manually choosing Follow System is allowed. Current duplex/BT outputs are rejected, so BT A/V sync, AirPods phone switching, headset profile change and USB-DAC live-rate tests cannot pass yet; implement/verify stream provenance before attempting them.
+5. **Performance under real use.** With the same sources/device and safe signal, measure 20 s no takeover, 20 s two-app rendering and 20 s repeated slider drag using Time Profiler/SwiftUI. Record actual CPU, update durations, glitches and environment. Compare audible output with application disabled; do not publish universal latency from a subjective report.
+
+The strict “prototype verified before daily UI” gate was not met because permission and supported hardware were unavailable. UI integration was completed as a reviewable preview while that gate remains open. Do not call the app daily-use ready or claim zero leakage. The coordinating thread can continue in this same environment after the access/permission step; no work needs to be recreated.
