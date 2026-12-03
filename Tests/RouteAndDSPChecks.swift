@@ -16,6 +16,9 @@ enum RouteAndDSPChecks {
         try checkVolumePercentInput()
         try checkAudioChangeHistory()
         try checkUndoOutputSafety()
+        try checkVolumeSceneStorage()
+        try checkVolumeScenePreviewAndUndo()
+        try checkSceneExecutionIdentity()
         try checkExplicitOutput()
         try checkSupersededPreparation()
         try checkExplicitTapRetention()
@@ -217,6 +220,177 @@ enum RouteAndDSPChecks {
         try require(explicitRaise.restoredPreference(movedVolume, output: output(movedVolume)) == nil,
                     "Undo must not overwrite a field that no longer matches its recorded after value.")
         print("PASS: route-aware undo protects known, missing, pending, and native output transitions")
+    }
+
+    private static func checkVolumeSceneStorage() throws {
+        let a = VolumeSceneApp(id: "local.tests.scene.a", name: "Same", volume: 20, muted: false)
+        let b = VolumeSceneApp(id: "local.tests.scene.b", name: "Same", volume: 42, muted: true)
+        let invalid = VolumeSceneApp(id: "local.tests.scene.invalid", name: "Invalid", volume: 101, muted: false)
+        let candidates = [a, b, invalid]
+        guard let first = VolumeScene.create(name: "  Work  day  ", appIDs: [b.id], candidates: candidates, existing: []) else {
+            throw CheckFailure(description: "Could not create a scene with one selected application.")
+        }
+        try require(first.name == "Work  day" && first.apps == [b], "Scene keeps the display name and only captures a checked ID.")
+        try require(VolumeScene.create(name: " work day ", appIDs: [a.id], candidates: candidates, existing: [first]) == nil,
+                    "Case and spacing do not create visually duplicate names.")
+        try require(VolumeScene.create(name: " ", appIDs: [a.id], candidates: candidates, existing: []) == nil
+                    && VolumeScene.create(name: "Unused", appIDs: [], candidates: candidates, existing: []) == nil,
+                    "A scene needs a visible name and an explicit selection.")
+        try require(VolumeScene.create(name: "Missing", appIDs: [b.id, "local.tests.missing"], candidates: candidates, existing: []) == nil
+                    && VolumeScene.create(name: "Invalid", appIDs: [a.id, invalid.id], candidates: candidates, existing: []) == nil,
+                    "Missing or invalid selections must not save a partial scene.")
+        let other = VolumeScene(id: UUID(), name: "Other", apps: [a, a, b, invalid])
+        let invalidScene = VolumeScene(id: UUID(), name: "Invalid only", apps: [invalid])
+        let latinI = VolumeScene(id: UUID(), name: "I", apps: [a])
+        let dotless = VolumeScene(id: UUID(), name: "ı", apps: [b])
+        try require(VolumeScene.normalized([latinI, dotless]) == [latinI, dotless],
+                    "Stable folding does not collapse I and dotless i under the current system locale.")
+        let normalized = VolumeScene.normalized([first, first, invalidScene, other, latinI, dotless])
+        try require(normalized.map(\.id) == [first.id, other.id, latinI.id] && normalized[1].apps == [a, b],
+                    "Reload drops invalid rows and duplicates before enforcing the three-scene cap.")
+        try require(VolumeScene.create(name: "Fourth", appIDs: [a.id], candidates: candidates, existing: normalized) == nil,
+                    "Do not evict an existing scene to save a fourth.")
+
+        let data = try JSONEncoder().encode(normalized)
+        let decoded = try JSONDecoder().decode([VolumeScene].self, from: data)
+        try require(VolumeScene.normalized(decoded) == normalized, "Scene storage round-trips across reload.")
+        let records = try JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        let keys = records?.first.map { Set($0.keys) }
+        let rowKeys = (records?.first?["apps"] as? [[String: Any]])?.first.map { Set($0.keys) }
+        try require(keys == ["id", "name", "apps"] && rowKeys == ["id", "name", "volume", "muted"],
+                    "Saved JSON contains only scene identity and selected app volume and mute, without output or process evidence.")
+        print("PASS: scene schema, selected apps, name normalization, limit, and storage reload")
+    }
+
+    private static func checkSceneExecutionIdentity() throws {
+        let id = "local.tests.actor-source"
+        let app = AudioApp(id: id, name: "Actor source", url: nil, processes: [21, 18], active: true, sourceDevices: [])
+        let restarted = AudioApp(id: id, name: app.name, url: nil, processes: [91], active: true, sourceDevices: [])
+        let preference = Preference(volume: 65, outputUID: headset.uid, name: app.name)
+        let evidence = VolumeSceneRoute(processes: [18, 21], selectedOutputUID: headset.uid,
+                                        outputID: headset.id, outputUID: headset.uid)
+        try require(evidence.matches(app: app, preference: preference, output: headset),
+                    "The owner can accept the same process set and output.")
+        try require(!evidence.matches(app: restarted, preference: preference, output: headset),
+                    "A late replacement process must not inherit the rendered scene transaction.")
+        try require(!evidence.matches(app: app, preference: preference, output: speaker),
+                    "The owner cannot replace the confirmed output with the speaker.")
+        var followSystem = preference
+        followSystem.outputUID = nil
+        try require(!evidence.matches(app: app, preference: followSystem, output: headset),
+                    "A newer output selection invalidates the proposed scene.")
+    }
+
+    private static func checkVolumeScenePreviewAndUndo() throws {
+        func saving(_ id: String, _ volume: Double, muted: Bool = false) -> VolumeSceneApp {
+            VolumeSceneApp(id: "local.tests.scene." + id, name: "Same", volume: volume, muted: muted)
+        }
+
+        func source(_ saved: VolumeSceneApp, _ volume: Double, muted: Bool = false, device: OutputDevice? = headset,
+                    explicit: Bool = true, process: AudioObjectID? = 80, active: Bool = true) -> VolumeSceneSource {
+            let app = AudioApp(id: saved.id, name: saved.name, url: nil, processes: process.map { [$0] } ?? [],
+                               active: active, sourceDevices: [])
+            let preference = Preference(volume: volume, muted: muted, outputUID: explicit ? device?.uid : nil,
+                                        name: "Stored name", appPath: "/Applications/Local.app", outputName: device?.name)
+            let route = device.map {
+                VolumeSceneRoute(processes: app.processes.sorted(), selectedOutputUID: preference.outputUID,
+                                 outputID: $0.id, outputUID: $0.uid)
+            }
+            return VolumeSceneSource(app: app, preference: preference, route: route)
+        }
+
+        func output(_ preference: Preference, enabled: Bool, defaultID: AudioObjectID = headset.id) -> AudioUndoOutputContext {
+            AudioUndoOutputContext(preference: preference, inventoryIsKnown: true, inventoryIsCurrent: true,
+                                   devices: [speaker, headset], defaultID: defaultID, processingEnabled: enabled, sourceOnline: true)
+        }
+
+        let lower = saving("lower", 25)
+        let mute = saving("mute", 70, muted: true)
+        let offline = saving("offline", 10)
+        let unknown = saving("unknown", 25)
+        let raised = saving("raised", 50, muted: true)
+        let unmuted = saving("unmuted", 25)
+        let equal = saving("equal", 30)
+        let paused = saving("paused", 12)
+        let needsTakeover = saving("default", 18)
+        let scene = VolumeScene(id: UUID(), name: "Test", apps: [lower, mute, offline, unknown, raised, unmuted, equal, paused, needsTakeover])
+        let before = [
+            lower.id: source(lower, 60), mute.id: source(mute, 70), offline.id: source(offline, 100, process: nil),
+            unknown.id: source(unknown, 80, device: nil), raised.id: source(raised, 45, muted: true),
+            unmuted.id: source(unmuted, 40, muted: true), equal.id: source(equal, 30),
+            paused.id: source(paused, 90, active: false), needsTakeover.id: source(needsTakeover, 100, explicit: false)
+        ]
+        let preview = makeVolumeScenePreview(scene, sources: before)
+        try require(preview.changes.map(\.id) == [lower.id, mute.id], "Only confirmed non-increasing changes appear, by Bundle ID.")
+        let skips = Dictionary(uniqueKeysWithValues: preview.skips.map { ($0.id, $0.reason) })
+        try require(skips == [offline.id: .offline, unknown.id: .unconfirmed, raised.id: .wouldIncrease,
+                              unmuted.id: .wouldIncrease, paused.id: .unconfirmed, needsTakeover.id: .unconfirmed],
+                    "Preview omits equal rows, skips offline and unconfirmed rows, and forbids higher stored volume or unmuting.")
+        try require(makeVolumeScenePreview(scene, sources: before) == preview, "Unchanged evidence remains valid across snapshot polls.")
+        var changed = before
+        changed[lower.id] = source(lower, 61)
+        try require(makeVolumeScenePreview(scene, sources: changed) != preview, "A new current volume invalidates a preview.")
+        changed[lower.id] = source(lower, 60, process: 88)
+        try require(makeVolumeScenePreview(scene, sources: changed) != preview, "A replacement process invalidates a preview.")
+        changed[lower.id] = source(lower, 60, device: speaker)
+        try require(makeVolumeScenePreview(scene, sources: changed) != preview, "A changed output invalidates a preview even with equal visible settings.")
+
+        let undo = VolumeSceneUndo(preview)
+        var after = [
+            lower.id: source(lower, 25, muted: true),
+            mute.id: source(mute, 51, muted: true)
+        ]
+        guard let restored = undo.restoringPreferences(from: after, outputContext: { output($0, enabled: true) }) else {
+            throw CheckFailure(description: "Could not undo both on the original explicit output.")
+        }
+        try require(restored[lower.id]?.volume == 60 && restored[lower.id]?.muted == true
+                    && restored[mute.id]?.volume == 51 && restored[mute.id]?.muted == false,
+                    "Each row restores only the fields its scene changed.")
+        try require(restored[mute.id]?.outputUID == headset.uid && restored[mute.id]?.outputName == headset.name
+                    && restored[mute.id]?.appPath == "/Applications/Local.app" && restored.count == 2,
+                    "The batch writes no skipped row and preserves route and app metadata.")
+        after[mute.id] = source(mute, 51, muted: false)
+        try require(undo.restoringPreferences(from: after, outputContext: { output($0, enabled: true) }) == nil,
+                    "A single touched field mismatch rejects the whole undo.")
+        after[mute.id] = source(mute, 51, muted: true, process: nil)
+        try require(undo.restoringPreferences(from: after, outputContext: { output($0, enabled: true) }) == nil,
+                    "An offline row blocks all restoration.")
+        after[mute.id] = source(mute, 51, muted: true, process: 81)
+        try require(undo.restoringPreferences(from: after, outputContext: { output($0, enabled: true) }) == nil,
+                    "A new helper process blocks all restoration.")
+        after[mute.id] = source(mute, 51, muted: true, device: speaker)
+        try require(undo.restoringPreferences(from: after, outputContext: { output($0, enabled: true) }) == nil,
+                    "Moving one app to a different output blocks all restoration.")
+
+        let followingScene = VolumeScene(id: UUID(), name: "Following", apps: [lower])
+        let followingBefore = source(lower, 60, explicit: false)
+        let following = VolumeSceneUndo(makeVolumeScenePreview(followingScene, sources: [lower.id: followingBefore]))
+        let followingAfter = source(lower, 25, explicit: false)
+        try require(following.restoringPreferences(from: [lower.id: followingAfter],
+                                                   outputContext: { output($0, enabled: true) }) == nil,
+                    "Never raise gain via a following-system route while processing.")
+        let pausedAfter = source(lower, 25, explicit: false, active: false)
+        try require(following.restoringPreferences(from: [lower.id: pausedAfter],
+                                                   outputContext: { output($0, enabled: false) })?[lower.id]?.volume == 60,
+                    "Paused processing can save an undo after verifying the same live process and destination.")
+        try require(following.restoringPreferences(from: [lower.id: pausedAfter],
+                                                   outputContext: { output($0, enabled: false, defaultID: speaker.id) }) == nil,
+                    "Gain safety still compares the original output evidence after pausing.")
+
+        var history = AudioChangeHistory()
+        let destination = output(followingBefore.preference, enabled: true).destination
+        let oldToken = history.beginVolumeGesture(for: followingBefore.app, volume: 60, destination: destination)
+        history.recordScene(following)
+        try require(!history.recordVolume(for: followingBefore.app, before: 25, after: 35, destination: destination, gesture: oldToken)
+                    && history.step == .scene(following), "Applying a scene retires prior gesture tokens.")
+        let newToken = history.beginVolumeGesture(for: followingBefore.app, volume: 25, destination: destination)
+        try require(history.recordVolume(for: followingBefore.app, before: 25, after: 35, destination: destination, gesture: newToken)
+                    && history.entry != nil, "A real new volume change replaces scene undo.")
+        try require(history.recordVolume(for: followingBefore.app, before: 35, after: 25, destination: destination, gesture: newToken)
+                    && history.step == .scene(following), "A net no-op gesture restores scene history.")
+        history.recordMute(for: followingBefore.app, before: false, destination: destination)
+        try require(history.entry?.change == .mute(before: false, after: true), "A later real mute action replaces the batch.")
+        print("PASS: scene eligibility, stale previews, field-only atomic preference undo, and gesture precedence")
     }
 
     private static func checkIssuePresentation() throws {

@@ -5,6 +5,11 @@ struct AudioUndoDestination: Equatable {
     let selectedUID: String?
     let observedUID: String?
 
+    init(selectedUID: String?, observedUID: String?) {
+        self.selectedUID = selectedUID
+        self.observedUID = observedUID
+    }
+
     init(preference: Preference, inventoryIsCurrent: Bool, devices: [OutputDevice], defaultID: AudioObjectID) {
         selectedUID = preference.outputUID
         guard inventoryIsCurrent else {
@@ -80,15 +85,24 @@ struct AudioUndoEntry: Equatable {
 }
 
 struct AudioChangeHistory: Equatable {
+    enum Step: Equatable {
+        case single(AudioUndoEntry)
+        case scene(VolumeSceneUndo)
+    }
+
     private struct VolumeGesture: Equatable {
         let id: UUID
         let appID: AudioApp.ID
         let startVolume: Double
-        let previousEntry: AudioUndoEntry?
+        let previousStep: Step?
         let destination: AudioUndoDestination
     }
 
-    private(set) var entry: AudioUndoEntry?
+    private(set) var step: Step?
+    var entry: AudioUndoEntry? {
+        if case let .single(entry) = step { return entry }
+        return nil
+    }
     private var gesture: VolumeGesture?
 
     mutating func beginVolumeGesture(
@@ -96,7 +110,7 @@ struct AudioChangeHistory: Equatable {
     ) -> UUID {
         let id = UUID()
         gesture = VolumeGesture(id: id, appID: app.id, startVolume: volume,
-                                previousEntry: entry, destination: destination)
+                                previousStep: step, destination: destination)
         return id
     }
 
@@ -112,24 +126,24 @@ struct AudioChangeHistory: Equatable {
         if let id {
             guard let gesture, gesture.id == id, gesture.appID == app.id else { return false }
             if after == gesture.startVolume {
-                entry = gesture.previousEntry
+                step = gesture.previousStep
             } else {
-                entry = AudioUndoEntry(appID: app.id, appName: app.name,
-                                       change: .volume(before: gesture.startVolume, after: after),
-                                       destination: gesture.destination)
+                step = .single(AudioUndoEntry(appID: app.id, appName: app.name,
+                                         change: .volume(before: gesture.startVolume, after: after),
+                                         destination: gesture.destination))
             }
         } else {
             gesture = nil
-            entry = AudioUndoEntry(appID: app.id, appName: app.name, change: .volume(before: before, after: after),
-                                   destination: destination)
+            step = .single(AudioUndoEntry(appID: app.id, appName: app.name, change: .volume(before: before, after: after),
+                                                 destination: destination))
         }
         return true
     }
 
     mutating func recordMute(for app: AudioApp, before: Bool, destination: AudioUndoDestination) {
         gesture = nil
-        entry = AudioUndoEntry(appID: app.id, appName: app.name, change: .mute(before: before, after: !before),
-                               destination: destination)
+        step = .single(AudioUndoEntry(appID: app.id, appName: app.name, change: .mute(before: before, after: !before),
+                                      destination: destination))
     }
 
     mutating func invalidateEdit(for appID: AudioApp.ID, before: Preference, after: Preference) {
@@ -141,14 +155,20 @@ struct AudioChangeHistory: Equatable {
         guard let entry, entry.appID == appID else { return }
         switch entry.change {
         case .volume where volumeChanged, .mute where muteChanged:
-            self.entry = nil
+            step = nil
         default:
             break
         }
     }
 
+    mutating func recordScene(_ scene: VolumeSceneUndo) {
+        guard !scene.changes.isEmpty else { return }
+        gesture = nil
+        step = .scene(scene)
+    }
+
     mutating func clear() {
         gesture = nil
-        entry = nil
+        step = nil
     }
 }

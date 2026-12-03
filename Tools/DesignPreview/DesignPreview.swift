@@ -125,6 +125,40 @@ struct Preference {
     func resetVolume(_ app: AudioApp) {}
     #if PRODUCTION_PANEL
     let canUndoAudioChange = false
+    let isSceneUndoPending = false
+    let sceneChangePending = false
+
+    var sceneCandidates: [VolumeSceneApp] {
+        apps.map { app in
+            let p = preference(app)
+            return VolumeSceneApp(id: app.id, name: app.name, volume: p.volume, muted: p.muted)
+        }
+    }
+
+    var volumeScenes: [VolumeScene] {
+        let name = Bundle.main.preferredLocalizations.first == "zh-Hans" ? "安静阅读" : "Quiet Reading"
+        let desired: [String: Double] = ["safari": 25, "music": 40, "archive": 20]
+        let selected = sceneCandidates.compactMap { app -> VolumeSceneApp? in
+            guard let volume = desired[app.id] else { return nil }
+            return VolumeSceneApp(id: app.id, name: app.name, volume: volume, muted: app.muted)
+        }
+        return [VolumeScene(id: UUID(uuidString: "CFEB6014-A1D1-4925-B62F-B242F92B5CDD")!, name: name, apps: selected)]
+    }
+
+    func previewVolumeScene(_ id: UUID) -> VolumeScenePreview? {
+        guard let scene = volumeScenes.first(where: { $0.id == id }) else { return nil }
+        let values = apps.map { app in
+            let route = activeRouteIDs.contains(app.id)
+                ? VolumeSceneRoute(processes: app.processes, selectedOutputUID: nil, outputID: 1, outputUID: "speaker")
+                : nil
+            return (app.id, VolumeSceneSource(app: app, preference: preference(app), route: route))
+        }
+        return makeVolumeScenePreview(scene, sources: Dictionary(uniqueKeysWithValues: values))
+    }
+
+    func saveVolumeScene(name: String, appIDs: Set<String>) -> Bool { false }
+    func deleteVolumeScene(_ id: UUID) {}
+    func applyVolumeScene(_ preview: VolumeScenePreview) async -> VolumeSceneApplyResult { .unavailable }
 
     var orderedPinnedApps: [AudioApp] { apps.filter { pinnedAppIDs.contains($0.id) } }
 
@@ -140,7 +174,7 @@ struct Preference {
     func endVolumeGesture(_ gesture: UUID) {}
     func setVolume(for app: AudioApp, to value: Double, gesture: UUID? = nil) {}
     func toggleMute(for app: AudioApp) {}
-    func undoAudioChange() {}
+    func undoAudioChange(onSceneRejected: @escaping @MainActor () -> Void = {}) {}
     #endif
     func togglePinned(_ app: AudioApp) {
         if pinnedAppIDs.remove(app.id) == nil {
@@ -222,14 +256,25 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         let args = CommandLine.arguments
-        if args[1] == "compose" {
+        if args[1] == "compose" || args[1] == "compose-scenes" {
             let images = args.dropFirst(3).map { NSImage(contentsOfFile: $0)! }
-            try render(board(images), to: args[2], appearance: .aqua)
+            try render(board(images, scenes: args[1] == "compose-scenes"), to: args[2], appearance: .aqua)
             return
         }
 
         let model = MixerModel()
         let dark = args[1].hasSuffix("-dark")
+        #if PRODUCTION_PANEL
+        if args[1].hasPrefix("scene-") {
+            let scene = model.volumeScenes[0]
+            let plan = model.previewVolumeScene(scene.id)!
+            let content = VolumeScenesView(previewModel: model, scene: scene, plan: plan)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .preferredColorScheme(dark ? .dark : .light)
+            try render(content, to: args[2], appearance: dark ? .darkAqua : .aqua)
+            return
+        }
+        #endif
         let width: CGFloat = dark ? 520 : 680
         #if PRODUCTION_PANEL
         let draft = dark ? MixerVolumeDraft(appID: "safari", openingFocus: nil, text: "37") : nil
@@ -248,10 +293,10 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         )
     }
 
-    private static func board(_ images: [NSImage]) -> some View {
+    private static func board(_ images: [NSImage], scenes: Bool) -> some View {
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 7) {
-                Text("AppMixer · Compact")
+                Text(scenes ? "AppMixer · 音量场景" : "AppMixer · Compact")
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(Color(red: 0.12, green: 0.15, blue: 0.20))
                 Text(boardSubtitle)
@@ -259,8 +304,13 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                     .foregroundStyle(Color(red: 0.30, green: 0.35, blue: 0.42))
             }
             #if PRODUCTION_PANEL
-            card("\(previewVersion) · 生产面板", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: true)
-            card("\(previewVersion) · 生产面板", detail: "English · 深色 · 520 pt · 未提交草稿", image: images[1], headline: true)
+            if scenes {
+                card("\(previewVersion) · 场景预览", detail: "简体中文 · 浅色", image: images[0], headline: true)
+                card("\(previewVersion) · 场景预览", detail: "English · 深色", image: images[1], headline: true)
+            } else {
+                card("\(previewVersion) · 生产面板", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: true)
+                card("\(previewVersion) · 生产面板", detail: "English · 深色 · 520 pt · 未提交草稿", image: images[1], headline: true)
+            }
             #else
             card("上一轮 · 名称列图钉状态", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: false)
             card("已确认 · 行首图钉按钮", detail: "简体中文 · 浅色 · 680 pt", image: images[1], headline: true)

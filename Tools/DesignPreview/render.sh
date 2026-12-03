@@ -21,10 +21,10 @@ cat > "$host/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 
-if [[ "${1:-}" == --production ]]; then
+if [[ "${1:-}" == --production || "${1:-}" == --scenes ]]; then
   version="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$host/Info.plist"
-  python3 - "$scratch/ProductionPanel.swift" <<'EXTRACT'
+  python3 - "$scratch" <<'EXTRACT'
 from pathlib import Path
 import sys
 
@@ -41,12 +41,36 @@ extension MixerPanel {
     }
 }
 """
-Path(sys.argv[1]).write_text(panel)
+scratch = Path(sys.argv[1])
+(scratch / "ProductionPanel.swift").write_text(panel)
+scenes = Path("Sources/VolumeScenes.swift").read_text()
+projection, marker, _ = scenes.partition("struct VolumeSceneUndo:")
+assert marker, "Cannot locate the production scene presentation boundary"
+(scratch / "SceneProjection.swift").write_text(projection)
+views = Path("Sources/VolumeSceneViews.swift").read_text()
+views += """
+extension VolumeScenesView {
+    init(previewModel: MixerModel, scene: VolumeScene, plan: VolumeScenePreview) {
+        _model = ObservedObject(wrappedValue: previewModel)
+        _page = State(initialValue: .review(scene, plan))
+    }
+}
+"""
+(scratch / "ProductionSceneView.swift").write_text(views)
 EXTRACT
   xcrun xcstringstool compile Resources/Localizable.xcstrings --output-directory "$host/Resources"
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
+    "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
     Sources/Localization.swift Sources/VolumePercent.swift Sources/RouteNotice.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
+  if [[ "$1" == --scenes ]]; then
+    "$preview" scene-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" scene-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
+    board="$out/AppMixer-$version-音量场景离屏预览.png"
+    "$preview" compose-scenes "$board" "$scratch/light.png" "$scratch/dark.png"
+    printf '%s\n' "$board"
+    exit 0
+  fi
   "$preview" production-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
   "$preview" production-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
   board="$out/AppMixer-$version-生产面板离屏预览.png"
@@ -55,7 +79,7 @@ EXTRACT
   exit 0
 fi
 if (( $# != 0 )); then
-  printf 'Usage: %s [--production]\n' "$0" >&2
+  printf 'Usage: %s [--production|--scenes]\n' "$0" >&2
   exit 2
 fi
 

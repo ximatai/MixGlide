@@ -31,6 +31,9 @@ import UniformTypeIdentifiers
     private let key="AppMixer.Preferences.v1"
     private let pinsKey = "AppMixer.PinnedApplications.v1"
     private let pinnedOrderKey = "AppMixer.PinnedOrder.v1"
+    private let volumeScenesKey = "AppMixer.VolumeScenes.v1"
+    @Published private(set) var volumeScenes: [VolumeScene] = []
+    @Published private(set) var sceneChangePending = false
     private var pinnedOrder = PinnedOrder()
     @Published private var pinned: [String: PinnedApplication] = [:]
     private var discoveredApps: [AudioApp] = []
@@ -40,6 +43,10 @@ import UniformTypeIdentifiers
     init() {
         if let data=UserDefaults.standard.data(forKey:key), let saved=try? JSONDecoder().decode([String:Preference].self,from:data) {
             preferences = restoredRoutingPreferences(saved)
+        }
+        if let data = UserDefaults.standard.data(forKey: volumeScenesKey),
+           let stored = try? JSONDecoder().decode([VolumeScene].self, from: data) {
+            volumeScenes = VolumeScene.normalized(stored)
         }
         let pinValue = UserDefaults.standard.object(forKey: pinsKey)
         let storedPins = (pinValue as? Data).flatMap { try? JSONDecoder().decode([String: PinnedApplication].self, from: $0) }
@@ -106,7 +113,7 @@ import UniformTypeIdentifiers
     }
 
     func beginVolumeGesture(for app: AudioApp) -> UUID? {
-        guard !closed, app.controllable else { return nil }
+        guard !closed, !sceneChangePending, app.controllable else { return nil }
         let current = preference(app)
         return audioChangeHistory.beginVolumeGesture(for: app, volume: current.volume,
                                                      destination: undoDestination(for: current))
@@ -119,7 +126,7 @@ import UniformTypeIdentifiers
     }
 
     func setVolume(for app: AudioApp, to value: Double, gesture: UUID? = nil) {
-        guard !closed, app.controllable, value.isFinite, (0...100).contains(value) else { return }
+        guard !closed, !sceneChangePending, app.controllable, value.isFinite, (0...100).contains(value) else { return }
         let current = preference(app)
         var history = audioChangeHistory
         guard history.recordVolume(for: app, before: current.volume, after: value,
@@ -129,15 +136,33 @@ import UniformTypeIdentifiers
     }
 
     func toggleMute(for app: AudioApp) {
-        guard !closed, app.controllable else { return }
+        guard !closed, !sceneChangePending, app.controllable else { return }
         let current = preference(app)
         audioChangeHistory.recordMute(for: app, before: current.muted, destination: undoDestination(for: current))
         edit(app, promptForConsent: true, preserveAudioHistory: true) { $0.muted.toggle() }
     }
 
-    var canUndoAudioChange: Bool { audioUndoCandidate() != nil }
+    var isSceneUndoPending: Bool {
+        if case .scene = audioChangeHistory.step { return true }
+        return false
+    }
 
-    func undoAudioChange() {
+    var canUndoAudioChange: Bool {
+        guard !sceneChangePending else { return false }
+        if case let .scene(scene) = audioChangeHistory.step { return sceneUndoCandidate(scene) != nil }
+        return audioUndoCandidate() != nil
+    }
+
+    func undoAudioChange(onSceneRejected: @escaping @MainActor () -> Void = {}) {
+        guard !sceneChangePending else { return }
+        if case let .scene(scene) = audioChangeHistory.step {
+            Task {
+                guard !closed, !sceneChangePending else { return }
+                guard audioChangeHistory.step == .scene(scene) else { onSceneRejected(); return }
+                if !(await undoScene(scene)), !closed { onSceneRejected() }
+            }
+            return
+        }
         guard let (app, restored, change) = audioUndoCandidate() else { return }
         audioChangeHistory.clear()
         edit(app, promptForConsent: false, preserveAudioHistory: true) {
@@ -167,12 +192,147 @@ import UniformTypeIdentifiers
         let app = AudioApp(id: entry.appID, name: preferences[entry.appID]?.name ?? entry.appName,
                            url: nil, processes: [], active: false, sourceDevices: [])
         let current = preference(app)
-        let output = AudioUndoOutputContext(preference: current, inventoryIsKnown: undoInventoryIsKnown,
-                                            inventoryIsCurrent: appliedRevision == revision,
-                                            devices: devices, defaultID: defaultID, processingEnabled: enabled,
-                                            sourceOnline: sourceOnline)
+        let output = undoOutputContext(for: current, sourceOnline: sourceOnline)
         guard let restored = entry.restoredPreference(current, output: output) else { return nil }
         return (app, restored, entry.change)
+    }
+
+    private func undoOutputContext(for preference: Preference, sourceOnline: Bool) -> AudioUndoOutputContext {
+        AudioUndoOutputContext(preference: preference, inventoryIsKnown: undoInventoryIsKnown,
+                               inventoryIsCurrent: appliedRevision == revision,
+                               devices: devices, defaultID: defaultID, processingEnabled: enabled,
+                               sourceOnline: sourceOnline)
+    }
+
+    var sceneCandidates: [VolumeSceneApp] {
+        var seen: Set<String> = []
+        return (apps + discoveredApps).compactMap { app in
+            guard app.controllable, seen.insert(app.id).inserted else { return nil }
+            let current = preference(app)
+            return VolumeSceneApp(id: app.id, name: app.name, volume: current.volume, muted: current.muted)
+        }
+    }
+
+    func saveVolumeScene(name: String, appIDs: Set<String>) -> Bool {
+        guard !closed, !sceneChangePending, let scene = VolumeScene.create(name: name, appIDs: appIDs,
+                                                     candidates: sceneCandidates, existing: volumeScenes)
+        else { return false }
+        volumeScenes.append(scene)
+        saveVolumeScenes()
+        return true
+    }
+
+    func deleteVolumeScene(_ id: UUID) {
+        guard !closed, !sceneChangePending, let index = volumeScenes.firstIndex(where: { $0.id == id }) else { return }
+        volumeScenes.remove(at: index)
+        saveVolumeScenes()
+    }
+
+    func previewVolumeScene(_ id: UUID) -> VolumeScenePreview? {
+        guard !closed, let scene = volumeScenes.first(where: { $0.id == id }) else { return nil }
+        return makeVolumeScenePreview(scene, sources: sceneSources(for: Set(scene.apps.map(\.id))))
+    }
+
+    func applyVolumeScene(_ preview: VolumeScenePreview) async -> VolumeSceneApplyResult {
+        guard !closed, !sceneChangePending else { return .unavailable }
+        guard let current = previewVolumeScene(preview.sceneID), current == preview else { return .stale }
+        guard sceneRoutingIsCurrent, !current.changes.isEmpty else { return .unavailable }
+
+        var updates: [String: Preference] = [:]
+        for change in current.changes {
+            guard var updated = preferences[change.id] else { return .stale }
+            updated.volume = change.afterVolume
+            updated.muted = change.afterMuted
+            guard updated.customized else { return .stale }
+            updates[change.id] = updated
+        }
+        guard await commitScenePreferences(updates, routes: current.routes, restoring: false) else { return .stale }
+        audioChangeHistory.recordScene(VolumeSceneUndo(current))
+        return .applied
+    }
+
+    private func saveVolumeScenes() {
+        if let data = try? JSONEncoder().encode(volumeScenes) {
+            UserDefaults.standard.set(data, forKey: volumeScenesKey)
+        }
+    }
+
+    private var sceneTopologyIsCurrent: Bool {
+        !closed && !sceneChangePending && appliedRevision == revision && undoInventoryIsKnown && !needsConsent
+    }
+
+    private var sceneRoutingIsCurrent: Bool { enabled && sceneTopologyIsCurrent }
+
+    private func sceneSources(for ids: Set<String>, requireRendering: Bool = true) -> [String: VolumeSceneSource] {
+        var sources: [String: VolumeSceneSource] = [:]
+        let canVerify = sceneTopologyIsCurrent && (!requireRendering || enabled)
+        for app in discoveredApps where ids.contains(app.id) {
+            let current = preference(app)
+            let route: VolumeSceneRoute?
+            if canVerify && (!requireRendering || (app.active && activeRouteIDs.contains(app.id))) {
+                let decision = decideRoute(current, devices: devices, defaultID: defaultID)
+                switch decision {
+                case let .follow(id), let .explicit(id):
+                    route = devices.first { $0.id == id }.map {
+                        VolumeSceneRoute(processes: app.processes.sorted(), selectedOutputUID: current.outputUID,
+                                         outputID: id, outputUID: $0.uid)
+                    }
+                case .wait:
+                    route = nil
+                }
+            } else {
+                route = nil
+            }
+            sources[app.id] = VolumeSceneSource(app: app, preference: current, route: route)
+        }
+        for id in ids where sources[id] == nil {
+            let saved = preferences[id] ?? Preference(name: id)
+            let offline = AudioApp(id: id, name: saved.name, url: nil, processes: [], active: false, sourceDevices: [])
+            sources[id] = VolumeSceneSource(app: offline, preference: saved, route: nil)
+        }
+        return sources
+    }
+
+    private func sceneUndoCandidate(_ scene: VolumeSceneUndo) -> [String: Preference]? {
+        guard sceneTopologyIsCurrent else { return nil }
+        // While paused, undo only saves preferences and need not have an active renderer.
+        let sources = sceneSources(for: Set(scene.changes.map(\.id)), requireRendering: enabled)
+        return scene.restoringPreferences(from: sources) { current in
+            undoOutputContext(for: current, sourceOnline: true)
+        }
+    }
+
+    private func undoScene(_ scene: VolumeSceneUndo) async -> Bool {
+        guard let restored = sceneUndoCandidate(scene),
+              await commitScenePreferences(restored, routes: scene.routes, restoring: true) else { return false }
+        audioChangeHistory.clear()
+        return true
+    }
+
+    private func commitScenePreferences(
+        _ replacements: [String: Preference], routes: [String: VolumeSceneRoute], restoring: Bool
+    ) async -> Bool {
+        guard !sceneChangePending else { return false }
+        let expected = preferences.filter { replacements[$0.key] != nil }
+        let priorRevision = revision
+        sceneChangePending = true
+        revision = intent.advance()
+        let nextRevision = revision
+        let accepted = await controller.commitVolumeScene(
+            replacements, expected: expected, routes: routes, expectedRevision: priorRevision,
+            revision: nextRevision, processing: enabled, restoring: restoring
+        )
+        sceneChangePending = false
+        guard !closed else { return false }
+        if accepted {
+            // The audio owner accepted the whole batch. No local preferences are changed on rejection.
+            preferences.merge(replacements) { _, replacement in replacement }
+            schedulePreferenceSave()
+        } else {
+            // Reconcile the unchanged preferences with the new revision after a rejected attempt.
+            request(scan: true)
+        }
+        return accepted
     }
 
     func edit(_ app: AudioApp, promptForConsent: Bool = true, _ change: (inout Preference) -> Void) {
@@ -181,7 +341,7 @@ import UniformTypeIdentifiers
 
     private func edit(_ app: AudioApp, promptForConsent: Bool, preserveAudioHistory: Bool,
                       _ change: (inout Preference) -> Void) {
-        guard !closed,app.controllable else { return }
+        guard !closed, !sceneChangePending, app.controllable else { return }
         let previous = preference(app)
         var p = previous
         change(&p)
@@ -200,11 +360,7 @@ import UniformTypeIdentifiers
                 statuses[app.id] = .init(L10n.text("Switching output · playback is not verified"), display: .transition)
             }
         }
-        saveTask?.cancel()
-        saveTask=Task { [weak self] in
-            do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
-            self?.save()
-        }
+        schedulePreferenceSave()
         if promptForConsent && !app.processes.isEmpty && p.customized && !enabled { needsConsent=true }
         request(scan:false)
     }
@@ -289,7 +445,7 @@ import UniformTypeIdentifiers
     func deferConsent() { consent = .declined; needsConsent = false }
 
     func toggleEnabled() {
-        guard !closed else { return }
+        guard !closed, !sceneChangePending else { return }
         enabled.toggle()
         if enabled { consent = .enabled }
         UserDefaults.standard.set(enabled, forKey: "AppMixer.ProcessingEnabled")
@@ -321,10 +477,11 @@ import UniformTypeIdentifiers
         let rows = pinnedOrder.arrange(visibleAudioApps(discoveredApps, preferences: preferences, pinned: pinned))
         if apps != rows { apps = rows }
     }
-    func retry() { request(scan:true,retry:true) }
+    func retry() { if !sceneChangePending { request(scan:true,retry:true) } }
     private func request(scan:Bool,retry:Bool=false) {
         guard !closed else { return }
         pendingWork.enqueue(scan: scan, retry: retry)
+        guard !sceneChangePending else { return }
         // A routine scan must not supersede a route currently being prepared.
         if !scan || retry || revision == 0 { revision = intent.advance() }
         guard !draining else { return }
@@ -334,7 +491,7 @@ import UniformTypeIdentifiers
 
     private func drainRequests() async {
         defer { draining = false }
-        while !closed, let work = pendingWork.take() {
+        while !closed, !sceneChangePending, let work = pendingWork.take() {
             await controller.update(preferences: preferences, enabled: enabled,
                                     revision: revision, scan: work.scan, retry: work.retry)
         }
@@ -354,6 +511,13 @@ import UniformTypeIdentifiers
         if defaultID != snapshot.defaultID { defaultID=snapshot.defaultID }
         if statuses != snapshot.statuses { statuses=snapshot.statuses }
         if globalError != snapshot.error { globalError=snapshot.error }
+    }
+    private func schedulePreferenceSave() {
+        saveTask?.cancel()
+        saveTask=Task { [weak self] in
+            do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
+            self?.save()
+        }
     }
     private func save() { if let data=try? JSONEncoder().encode(preferences) { UserDefaults.standard.set(data,forKey:key) } }
     func shutdown() async {

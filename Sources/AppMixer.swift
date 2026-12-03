@@ -34,6 +34,7 @@ struct MixerVolumeDraft {
 
 @MainActor struct MixerPanel: View {
     @ObservedObject var model: MixerModel
+    @Environment(\.openWindow) private var openWindow
     var panelWidth: CGFloat = 520
     @State private var dragRows: [AudioApp]?
     @State private var selectedAppID: AudioApp.ID?
@@ -41,6 +42,7 @@ struct MixerVolumeDraft {
     @State private var arrowVolumeGesture: UUID?
     @State private var volumeDraft: MixerVolumeDraft?
     @State private var focusedIssueRowID: AudioApp.ID?
+    @State private var sceneUndoBlocked = false
     @FocusState private var focusedControl: MixerPanelFocus?
 
     private var rows: [AudioApp] { dragRows ?? model.apps }
@@ -104,6 +106,11 @@ struct MixerVolumeDraft {
             Button(L10n.text("Don't Enable"), role: .cancel) { model.deferConsent() }
         } message: {
             Text(L10n.text("macOS will ask for permission to record system audio. AppMixer adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow AppMixer in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."))
+        }
+        .alert(L10n.text("Could not safely undo the whole scene."), isPresented: $sceneUndoBlocked) {
+            Button(L10n.text("OK"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("This undo made no changes. Every app changed by the scene must be safe to restore."))
         }
         .background {
             MixerWindowDeactivationObserver(onDeactivate: cancelVolumeInput)
@@ -205,6 +212,11 @@ struct MixerVolumeDraft {
     @ViewBuilder private var headerActions: some View {
         Button(L10n.text("Add Favorite App…")) { model.chooseApplicationToPin() }
         pinnedOrderMenu
+        Button(L10n.text("Volume Scenes…")) {
+            cancelVolumeInput()
+            NSApp.activate()
+            openWindow(id: volumeScenesWindowID)
+        }
         Divider()
         Button(model.enabled ? L10n.text("Pause audio processing") : L10n.text("Enable audio processing")) {
             if model.enabled {
@@ -213,12 +225,14 @@ struct MixerVolumeDraft {
                 model.needsConsent = true
             }
         }
-        Button(L10n.text("Undo Volume or Mute Change")) {
+        .disabled(model.sceneChangePending)
+        Button(model.isSceneUndoPending ? L10n.text("Undo Volume Scene") : L10n.text("Undo Volume or Mute Change")) {
             volumeDraft = nil
-            model.undoAudioChange()
+            model.undoAudioChange { sceneUndoBlocked = true }
         }
-        .disabled(!model.canUndoAudioChange)
+        .disabled(model.sceneChangePending || (!model.canUndoAudioChange && !model.isSceneUndoPending))
         Button(L10n.text("Retry")) { model.retry() }
+            .disabled(model.sceneChangePending)
         Button(L10n.text("Copy Diagnostics")) { model.copyDiagnostics() }
         Divider()
         Button(L10n.text("Quit AppMixer")) { NSApplication.shared.terminate(nil) }
@@ -937,6 +951,13 @@ private extension RouteNotice {
         MenuBarExtra("AppMixer",systemImage:"slider.horizontal.3") {
             MixerPanel(model:model)
         }.menuBarExtraStyle(.window)
+
+        Window(L10n.text("Volume Scenes"), id: volumeScenesWindowID) {
+            VolumeScenesView(model: model)
+        }
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .windowResizability(.contentSize)
     }
 }
 func printInventory() {

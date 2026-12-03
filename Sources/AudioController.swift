@@ -95,6 +95,61 @@ actor AudioController {
         }
         publish()
     }
+    // Scene changes are accepted against the audio owner's latest observation and never enter
+    // the prepare/start path. Ordinary route reconciliation retains its existing rules.
+    func commitVolumeScene(
+        _ replacements: [String: Preference], expected: [String: Preference], routes: [String: VolumeSceneRoute],
+        expectedRevision: UInt64, revision: UInt64, processing: Bool, restoring: Bool
+    ) -> Bool {
+        guard !closed, !sleeping, topologyKnown, outputInventoryKnown, globalError == nil, fatalError == nil,
+              self.enabled == processing, self.revision == expectedRevision, !replacements.isEmpty,
+              replacements.count == routes.count, expected.count == routes.count else { return false }
+
+        var renderers: [(TapSession, Float)] = []
+        for (id, replacement) in replacements {
+            guard let current = self.preferences[id], current == expected[id],
+                  let route = routes[id], let app = discoveredApps.first(where: { $0.id == id }),
+                  let device = devices.first(where: { $0.id == route.outputID }),
+                  route.matches(app: app, preference: current, output: device),
+                  !device.hasPhysicalInput,
+                  replacement.outputUID == current.outputUID, current.customized, replacement.customized
+            else { return false }
+            let decision = decideRoute(current, devices: devices, defaultID: defaultID)
+            guard decision == (current.outputUID == nil ? .follow(device.id) : .explicit(device.id)),
+                  current.outputUID != nil || HAL.defaultOutput() == device.id,
+                  let layout = try? fingerprint(device), layout.first == 0 else { return false }
+            if !restoring && (replacement.volume > current.volume || (current.muted && !replacement.muted)) {
+                return false
+            }
+            if processing {
+                if current.outputUID == nil && replacement.gain > current.gain { return false }
+                guard app.active, activeRouteIDs.contains(id), !failed.contains(id), quarantined[id] == nil,
+                      let session = sessions[id], session.sourceMuteRequested, session.processes == route.processes,
+                      session.outputID == route.outputID, session.outputUID == route.outputUID,
+                      appliedLayouts[id] == layout, session.renderedFrames > 0
+                else { return false }
+                renderers.append((session, replacement.gain))
+            } else if !restoring {
+                return false
+            }
+        }
+
+        guard intent.commit(revision, {
+            for (id, replacement) in replacements { preferences[id] = replacement }
+            for id in failed where replacements[id] == nil {
+                // The scene did not change these attempts or their existing failure evidence.
+                guard let notice = statuses[id], case let .failure(failureRevision, _, _) = notice.display,
+                      failureRevision == expectedRevision else { continue }
+                statuses[id] = retainedFailure(notice, sameAttempt: true, remainsFailed: true,
+                                              revision: revision, selectedOutputUID: preferences[id]?.outputUID)
+            }
+            self.revision = revision
+            for (session, gain) in renderers { session.setGain(gain) }
+        }) else { return false }
+        publish()
+        return true
+    }
+
     private func hardwareChanged() { guard !closed else { return }; refresh(); publish() }
     func setSleeping(_ value:Bool) {
         guard !closed else { return }; sleeping=value; activeRouteIDs.removeAll()
