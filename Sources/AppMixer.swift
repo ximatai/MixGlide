@@ -448,7 +448,7 @@ private extension MixerModel {
         if !app.active && status?.display == .waitingForApp { return nil }
         if status?.display == .missingOutputHeld
             && explicitOutputIsMissing(uid: saved.outputUID, devices: devices, inventoryKnown: outputInventoryKnown) { return nil }
-        return status?.message ?? L10n.text("Checking…")
+        return status?.message
     }
 }
 
