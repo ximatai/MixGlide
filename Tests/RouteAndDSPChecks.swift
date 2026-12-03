@@ -15,6 +15,8 @@ enum RouteAndDSPChecks {
         try checkExplicitOutput()
         try checkSupersededPreparation()
         try checkExplicitTapRetention()
+        try checkHoldCleanupAfterMuteFailure()
+        try checkDisconnectionPreference()
         try checkOutputFence()
         try checkSystemOutput()
         try checkMuteAndReset()
@@ -82,6 +84,43 @@ enum RouteAndDSPChecks {
             }
         }
         try require(output.allSatisfy { $0 == 0 } && AMRenderedFrames(state) == 512, "fenced callbacks write only zero; they cannot report new rendered frames")
+    }
+
+    private enum HoldFailure: Error, Equatable { case mute, stop }
+
+    private static func checkHoldCleanupAfterMuteFailure() throws {
+        for stopFails in [false, true] {
+            var events: [String] = []
+            do {
+                try holdRoute(fence: { events.append("fence") }, muteSource: {
+                    events.append("mute")
+                    throw HoldFailure.mute
+                }, stopOutput: {
+                    events.append("stop")
+                    if stopFails { throw HoldFailure.stop }
+                })
+                throw CheckFailure(description: "hold must report failure")
+            } catch let error as HoldFailure {
+                try require(error == (stopFails ? .stop : .mute), "cleanup failure must take priority")
+            }
+            try require(events == ["fence", "mute", "stop"], "stop even when source mute failed")
+        }
+        print("PASS: output teardown attempted after source mute failure; cleanup error retains priority")
+    }
+
+    private static func checkDisconnectionPreference() throws {
+        let old = Data(#"{"name":"Probe","volume":41,"muted":true,"outputUID":"headset"}"#.utf8)
+        var choice = try JSONDecoder().decode(Preference.self, from: old)
+        try require(choice.outputName == nil && choice.volume == 41 && choice.muted, "old preferences still decode")
+        choice.outputName = "A long remembered headset name"
+        let saved = try JSONDecoder().decode(Preference.self, from: JSONEncoder().encode(choice))
+        try require(saved.outputName == choice.outputName && saved.outputUID == headset.uid, "remember label and UID")
+        let duplex = OutputDevice(id: headset.id, uid: headset.uid, name: headset.name, hasPhysicalInput: true)
+        try require(decideRoute(saved, devices: [speaker, duplex], defaultID: speaker.id) == .wait, "changed profile cannot fall back")
+        try require(decideRoute(Preference(name: "Probe"), devices: [speaker, duplex], defaultID: duplex.id) == .wait, "unsupported system device waits")
+        let reconnected = OutputDevice(id: 30, uid: headset.uid, name: "New headset label")
+        try require(decideRoute(saved, devices: [speaker, reconnected], defaultID: speaker.id) == .explicit(30), "reconnect resolves UID, never label")
+        print("PASS: legacy preference, remembered output name, no duplex fallback, reconnect by UID")
     }
 
     private static func checkExplicitOutput() throws {

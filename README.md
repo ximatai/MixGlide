@@ -1,4 +1,4 @@
-# AppMixer 0.1.1 — local engineering preview
+# AppMixer 0.1.2 — local engineering preview
 
 独立实现的 Apple Silicon / macOS 26+ 菜单栏音频工具。原生 A / Compact 面板：每应用一行，图标与名称、180 pt 音量滑块、地区感知百分比、独立静音、单输出原生菜单。英语回退与简体中文随 macOS 应用语言选择，没有自造语言切换。
 
@@ -67,3 +67,5 @@ Build 2 adds current-request activation, explicit-source retention on route faul
 
 - [架构复盘](docs/阶段架构复盘.md)记录线程边界、生命周期、权限与风险。
 - [业务功能复盘](docs/阶段业务功能复盘.md)记录 A 版范围、验证证据与人工验收顺序。
+
+- [功能迭代路线图与 0.1.2 验收入口](docs/功能迭代路线图.md)

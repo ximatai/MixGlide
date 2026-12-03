@@ -3,6 +3,9 @@ import AppKit
 
 @MainActor struct MixerPanel: View {
     @ObservedObject var model: MixerModel
+    @State private var dragRows: [AudioApp]?
+
+    private var rows: [AudioApp] { dragRows ?? model.apps }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -25,7 +28,7 @@ import AppKit
             if let error = model.globalError {
                 Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
             }
-            if model.apps.isEmpty {
+            if rows.isEmpty {
                 Text(L10n.text("Apps appear here when they play audio."))
                     .foregroundStyle(.secondary)
                     .font(.callout)
@@ -33,21 +36,25 @@ import AppKit
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(model.apps) { app in
-                            AppRow(model: model, app: app)
-                            if app.id != model.apps.last?.id {
+                        ForEach(rows) { app in
+                            AppRow(model: model, app: app, onEditingVolume: { editing in
+                                if editing { dragRows = model.apps }
+                                else { dragRows = nil }
+                            })
+                            if app.id != rows.last?.id {
                                 Divider().padding(.leading, 42)
                             }
                         }
                     }
                 }
-                .frame(height: min(420, CGFloat(model.apps.count * 44 + model.apps.filter {
+                .frame(height: min(420, CGFloat(rows.count * 44 + rows.filter {
                     !$0.controllable || (model.preference($0).customized && !model.activeRouteIDs.contains($0.id))
                 }.count * 52)))
             }
         }
         .padding(10)
         .frame(width: 680)
+        .onDisappear { dragRows = nil }
         .alert(L10n.text("Let AppMixer process the audio of the apps you choose?"), isPresented: $model.needsConsent) {
             Button(L10n.text("Start processing")) {
                 if !model.enabled { model.toggleEnabled() }
@@ -68,6 +75,7 @@ import AppKit
 @MainActor struct AppRow: View {
     @ObservedObject var model: MixerModel
     let app: AudioApp
+    var onEditingVolume: (Bool) -> Void = { _ in }
 
     private var preference: Preference { model.preference(app) }
 
@@ -96,7 +104,7 @@ import AppKit
 
                 Slider(value: Binding(get: { self.preference.volume }, set: { value in
                     model.edit(app) { $0.volume = value }
-                }), in: 0...100, step: 1)
+                }), in: 0...100, step: 1, onEditingChanged: onEditingVolume)
                 .frame(width: 180)
                 .opacity(preference.muted ? 0.4 : 1)
                 .accessibilityLabel(L10n.text("Volume for %@", app.name))
@@ -147,18 +155,20 @@ import AppKit
 
     private var outputMenu: some View {
         let output = outputLabel
+        let missing = preference.outputUID.map { uid in !model.devices.contains(where: { $0.uid == uid }) } ?? false
+        let accessibilityOutput = missing ? L10n.text("%@ · unavailable", output) : output
         let status = model.statuses[app.id] ?? L10n.text("Checking…")
         let explanation: String
         if !preference.customized {
-            explanation = L10n.text("Output: %1$@\n%2$@", output, status)
+            explanation = L10n.text("Output: %1$@\n%2$@", accessibilityOutput, status)
         } else if preference.outputUID == nil {
-            explanation = L10n.text("Following System: %1$@\n%2$@", output, status)
+            explanation = L10n.text("Following System: %1$@\n%2$@", accessibilityOutput, status)
         } else {
-            explanation = L10n.text("Selected Output: %1$@\n%2$@", output, status)
+            explanation = L10n.text("Selected Output: %1$@\n%2$@", accessibilityOutput, status)
         }
 
         return Menu {
-            Button { model.edit(app) { $0.outputUID = nil } } label: {
+            Button { model.edit(app) { $0.outputUID = nil; $0.outputName = nil } } label: {
                 if preference.outputUID == nil {
                     Label(L10n.text("Follow System"), systemImage: "checkmark")
                 } else {
@@ -168,7 +178,7 @@ import AppKit
             .accessibilityAddTraits(preference.outputUID == nil ? .isSelected : [])
             Divider()
             ForEach(model.devices) { device in
-                Button { model.edit(app) { $0.outputUID = device.uid } } label: {
+                Button { model.edit(app) { $0.outputUID = device.uid; $0.outputName = device.name } } label: {
                     if preference.outputUID == device.uid {
                         Label(device.name, systemImage: "checkmark")
                     } else {
@@ -180,14 +190,15 @@ import AppKit
                 .help(device.hasPhysicalInput ? L10n.text("Outputs with physical input streams are unsupported until tap stream identity is verified") : device.name)
             }
             if let uid = preference.outputUID, !model.devices.contains(where: { $0.uid == uid }) {
-                Text(L10n.text("Selected device unavailable"))
+                Text(L10n.text("%@ · unavailable", output))
             }
         } label: {
-            Text(output)
-                .font(.system(size: 12))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 96, alignment: .leading)
+            HStack(spacing: 4) {
+                if missing { Image(systemName: "exclamationmark.circle").accessibilityHidden(true) }
+                Text(output).lineLimit(1).truncationMode(.tail)
+            }
+            .font(.system(size: 12))
+            .frame(maxWidth: 96, alignment: .leading)
         }
         .menuStyle(.borderlessButton)
         .frame(width: 118, alignment: .leading)
@@ -199,7 +210,7 @@ import AppKit
 
     private var outputLabel: String {
         if let uid = preference.outputUID {
-            return model.devices.first(where: { $0.uid == uid })?.name ?? L10n.text("Device unavailable")
+            return model.devices.first(where: { $0.uid == uid })?.name ?? preference.outputName ?? L10n.text("Selected device")
         }
         if !preference.customized, app.sourceDevices.count == 1,
            let source = model.devices.first(where: { app.sourceDevices.contains($0.id) }) {
@@ -229,6 +240,20 @@ import AppKit
     init() {
         if CommandLine.arguments.contains("--self-test") { exit(Int32(runSelfTests())) }
         if CommandLine.arguments.contains("--inventory") { printInventory(); exit(0) }
+        if CommandLine.arguments.contains("--acceptance-check") {
+            let speaker = OutputDevice(id: 10, uid: "speaker", name: "Speaker")
+            let duplex = OutputDevice(id: 20, uid: "headset", name: "Headset", hasPhysicalInput: true)
+            let preference = Preference(outputUID: duplex.uid, name: "Probe")
+            let report: [String: Any] = [
+                "permissionDenied": audioStartFailure(kAudioHardwareIllegalOperationError).localizedDescription,
+                "missingExplicitWaits": decideRoute(preference, devices: [speaker], defaultID: speaker.id) == .wait,
+                "duplexRejected": decideRoute(preference, devices: [speaker, duplex], defaultID: speaker.id) == .wait
+                    && decideRoute(Preference(name: "Probe"), devices: [speaker, duplex], defaultID: duplex.id) == .wait
+            ]
+            let data = try! JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
+            print(String(decoding: data, as: UTF8.self))
+            exit(0)
+        }
         if CommandLine.arguments.contains("--localization-check") {
             let report:[String:String]=[
                 "menu":L10n.text("Follow System"),

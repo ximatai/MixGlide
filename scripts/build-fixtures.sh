@@ -2,6 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+mkdir -p build
 xcrun swiftc -swift-version 5 -parse-as-library -target arm64-apple-macosx26.0 -O Tools/ToneSource.swift -framework SwiftUI -framework AVFoundation -o build/ToneSource
 for suffix in a b; do
   APP="build/Tone ${suffix:u}.app"

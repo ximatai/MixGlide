@@ -280,24 +280,6 @@
         }
       }
     },
-    "Device unavailable": {
-      "comment": "Compact output button title when the chosen device cannot be selected.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Device unavailable"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设备不可用"
-          }
-        }
-      }
-    },
     "Device unavailable · source mute requested": {
       "extractionState": "manual",
       "localizations": {
@@ -940,24 +922,6 @@
         }
       }
     },
-    "Selected device unavailable": {
-      "comment": "Inactive entry in the output menu when the chosen device is disconnected.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selected device unavailable"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所选设备不可用"
-          }
-        }
-      }
-    },
     "Sleeping · source mute requested": {
       "extractionState": "manual",
       "localizations": {
@@ -971,23 +935,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "睡眠暂停 · 已请求将原始输出静音"
-          }
-        }
-      }
-    },
-    "Start audio processing / System Audio Recording permission": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start audio processing / System Audio Recording permission"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动音频处理／系统音频录制权限"
           }
         }
       }
@@ -1275,6 +1222,86 @@
           "stringUnit": {
             "state": "translated",
             "value": "未生效：%@ 原始播放可能继续。"
+          }
+        }
+      }
+    },
+    "Audio could not start. If you denied System Audio Recording, allow AppMixer in System Settings, then reopen it": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio could not start. If you denied System Audio Recording, allow AppMixer in System Settings, then reopen it"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法启动音频。如果拒绝了系统音频录制权限，请在系统设置中允许 AppMixer，然后重新打开应用"
+          }
+        }
+      }
+    },
+    "Device state unknown · playback not verified": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device state unknown · playback not verified"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备状态未知 · 尚未确认播放"
+          }
+        }
+      }
+    },
+    "Output unsupported · source mute requested": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Output unsupported · source mute requested"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不支持此输出 · 已请求源静音"
+          }
+        }
+      }
+    },
+    "%@ · unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · 不可用"
+          }
+        }
+      }
+    },
+    "Selected device": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected device"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已选设备"
           }
         }
       }

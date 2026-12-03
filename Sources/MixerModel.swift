@@ -61,7 +61,7 @@ import CoreAudio
         if p.customized && !enabled { needsConsent=true }
         request(scan:false)
     }
-    func reset(_ app:AudioApp) { edit(app) { $0.volume=100; $0.muted=false; $0.outputUID=nil } }
+    func reset(_ app:AudioApp) { edit(app) { $0.volume=100; $0.muted=false; $0.outputUID=nil; $0.outputName=nil } }
     func toggleEnabled() { guard !closed else { return }; enabled.toggle(); UserDefaults.standard.set(enabled,forKey:"AppMixer.ProcessingEnabled"); request(scan:true,retry:true) }
     func retry() { request(scan:true,retry:true) }
     private func request(scan:Bool,retry:Bool=false) {

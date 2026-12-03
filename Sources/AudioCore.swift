@@ -66,7 +66,10 @@ enum HAL {
                   let transport = try? value(id, kAudioDevicePropertyTransportType, UInt32(0)), transport != kAudioDeviceTransportTypeAirPlay,
                   transport != kAudioDeviceTransportTypeAggregate,
                   (try? value(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0))) == 1 else { return nil }
-            return OutputDevice(id:id,uid:uid,name:(try? string(id,kAudioObjectPropertyName)) ?? uid,hasPhysicalInput:!((try? ids(id,kAudioDevicePropertyStreams,scope:kAudioDevicePropertyScopeInput)) ?? []).isEmpty)
+            let inputs = try? ids(id,kAudioDevicePropertyStreams,scope:kAudioDevicePropertyScopeInput)
+            // Treat an unverified input layout as unavailable until a later scan.
+            return OutputDevice(id:id,uid:uid,name:(try? string(id,kAudioObjectPropertyName)) ?? uid,
+                                hasPhysicalInput: inputs?.isEmpty != true)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     static func owner(pid: pid_t, fallback: String) -> (String, String, URL?) {
@@ -129,14 +132,30 @@ struct AudioApp: Identifiable, Equatable, Sendable {
 }
 struct Preference: Codable, Equatable, Sendable {
     var volume: Double = 100; var muted = false; var outputUID: String?; var name: String; var appPath: String?
+    var outputName: String?
     var customized: Bool { volume != 100 || muted || outputUID != nil }
     var gain: Float { muted ? 0 : Float(volume/100) }
 }
 // Kept pure so missing-device behavior can be verified without touching audio hardware.
 enum RouteDecision: Equatable, Sendable { case follow(AudioObjectID), explicit(AudioObjectID), wait }
 func decideRoute(_ pref: Preference, devices: [OutputDevice], defaultID: AudioObjectID) -> RouteDecision {
-    if let uid = pref.outputUID { return devices.first(where: { $0.uid == uid }).map { .explicit($0.id) } ?? .wait }
-    return devices.contains(where: { $0.id == defaultID }) ? .follow(defaultID) : .wait
+    if let uid = pref.outputUID {
+        return devices.first(where: { $0.uid == uid && !$0.hasPhysicalInput }).map { .explicit($0.id) } ?? .wait
+    }
+    return devices.contains(where: { $0.id == defaultID && !$0.hasPhysicalInput }) ? .follow(defaultID) : .wait
+}
+
+// Attempt source suppression and output cleanup independently. Cleanup failure
+// wins because it requires the controller to quarantine the retained resources.
+func holdRoute(fence: () -> Void, muteSource: () throws -> Void, stopOutput: () throws -> Void) throws {
+    fence()
+    let muteResult = Result { try muteSource() }
+    try stopOutput()
+    try muteResult.get()
+}
+
+func audioStartFailure(_ code: OSStatus) -> HALFailure {
+    HALFailure(operation: L10n.text("Audio could not start. If you denied System Audio Recording, allow AppMixer in System Settings, then reopen it"), code: code)
 }
 
 // Shared only by the UI and control actor. Never accessed by the IO callback.
@@ -287,12 +306,15 @@ final class TapSession {
                 throw HALFailure(operation:L10n.text("Aggregate output does not match the selected device"),code:-33)
             }
             startAttempted = true
-            try checked(AudioDeviceStart(aggregate,io),L10n.text("Start audio processing / System Audio Recording permission"))
+            let startStatus = AudioDeviceStart(aggregate,io)
+            guard startStatus == noErr else { throw audioStartFailure(startStatus) }
             try requestSourceMute()
             outputID=output.id
             outputUID=output.uid
         } catch {
-            if !stopOutput() { throw cleanupError! }
+            // The controller reads cleanupError separately to quarantine the session.
+            // Keep the start error so its permission guidance still reaches the row.
+            _ = stopOutput()
             throw error
         }
     }
@@ -312,9 +334,11 @@ final class TapSession {
 
     func setGain(_ gain:Float) { if let render { AMSetGain(render,gain) } }
     func hold() throws {
-        silenceOutput()
-        if !sourceMuteRequested { try requestSourceMute() }
-        guard stopOutput() else { throw cleanupError! }
+        try holdRoute(fence: silenceOutput, muteSource: {
+            if !sourceMuteRequested { try requestSourceMute() }
+        }, stopOutput: {
+            guard stopOutput() else { throw cleanupError! }
+        })
     }
     @discardableResult private func stopOutput()->Bool {
         silenceOutput()

@@ -122,6 +122,7 @@ actor AudioController {
             liveObjects = nil
             globalError=L10n.text("Device state is unknown: %@",error.localizedDescription)
             activeRouteIDs.removeAll()
+            for id in preferences.keys { statuses[id] = L10n.text("Device state unknown · playback not verified") }
             for (id, session) in sessions {
                 do { try session.hold() }
                 catch { recordHoldFailure(id, session, error) }
@@ -206,7 +207,14 @@ actor AudioController {
                 }
                 else { s=try TapSession(processes:app.processes); sessions[app.id]=s }
                 guard let output else {
-                    try s.hold(); statuses[app.id]=L10n.text("Device unavailable · source mute requested"); continue
+                    try s.hold()
+                    let rejectedDevice = devices.contains { device in
+                        device.hasPhysicalInput && (p.outputUID.map { $0 == device.uid } ?? (device.id == defaultID))
+                    }
+                    statuses[app.id] = rejectedDevice
+                        ? L10n.text("Output unsupported · source mute requested")
+                        : L10n.text("Device unavailable · source mute requested")
+                    continue
                 }
                 if !app.active {
                     if idleSince[app.id]==nil { idleSince[app.id]=Date() }
