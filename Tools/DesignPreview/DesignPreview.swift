@@ -6,6 +6,7 @@ struct AudioApp: Identifiable {
     let name: String
     var url: URL? = nil
     var active = true
+    var processes: [UInt32] { active ? [1] : [] }
     var sourceDevices: Set<UInt32> = []
     var controllable = true
 }
@@ -29,7 +30,11 @@ struct Preference {
 @MainActor final class MixerModel: ObservableObject {
     let apps: [AudioApp]
     let devices: [OutputDevice]
+    #if PRODUCTION_PANEL
+    let activeRouteIDs: Set<String> = ["safari"]
+    #else
     let activeRouteIDs: Set<String> = ["safari", "quicktime"]
+    #endif
     let globalError: String? = nil
     let defaultID: UInt32 = 1
     let enabled = false
@@ -37,15 +42,38 @@ struct Preference {
     @Published private var pinnedAppIDs: Set<String> = ["archive"]
 
     init() {
+        #if PRODUCTION_PANEL
+        let chinese = Bundle.main.preferredLocalizations.first == "zh-Hans"
+        let music = chinese ? "音乐" : "Music"
+        let archive = chinese ? "媒体归档工作台与很长的应用名" : "Archive Workspace with a Very Long Name"
+        let speakers = chinese ? "Mac mini 扬声器" : "Mac mini Speakers"
+        #else
+        let music = L10n.text("Preview Music")
+        let archive = L10n.text("Preview Long Application Name")
+        let speakers = L10n.text("Preview Built-in Speakers")
+        #endif
         apps = [
             AudioApp(id: "safari", name: "Safari", url: URL(fileURLWithPath: "/Applications/Safari.app")),
-            AudioApp(id: "music", name: L10n.text("Preview Music"), url: URL(fileURLWithPath: "/System/Applications/Music.app")),
+            AudioApp(id: "music", name: music, url: URL(fileURLWithPath: "/System/Applications/Music.app")),
             AudioApp(id: "quicktime", name: "QuickTime Player", url: URL(fileURLWithPath: "/System/Applications/QuickTime Player.app")),
-            AudioApp(id: "archive", name: L10n.text("Preview Long Application Name"), active: false)
+            AudioApp(id: "archive", name: archive, active: false)
         ]
-        devices = [OutputDevice(id: 1, uid: "speaker", name: L10n.text("Preview Built-in Speakers"))]
+        devices = [OutputDevice(id: 1, uid: "speaker", name: speakers)]
     }
 
+    #if PRODUCTION_PANEL
+    let outputInventoryKnown = true
+
+    var statuses: [String: RouteNotice] {
+        [
+            "safari": .init(L10n.text("Rendering to %@ · device playback is not verified", devices[0].name)),
+            "music": .init(L10n.text("Device unavailable · source mute requested"), display: .missingOutputHeld),
+            "quicktime": .init(L10n.text("Processing and source mute failed: %@ Original playback may continue.",
+                                        "Example output · Studio USB Headphones · Stream Monitor 2")),
+            "archive": .init(L10n.text("Saved · waiting for the app to start"), display: .waitingForApp)
+        ]
+    }
+    #else
     var statuses: [String: String] {
         [
             "safari": L10n.text("Rendering to %@ · device playback is not verified", devices[0].name),
@@ -55,11 +83,16 @@ struct Preference {
         ]
     }
 
+    #endif
+
     func preference(_ app: AudioApp) -> Preference {
         switch app.id {
         case "safari": Preference(volume: 62)
         case "music": Preference(volume: 35, muted: true, outputUID: "offline", outputName: "Studio USB Headphones · Stream Monitor 2")
         case "archive": Preference(volume: 48)
+        #if PRODUCTION_PANEL
+        case "quicktime": Preference(outputUID: "speaker")
+        #endif
         default: Preference()
         }
     }
@@ -149,7 +182,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         NSApp.setActivationPolicy(.prohibited)
         let args = CommandLine.arguments
         if args[1] == "compose" {
-            let images = args[3...6].map { NSImage(contentsOfFile: $0)! }
+            let images = args.dropFirst(3).map { NSImage(contentsOfFile: $0)! }
             try render(board(images), to: args[2], appearance: .aqua)
             return
         }
@@ -157,8 +190,12 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         let model = MixerModel()
         let dark = args[1].hasSuffix("-dark")
         let width: CGFloat = dark ? 520 : 680
+        #if PRODUCTION_PANEL
+        let panel = MixerPanel(model: model, panelWidth: width)
+        #else
         let panel = args[1].hasPrefix("prior-") ? AnyView(ProposedMixerPanel(model: model, proposedWidth: width))
             : AnyView(LeadingPinMixerPanel(model: model, proposedWidth: width))
+        #endif
         try render(
             panel
                 .frame(width: width)
@@ -175,18 +212,31 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 Text("AppMixer · Compact")
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(Color(red: 0.12, green: 0.15, blue: 0.20))
-                Text("行首图钉 · 原生 SwiftUI 离屏对照 · 模拟数据，非实际应用截图")
+                Text(boardSubtitle)
                     .font(.system(size: 13))
                     .foregroundStyle(Color(red: 0.30, green: 0.35, blue: 0.42))
             }
+            #if PRODUCTION_PANEL
+            card("0.1.5 · 生产面板", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: true)
+            card("0.1.5 · 生产面板", detail: "English · 深色 · 520 pt", image: images[1], headline: true)
+            #else
             card("上一轮 · 名称列图钉状态", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: false)
             card("已确认 · 行首图钉按钮", detail: "简体中文 · 浅色 · 680 pt", image: images[1], headline: true)
             card("上一轮 · 名称列图钉状态", detail: "English · 深色 · 520 pt", image: images[2], headline: false)
             card("已确认 · 行首图钉按钮", detail: "English · 深色 · 520 pt", image: images[3], headline: true)
+            #endif
         }
         .padding(28)
         .frame(width: 752, alignment: .leading)
         .background(Color(red: 0.93, green: 0.95, blue: 0.97))
+    }
+
+    private static var boardSubtitle: String {
+        #if PRODUCTION_PANEL
+        "0.1.5 生产 SwiftUI 视图 · 模拟数据离屏渲染 · 非运行截图"
+        #else
+        "行首图钉 · 原生 SwiftUI 离屏对照 · 模拟数据，非实际应用截图"
+        #endif
     }
 
     private static func card(_ title: String, detail: String, image: NSImage, headline: Bool) -> some View {

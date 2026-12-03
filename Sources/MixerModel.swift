@@ -6,9 +6,10 @@ import UniformTypeIdentifiers
 @MainActor final class MixerModel: ObservableObject {
     @Published private(set) var apps: [AudioApp] = []
     @Published private(set) var devices: [OutputDevice] = []
+    @Published private(set) var outputInventoryKnown = false
     @Published private(set) var preferences: [String: Preference] = [:]
     @Published private(set) var activeRouteIDs:Set<String>=[]
-    @Published private(set) var statuses: [String: String] = [:]
+    @Published private(set) var statuses: [String: RouteNotice] = [:]
     @Published private(set) var enabled = false
     @Published var needsConsent = false
     @Published private(set) var globalError: String?
@@ -72,7 +73,7 @@ import UniformTypeIdentifiers
         if p.customized { preferences[app.id]=p } else { preferences.removeValue(forKey:app.id) }
         if previousOutput != p.outputUID {
             activeRouteIDs.remove(app.id)
-            statuses[app.id]=L10n.text("Switching output · playback is not verified")
+            statuses[app.id] = .init(L10n.text("Switching output · playback is not verified"))
         }
         saveTask?.cancel()
         saveTask=Task { [weak self] in
@@ -201,6 +202,7 @@ import UniformTypeIdentifiers
         discoveredApps = snapshot.apps
         refreshVisibleApps()
         if devices != snapshot.devices { devices=snapshot.devices }
+        if outputInventoryKnown != snapshot.outputInventoryKnown { outputInventoryKnown = snapshot.outputInventoryKnown }
         if defaultID != snapshot.defaultID { defaultID=snapshot.defaultID }
         if statuses != snapshot.statuses { statuses=snapshot.statuses }
         if globalError != snapshot.error { globalError=snapshot.error }

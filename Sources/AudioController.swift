@@ -6,8 +6,9 @@ struct AudioSnapshot: Sendable {
     var sequence: UInt64
     var apps: [AudioApp]
     var devices: [OutputDevice]
+    var outputInventoryKnown: Bool
     var defaultID: AudioObjectID
-    var statuses: [String: String]
+    var statuses: [String: RouteNotice]
     // Observed output-buffer rendering, never proof of acoustic playback.
     var activeRouteIDs: Set<String>
     var error: String?
@@ -32,7 +33,8 @@ actor AudioController {
     private var ownerCache:[AudioObjectID:CachedProcessOwner]=[:]
     private var devices:[OutputDevice]=[]
     private var preferences:[String:Preference]=[:]
-    private var statuses:[String:String]=[:]
+    private var outputInventoryKnown = false
+    private var statuses: [String: RouteNotice] = [:]
     private var activeRouteIDs:Set<String>=[]
     private var enabled=false
     private var defaultID:AudioObjectID=0
@@ -96,7 +98,7 @@ actor AudioController {
         guard !closed else { return }; sleeping=value; activeRouteIDs.removeAll()
         if value {
             for (id,s) in sessions {
-                do { try s.hold(); statuses[id]=L10n.text("Sleeping · source mute requested") }
+                do { try s.hold(); statuses[id] = .init(L10n.text("Sleeping · source mute requested")) }
                 catch { fail(id,error) }
             }
         } else { failed.removeAll(); recoveryCount.removeAll(); refresh() }
@@ -109,14 +111,17 @@ actor AudioController {
             || sessions.contains(where: { id, session in session.outputID != 0 && !activeRouteIDs.contains(id) })
         let snapshot = AudioSnapshot(revision: revision, sequence: sequence,
                                      apps: includeInactiveDiscovery(apps, discovered: discoveredApps),
-                                     devices: devices, defaultID: defaultID, statuses: statuses,
+                                     devices: devices, outputInventoryKnown: outputInventoryKnown,
+                                     defaultID: defaultID, statuses: statuses,
                                      activeRouteIDs: activeRouteIDs, error: fatalError ?? globalError,
                                      routeStateUncertain: uncertain)
         if let sink { Task { @MainActor in sink(snapshot) } }
     }
     private func refresh() {
+        outputInventoryKnown = false
         do {
             devices=try HAL.devices(); defaultID=HAL.defaultOutput(); globalError=nil
+            outputInventoryKnown = true
             var observedObjects: Set<AudioObjectID> = []
             let discovered=try HAL.apps(cache:&ownerCache, liveObjects:&observedObjects)
             discoveredApps = discovered
@@ -130,7 +135,7 @@ actor AudioController {
             liveObjects = nil
             globalError=L10n.text("Device state is unknown: %@",error.localizedDescription)
             activeRouteIDs.removeAll()
-            for id in preferences.keys { statuses[id] = L10n.text("Device state unknown · playback not verified") }
+            for id in preferences.keys { statuses[id] = .init(L10n.text("Device state unknown · playback not verified")) }
             for (id, session) in sessions {
                 do { try session.hold() }
                 catch { recordHoldFailure(id, session, error) }
@@ -193,14 +198,14 @@ actor AudioController {
         guard topologyKnown else { return }
         for app in apps {
             let p=preferences[app.id] ?? Preference(name:app.name,appPath:app.url?.path)
-            guard app.controllable else { statuses[app.id]=L10n.text("Host app is unknown · this helper is not controlled"); continue }
+            guard app.controllable else { statuses[app.id] = .init(L10n.text("Host app is unknown · this helper is not controlled")); continue }
             guard p.customized else {
                 let names=app.sourceDevices.compactMap { id in devices.first(where:{$0.id==id})?.name }.sorted()
-                statuses[app.id]=names.isEmpty ? L10n.text("Original app playback path"):L10n.text("Original output: %@",ListFormatter.localizedString(byJoining:names))
+                statuses[app.id] = .init(names.isEmpty ? L10n.text("Original app playback path") : L10n.text("Original output: %@",ListFormatter.localizedString(byJoining:names)))
                 continue
             }
-            guard enabled else { statuses[app.id]=L10n.text("Saved · processing is off"); continue }
-            guard !app.processes.isEmpty else { statuses[app.id]=L10n.text("Saved · waiting for the app to start"); continue }
+            guard enabled else { statuses[app.id] = .init(L10n.text("Saved · processing is off")); continue }
+            guard !app.processes.isEmpty else { statuses[app.id] = .init(L10n.text("Saved · waiting for the app to start"), display: .waitingForApp); continue }
             let decision=decideRoute(p,devices:devices,defaultID:defaultID)
             let target:AudioObjectID
             switch decision { case .follow(let id),.explicit(let id):target=id; case .wait:target=0 }
@@ -219,7 +224,7 @@ actor AudioController {
                     if p.outputUID != nil, !unclassified.isEmpty {
                         sourceMembershipUnknown = true
                         try s.hold()
-                        statuses[app.id]=L10n.text("Process membership is unknown · old source mute requested")
+                        statuses[app.id] = .init(L10n.text("Process membership is unknown · old source mute requested"))
                         continue
                     }
                     do { try s.updateProcesses(app.processes) }
@@ -232,7 +237,7 @@ actor AudioController {
                 }
                 else {
                     guard shouldManageRoute(app, preference: p) || shouldHoldInactiveSource(app, preference: p) else {
-                        statuses[app.id] = L10n.text("Saved · waiting for the app to start")
+                        statuses[app.id] = .init(L10n.text("Saved · waiting for the app to start"), display: .waitingForApp)
                         continue
                     }
                     s = try TapSession(processes: app.processes)
@@ -244,8 +249,8 @@ actor AudioController {
                         device.hasPhysicalInput && (p.outputUID.map { $0 == device.uid } ?? (device.id == defaultID))
                     }
                     statuses[app.id] = rejectedDevice
-                        ? L10n.text("Output unsupported · source mute requested")
-                        : L10n.text("Device unavailable · source mute requested")
+                        ? .init(L10n.text("Output unsupported · source mute requested"))
+                        : .init(L10n.text("Device unavailable · source mute requested"), display: .missingOutputHeld)
                     continue
                 }
                 let currentLayout = try layout.get()
@@ -255,7 +260,7 @@ actor AudioController {
                     // The grace period keeps a current output alive; it never starts a new one.
                     if needsOutputStart || Date().timeIntervalSince(idleSince[app.id]!) >= 2 {
                         try s.hold()
-                        statuses[app.id] = L10n.text("Paused · output released, source mute requested")
+                        statuses[app.id] = .init(L10n.text("Paused · output released, source mute requested"))
                         continue
                     }
                 } else { idleSince.removeValue(forKey:app.id) }
@@ -279,15 +284,15 @@ actor AudioController {
                         guard intent.isCurrent(revision) else { continue }
                         try s.start(output:output)
                         guard try intent.finishPreparation(revision, activate: { s.setGain(p.gain) }, discard: { try s.hold() }) else { continue }
-                        previousFrames[app.id]=(0,Date()); statuses[app.id]=L10n.text("Recovering audio IO · playback is not verified"); continue
+                        previousFrames[app.id]=(0,Date()); statuses[app.id] = .init(L10n.text("Recovering audio IO · playback is not verified")); continue
                     }
                     throw HALFailure(operation:L10n.text("No rendered frames for 4 seconds after one recovery attempt"),code:-20)
                 }
                 if previousFrames[app.id]?.0 != frames { previousFrames[app.id]=(frames,Date()) }
                 if frames>0 {
                     activeRouteIDs.insert(app.id)
-                    statuses[app.id]=L10n.text("Rendering to %@ · device playback is not verified",output.name)
-                } else { statuses[app.id]=L10n.text("Starting · no output frames observed") }
+                    statuses[app.id] = .init(L10n.text("Rendering to %@ · device playback is not verified",output.name))
+                } else { statuses[app.id] = .init(L10n.text("Starting · no output frames observed")) }
             } catch { fail(app.id,error) }
         }
     }
@@ -299,14 +304,14 @@ actor AudioController {
             quarantined[id] = session
             fatalError=L10n.text("Audio cleanup could not be confirmed. Quit AppMixer before starting another route. %@", session.cleanupError?.localizedDescription ?? "")
         }
-        statuses[id]=L10n.text("Processing and source mute failed: %@ Original playback may continue.",error.localizedDescription)
+        statuses[id] = .init(L10n.text("Processing and source mute failed: %@ Original playback may continue.",error.localizedDescription))
     }
 
     private func fail(_ id:String,_ error:Error) {
         failed.insert(id)
         activeRouteIDs.remove(id)
         guard let session = sessions[id] else {
-            statuses[id]=L10n.text("Not applied: %@ Original playback may continue.",error.localizedDescription)
+            statuses[id] = .init(L10n.text("Not applied: %@ Original playback may continue.",error.localizedDescription))
             return
         }
         if session.cleanupError != nil {
@@ -317,12 +322,12 @@ actor AudioController {
         if session.sourceMuteRequested || retainExplicitTap(enabled: enabled, preference: preferences[id]) {
             do {
                 try session.hold()
-                statuses[id]=L10n.text("Processing paused: %@ Source mute requested; restore defaults manually if needed.",error.localizedDescription)
+                statuses[id] = .init(L10n.text("Processing paused: %@ Source mute requested; restore defaults manually if needed.",error.localizedDescription))
             } catch { recordHoldFailure(id, session, error) }
         } else {
             if intent.isCurrent(revision) { retire(id) }
             else { session.silenceOutput() }
-            statuses[id]=L10n.text("Not applied: %@ Original playback may continue.",error.localizedDescription)
+            statuses[id] = .init(L10n.text("Not applied: %@ Original playback may continue.",error.localizedDescription))
         }
     }
     func shutdown() {

@@ -1,86 +1,60 @@
 import SwiftUI
 import AppKit
 
+enum MixerRowControl: Hashable {
+    case pin, volume, mute, output, retry
+}
+
+enum MixerPanelFocus: Hashable {
+    case navigation, actions
+    case row(AudioApp.ID, MixerRowControl)
+}
+
+struct MixerVolumeKeySequence {
+    private var target: (appID: AudioApp.ID, key: Character)?
+
+    mutating func accepts(appID: AudioApp.ID, key: Character, isRepeat: Bool) -> Bool {
+        if isRepeat { return target?.appID == appID && target?.key == key }
+        target = (appID, key)
+        return true
+    }
+
+    mutating func reset() { target = nil }
+}
+
 @MainActor struct MixerPanel: View {
     @ObservedObject var model: MixerModel
+    var panelWidth: CGFloat = 520
     @State private var dragRows: [AudioApp]?
     @State private var selectedAppID: AudioApp.ID?
-    @FocusState private var rowNavigationFocused: Bool
+    @State private var volumeKeySequence = MixerVolumeKeySequence()
+    @FocusState private var focusedControl: MixerPanelFocus?
 
     private var rows: [AudioApp] { dragRows ?? model.apps }
     private var selectedRow: AudioApp? { rows.first { $0.id == selectedAppID } ?? rows.first }
+    private var rowNavigationFocused: Bool { focusedControl == .navigation }
 
     var body: some View {
-        let keyboardSelection = rowNavigationFocused ? selectedRow : nil
-
-        VStack(alignment: .leading, spacing: 8) {
-            Text("AppMixer")
-                .font(.headline)
-                .padding(.horizontal, 12)
-                .padding(.top, 6)
-                .focusable()
-                .focused($rowNavigationFocused)
-                .focusEffectDisabled()
-                .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .escape],
-                            phases: [.down, .repeat], action: handleNavigationKey)
-                .accessibilityValue(keyboardSelection?.name ?? "")
-                .accessibilityHint(L10n.text("Use the up and down arrows to select an app, and the left and right arrows to change its volume."))
-                .contextMenu {
-                    Button(L10n.text("Add Favorite App…")) { model.chooseApplicationToPin() }
-                    Divider()
-                    Button(model.enabled ? L10n.text("Pause audio processing") : L10n.text("Enable audio processing")) {
-                        if model.enabled {
-                            model.toggleEnabled()
-                        } else {
-                            model.needsConsent = true
-                        }
-                    }
-                    Button(L10n.text("Retry")) { model.retry() }
-                    Button(L10n.text("Copy Diagnostics")) { model.copyDiagnostics() }
-                    Divider()
-                    Button(L10n.text("Quit AppMixer")) { NSApplication.shared.terminate(nil) }
+        ScrollViewReader { proxy in
+            panelContent(compact: panelWidth < 560, proxy: proxy)
+                .frame(width: panelWidth)
+            .onChange(of: rows.map(\.id)) { _, _ in scrollToFocusedRow(using: proxy) }
+            .onChange(of: focusedControl) { _, focus in
+                if focus != .navigation { volumeKeySequence.reset() }
+                if case let .row(id, _) = focus {
+                    selectedAppID = id
                 }
-            if let error = model.globalError {
-                Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
+                scrollToFocusedRow(using: proxy)
             }
-            if rows.isEmpty {
-                Text(L10n.text("Apps appear here when they play audio."))
-                    .foregroundStyle(.secondary)
-                    .font(.callout)
-                    .frame(maxWidth: .infinity, minHeight: 72)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(rows) { app in
-                                AppRow(model: model, app: app, keyboardSelected: keyboardSelection?.id == app.id) { editing in
-                                    dragRows = editing ? model.apps : nil
-                                }
-                                .id(app.id)
-                                if app.id != rows.last?.id {
-                                    Divider().padding(.leading, 42)
-                                }
-                            }
-                        }
-                    }
-                    .onChange(of: selectedRow?.id) { _, id in
-                        if rowNavigationFocused, let id { proxy.scrollTo(id) }
-                    }
-                    .onChange(of: rowNavigationFocused) { _, focused in
-                        if focused, let id = selectedRow?.id { proxy.scrollTo(id) }
-                    }
-                }
-                .frame(height: min(420, CGFloat(rows.count * 44 + rows.filter {
-                    !$0.controllable || (model.preference($0).customized && !model.activeRouteIDs.contains($0.id))
-                }.count * 52)))
+            .onChange(of: selectedRow?.id) { _, _ in
+                if rowNavigationFocused { scrollToFocusedRow(using: proxy) }
             }
         }
-        .padding(10)
-        .frame(width: 680)
-        .defaultFocus($rowNavigationFocused, true)
+        .defaultFocus($focusedControl, .navigation)
         .onDisappear {
             dragRows = nil
             selectedAppID = nil
+            volumeKeySequence.reset()
         }
         .alert(L10n.text("Let AppMixer process the audio of the apps you choose?"), isPresented: $model.needsConsent) {
             Button(L10n.text("Start processing")) {
@@ -95,6 +69,118 @@ import AppKit
                 .keyboardShortcut("q")
                 .hidden()
                 .accessibilityHidden(true)
+        }
+    }
+
+    private func panelContent(compact: Bool, proxy: ScrollViewProxy) -> some View {
+        let keyboardSelection = rowNavigationFocused ? selectedRow?.id : nil
+        let notices = rows.compactMap { model.inlineNotice(for: $0) }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            header
+            if let error = model.globalError {
+                Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
+            }
+            if rows.isEmpty {
+                Text(L10n.text("Apps appear here when they play audio."))
+                    .foregroundStyle(.secondary)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, minHeight: 72)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(rows) { app in
+                            AppRow(model: model, app: app, compact: compact,
+                                   keyboardSelected: keyboardSelection == app.id, focusedControl: $focusedControl,
+                                   onTogglePin: { togglePin(for: app, using: proxy) },
+                                   onEditingVolume: { dragRows = $0 ? model.apps : nil })
+                                .id(app.id)
+                            if app.id != rows.last?.id {
+                                Divider().padding(.leading, 42)
+                            }
+                        }
+                    }
+                }
+                .frame(height: min(420, CGFloat(rows.count * 47 + notices.count * 52)))
+            }
+        }
+        .padding(10)
+    }
+
+    private var header: some View {
+        HStack {
+            Text("AppMixer")
+                .font(.headline)
+                .padding(.leading, 12)
+                .focusable()
+                .focused($focusedControl, equals: .navigation)
+                .focusEffectDisabled(!rows.isEmpty)
+                .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .escape],
+                            phases: [.down, .repeat], action: handleNavigationKey)
+                .accessibilityValue(rowNavigationFocused ? selectedRow?.name ?? "" : "")
+                .accessibilityHint(L10n.text("Use the up and down arrows to select an app, and the left and right arrows to change its volume."))
+                .contextMenu { headerActions }
+            Spacer(minLength: 12)
+            Menu {
+                headerActions
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(minWidth: 24, minHeight: 22)
+            }
+            .menuStyle(.borderlessButton)
+            .focused($focusedControl, equals: .actions)
+            .accessibilityLabel(L10n.text("AppMixer Actions"))
+            .help(L10n.text("AppMixer Actions"))
+            .padding(.trailing, 12)
+        }
+        .frame(minHeight: 32)
+    }
+
+    @ViewBuilder private var headerActions: some View {
+        Button(L10n.text("Add Favorite App…")) { model.chooseApplicationToPin() }
+        Divider()
+        Button(model.enabled ? L10n.text("Pause audio processing") : L10n.text("Enable audio processing")) {
+            if model.enabled {
+                model.toggleEnabled()
+            } else {
+                model.needsConsent = true
+            }
+        }
+        Button(L10n.text("Retry")) { model.retry() }
+        Button(L10n.text("Copy Diagnostics")) { model.copyDiagnostics() }
+        Divider()
+        Button(L10n.text("Quit AppMixer")) { NSApplication.shared.terminate(nil) }
+    }
+
+    private func scrollToFocusedRow(using proxy: ScrollViewProxy) {
+        if rowNavigationFocused, let id = selectedRow?.id {
+            proxy.scrollTo(id)
+        } else if case let .row(id, _) = focusedControl, rows.contains(where: { $0.id == id }) {
+            proxy.scrollTo(id)
+        }
+    }
+
+    private func togglePin(for app: AudioApp, using proxy: ScrollViewProxy) {
+        let oldRows = rows
+        let focus = focusedControl
+        model.togglePinned(app)
+        let remaining = model.apps
+        guard !remaining.contains(where: { $0.id == app.id }),
+              let index = oldRows.firstIndex(where: { $0.id == app.id }) else { return }
+
+        let controllableIDs = Set(remaining.filter(\.controllable).map(\.id))
+        let next = oldRows[(index + 1)...].first { controllableIDs.contains($0.id) }
+        let previous = oldRows[..<index].last { controllableIDs.contains($0.id) }
+        let replacement = next ?? previous ?? remaining.first(where: \.controllable)
+        if selectedAppID == app.id { selectedAppID = replacement?.id }
+        // A pointer or context menu action should not move an unrelated keyboard focus.
+        guard case let .row(id, _) = focus, id == app.id else { return }
+        if let replacement {
+            proxy.scrollTo(replacement.id)
+            focusedControl = .row(replacement.id, .pin)
+        } else {
+            focusedControl = .actions
         }
     }
 
@@ -117,8 +203,9 @@ import AppKit
             selectedAppID = apps[next].id
         case .leftArrow, .rightArrow:
             guard app.controllable else { return .ignored }
-            // A held key should never adjust a different app after the chosen row disappears.
-            guard press.phase != .repeat || selectedAppID == app.id else { return .handled }
+            // The selected row can change without a new key-down.
+            guard volumeKeySequence.accepts(appID: app.id, key: press.key.character,
+                                            isRepeat: press.phase == .repeat) else { return .handled }
             selectedAppID = app.id
             let offset = press.key == .leftArrow ? -1.0 : 1.0
             let current = model.preference(app).volume
@@ -134,8 +221,11 @@ import AppKit
 @MainActor struct AppRow: View {
     @ObservedObject var model: MixerModel
     let app: AudioApp
-    var keyboardSelected = false
-    var onEditingVolume: (Bool) -> Void = { _ in }
+    let compact: Bool
+    let keyboardSelected: Bool
+    let focusedControl: FocusState<MixerPanelFocus?>.Binding
+    let onTogglePin: () -> Void
+    let onEditingVolume: (Bool) -> Void
 
     private var preference: Preference { model.preference(app) }
 
@@ -144,7 +234,8 @@ import AppKit
         let percent = L10n.percent(preference.volume)
 
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
+            HStack(spacing: compact ? 5 : 7) {
+                pinButton
                 Group {
                     if let url = app.url {
                         Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
@@ -158,7 +249,7 @@ import AppKit
                 Text(app.name)
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
-                    .frame(width: 104, alignment: .leading)
+                    .frame(width: compact ? 68 : 104, alignment: .leading)
                     .help(app.name)
                     .accessibilityLabel(app.active ? L10n.text("%@, output active", app.name) : L10n.text("%@, idle", app.name))
 
@@ -166,6 +257,7 @@ import AppKit
                     model.edit(app) { $0.volume = value }
                 }), in: 0...100, step: 1, onEditingChanged: onEditingVolume)
                 .frame(width: 180)
+                .focused(focusedControl, equals: .row(app.id, .volume))
                 .opacity(preference.muted ? 0.4 : 1)
                 .accessibilityLabel(L10n.text("Volume for %@", app.name))
                 .accessibilityValue(preference.muted ? L10n.text("%@ when unmuted", percent) : percent)
@@ -176,21 +268,24 @@ import AppKit
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .frame(width: 48, alignment: .trailing)
+                    .frame(width: compact ? 42 : 48, alignment: .trailing)
                     .accessibilityHidden(true)
 
                 Button { model.edit(app) { $0.muted.toggle() } } label: {
                     Image(systemName: preference.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .frame(width: 20, height: 25)
+                        .font(.system(size: 11))
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .focused(focusedControl, equals: .row(app.id, .mute))
                 .disabled(!app.controllable)
                 .accessibilityLabel(preference.muted ? L10n.text("Unmute %@", app.name) : L10n.text("Mute %@", app.name))
                 .help(preference.muted ? L10n.text("Unmute and restore %@", percent) : L10n.text("Mute"))
 
                 outputMenu
             }
-            if let notice {
+            if let notice = model.inlineNotice(for: app) {
                 HStack(alignment: .top, spacing: 6) {
                     Text(notice)
                         .font(.caption2)
@@ -200,11 +295,14 @@ import AppKit
                         Button(L10n.text("Retry")) { model.retry() }
                             .font(.caption2)
                             .buttonStyle(.borderless)
+                            .focused(focusedControl, equals: .row(app.id, .retry))
                     }
                 }
-                .padding(.leading, 33)
+                .padding(.leading, compact ? 60 : 64)
             }
         }
+        // A wrapped notice must fit the controls' width and never shift their columns.
+        .frame(width: compact ? 482 : 558, alignment: .leading)
         .padding(.horizontal, 8)
         .padding(.vertical, 9)
         .background {
@@ -213,7 +311,7 @@ import AppKit
             }
         }
         .contextMenu {
-            Button(model.isPinned(app) ? L10n.text("Unpin App") : L10n.text("Pin App")) { model.togglePinned(app) }
+            Button(model.isPinned(app) ? L10n.text("Unpin App") : L10n.text("Pin App"), action: onTogglePin)
                 .disabled(!app.controllable)
             Divider()
             Button(L10n.text("Reset Volume")) { model.resetVolume(app) }
@@ -223,11 +321,32 @@ import AppKit
         }
     }
 
+    private var pinButton: some View {
+        let pinned = model.isPinned(app)
+        let title = pinned ? L10n.text("Unpin %@", app.name) : L10n.text("Pin %@", app.name)
+
+        return Button(action: onTogglePin) {
+            Image(systemName: pinned ? "pin.fill" : "pin")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(pinned ? Color.accentColor : .secondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .focused(focusedControl, equals: .row(app.id, .pin))
+        .disabled(!app.controllable)
+        .accessibilityLabel(title)
+        .accessibilityValue(pinned ? L10n.text("Pinned") : L10n.text("Not pinned"))
+        .help(title)
+    }
+
     private var outputMenu: some View {
         let output = outputLabel
-        let missing = preference.outputUID.map { uid in !model.devices.contains(where: { $0.uid == uid }) } ?? false
+        let missing = explicitOutputIsMissing(uid: preference.outputUID, devices: model.devices,
+                                              inventoryKnown: model.outputInventoryKnown)
+        let width: CGFloat = compact ? 86 : 108
         let accessibilityOutput = missing ? L10n.text("%@ · unavailable", output) : output
-        let status = model.statuses[app.id] ?? L10n.text("Checking…")
+        let status = model.statuses[app.id]?.message ?? L10n.text("Checking…")
         let explanation: String
         if !preference.customized {
             explanation = L10n.text("Output: %1$@\n%2$@", accessibilityOutput, status)
@@ -259,19 +378,31 @@ import AppKit
                 .disabled(device.hasPhysicalInput)
                 .help(device.hasPhysicalInput ? L10n.text("Outputs with physical input streams are unsupported until tap stream identity is verified") : device.name)
             }
-            if let uid = preference.outputUID, !model.devices.contains(where: { $0.uid == uid }) {
+            if missing {
                 Text(L10n.text("%@ · unavailable", output))
             }
         } label: {
-            HStack(spacing: 4) {
-                if missing { Image(systemName: "exclamationmark.circle").accessibilityHidden(true) }
-                Text(output).lineLimit(1).truncationMode(.tail)
-            }
-            .font(.system(size: 12))
-            .frame(maxWidth: 96, alignment: .leading)
+            Text(shortOutputTitle(missing ? L10n.text("Offline") : output, width: width - 29))
+                .lineLimit(1)
+                .font(.system(size: 11))
+                .foregroundStyle(missing ? Color.secondary : Color.primary)
+                .padding(.trailing, 17)
+                .frame(width: width, height: 26, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
-        .frame(width: 118, alignment: .leading)
+        .controlSize(.small)
+        .menuIndicator(.hidden)
+        .focused(focusedControl, equals: .row(app.id, .output))
+        .frame(width: width, height: 26, alignment: .leading)
+        .contentShape(Rectangle())
+        .overlay(alignment: .trailing) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8, weight: .semibold))
+                .padding(.trailing, 5)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .disabled(!app.controllable)
         .accessibilityLabel(L10n.text("Output for %@", app.name))
         .accessibilityValue(explanation)
@@ -289,10 +420,35 @@ import AppKit
         return model.devices.first(where: { $0.id == model.defaultID })?.name ?? L10n.text("Follow System")
     }
 
-    private var notice: String? {
-        if !app.controllable { return model.statuses[app.id] }
-        guard preference.customized, !model.activeRouteIDs.contains(app.id) else { return nil }
-        return model.statuses[app.id] ?? L10n.text("Checking…")
+    private func shortOutputTitle(_ name: String, width: CGFloat) -> String {
+        // The macOS menu renderer can size its title independently of the label frame.
+        let font = [NSAttributedString.Key.font: NSFont.systemFont(ofSize: 11)]
+        guard (name as NSString).size(withAttributes: font).width > width else { return name }
+        var prefix = ""
+        for character in name {
+            let candidate = prefix + String(character)
+            if ((candidate + "…") as NSString).size(withAttributes: font).width > width { break }
+            prefix = candidate
+        }
+        return prefix.trimmingCharacters(in: .whitespaces) + "…"
+    }
+}
+
+private func explicitOutputIsMissing(uid: String?, devices: [OutputDevice], inventoryKnown: Bool) -> Bool {
+    guard let uid, inventoryKnown else { return false }
+    return !devices.contains { $0.uid == uid }
+}
+
+private extension MixerModel {
+    func inlineNotice(for app: AudioApp) -> String? {
+        let status = statuses[app.id]
+        if !app.controllable { return status?.message }
+        let saved = preference(app)
+        guard saved.customized, !activeRouteIDs.contains(app.id) else { return nil }
+        if !app.active && status?.display == .waitingForApp { return nil }
+        if status?.display == .missingOutputHeld
+            && explicitOutputIsMissing(uid: saved.outputUID, devices: devices, inventoryKnown: outputInventoryKnown) { return nil }
+        return status?.message ?? L10n.text("Checking…")
     }
 }
 
@@ -367,6 +523,19 @@ func runSelfTests()->Int {
     p.outputUID=nil
     guard decideRoute(p,devices:devices,defaultID:12) == .follow(12) else { return 6 }
     do { let data=try JSONEncoder().encode(p); guard try JSONDecoder().decode(Preference.self,from:data)==p else { return 7 } } catch { return 8 }
+    var keys = MixerVolumeKeySequence()
+    guard keys.accepts(appID: "old", key: "R", isRepeat: false),
+          keys.accepts(appID: "old", key: "R", isRepeat: true),
+          !keys.accepts(appID: "neighbor", key: "R", isRepeat: true),
+          !keys.accepts(appID: "old", key: "L", isRepeat: true),
+          keys.accepts(appID: "neighbor", key: "R", isRepeat: false) else { return 9 }
+    keys.reset()
+    guard !keys.accepts(appID: "neighbor", key: "R", isRepeat: true) else { return 10 }
+    guard explicitOutputIsMissing(uid: "headphones", devices: [], inventoryKnown: true),
+          !explicitOutputIsMissing(uid: "headphones", devices: [], inventoryKnown: false),
+          !explicitOutputIsMissing(uid: "headphones", devices: devices, inventoryKnown: true),
+          !explicitOutputIsMissing(uid: nil, devices: [], inventoryKnown: true) else { return 11 }
+    print("PANEL PASS: repeat target stays tied to key-down; known-empty and unknown inventories differ")
     print("MODEL PASS: follow system, explicit UID, disconnected wait (no speaker fallback), mute restoration, Codable roundtrip")
     return 0
 }

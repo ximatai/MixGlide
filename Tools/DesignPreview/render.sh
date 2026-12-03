@@ -9,6 +9,44 @@ trap 'rm -rf "$scratch"' EXIT
 host="$scratch/DesignPreview.app/Contents"
 mkdir -p "$host/MacOS" "$host/Resources"
 
+cat > "$host/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.appmixer.design-preview</string>
+<key>CFBundleExecutable</key><string>DesignPreview</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>LSUIElement</key><true/>
+</dict></plist>
+PLIST
+
+if [[ "${1:-}" == --production ]]; then
+  python3 - "$scratch/ProductionPanel.swift" <<'EXTRACT'
+from pathlib import Path
+import sys
+
+source = Path("Sources/AppMixer.swift").read_text()
+panel, marker, _ = source.partition("@MainActor final class AppDelegate")
+assert marker, "Cannot locate the production panel boundary"
+Path(sys.argv[1]).write_text(panel)
+EXTRACT
+  xcrun xcstringstool compile Resources/Localizable.xcstrings --output-directory "$host/Resources"
+  preview="$host/MacOS/DesignPreview"
+  xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
+    Sources/Localization.swift Sources/RouteNotice.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
+  "$preview" production-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+  "$preview" production-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
+  board="$out/AppMixer-0.1.5-生产面板离屏预览.png"
+  "$preview" compose "$board" "$scratch/light.png" "$scratch/dark.png"
+  printf '%s\n' "$board"
+  exit 0
+fi
+if (( $# != 0 )); then
+  printf 'Usage: %s [--production]\n' "$0" >&2
+  exit 2
+fi
+
 git show 09b588c:Sources/AppMixer.swift > "$scratch/BaselineAppMixer.swift"
 git show 09b588c:Resources/Localizable.xcstrings > "$scratch/BaselineLocalizable.xcstrings"
 python3 - "$scratch" <<'PY'
@@ -156,17 +194,6 @@ for key, english, chinese in [
 (scratch / "Localizable.xcstrings").write_text(json.dumps(catalog, ensure_ascii=False))
 PY
 
-cat > "$host/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.appmixer.design-preview</string>
-<key>CFBundleExecutable</key><string>DesignPreview</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleDevelopmentRegion</key><string>en</string>
-<key>LSUIElement</key><true/>
-</dict></plist>
-PLIST
 
 xcrun xcstringstool compile "$scratch/Localizable.xcstrings" --output-directory "$host/Resources"
 xcrun swiftc -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/PriorPanel.swift" "$scratch/LeadingPinPanel.swift" \

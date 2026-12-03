@@ -1481,6 +1481,114 @@
           }
         }
       }
+    },
+    "AppMixer Actions": {
+      "comment": "Accessibility label and tooltip of the header's native action menu.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AppMixer Actions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AppMixer 操作"
+          }
+        }
+      }
+    },
+    "Offline": {
+      "comment": "Short menu label for an explicitly selected output that is no longer present.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未连接"
+          }
+        }
+      }
+    },
+    "Pin %@": {
+      "comment": "Pin-button action; %@ is the system-provided full application name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "固定 %@"
+          }
+        }
+      }
+    },
+    "Unpin %@": {
+      "comment": "Pin-button action; %@ is the system-provided full application name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpin %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消固定 %@"
+          }
+        }
+      }
+    },
+    "Pinned": {
+      "comment": "Accessibility value of an enabled pin.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinned"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已固定"
+          }
+        }
+      }
+    },
+    "Not pinned": {
+      "comment": "Accessibility value of an unselected pin.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not pinned"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未固定"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
