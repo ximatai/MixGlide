@@ -1,4 +1,4 @@
-# AppMixer 0.1.6 — local engineering preview
+# AppMixer 0.1.7 — local engineering preview
 
 独立实现的 Apple Silicon / macOS 26+ 菜单栏音频工具。原生 A / Compact 面板：每应用一行，行首固定按钮、图标与名称、180 pt 音量滑块、地区感知百分比、独立静音、单输出原生菜单。英语回退与简体中文随 macOS 应用语言选择，没有自造语言切换。
 
@@ -9,7 +9,7 @@
 下列路径均相对于项目根目录。
 
 - 源码：`Sources/`，可选本地测试音源：`Tools/ToneSource.swift`
-- 本地交付：`build/0.1.6/AppMixer.app`。手动从源码复建的默认产物为 `build/AppMixer.app`。
+- 本地交付：`build/0.1.7/AppMixer.app`。手动从源码复建的默认产物为 `build/AppMixer.app`。
 - 两个可选验收音源：`build/Tone A.app`（440 Hz）、`build/Tone B.app`（660 Hz）。点击“播放”才输出低振幅信号，均未自动播放。
 - 架构与复盘：`docs/ARCHITECTURE.md`
 - 实测、性能和人工验收：`docs/VALIDATION.md`
@@ -91,3 +91,9 @@ Build 2 adds current-request activation, explicit-source retention on route faul
 ## 0.1.6 声音去哪了
 
 已确认的行级问题在输出旁显示感叹号。打开可读原因与下一步，并可直接关闭。想换设备时继续用原输出菜单，AppMixer 不代选设备。设备名和「不可用」表示当前 AppMixer 清单里的可选状态。系统权限未知与用户在 AppMixer 内不启用分别说明。普通等待、切换和处理中不增加故障图标。实际焦点与音频测试仍见[阶段复核](docs/阶段复核.md)。
+
+## 0.1.7 精确音量与一步撤销
+
+点击百分比可在原处输入 0–100 整数。Return 提交，Esc、移开焦点或收起面板取消草稿。提交只改音量；已静音的 App 继续静音，原输出选择保留。
+
+在标题操作菜单选择「撤销调音或静音」。一次拖动、一次精确提交、一次静音切换各记一步。标题导航中，同一物理方向键从按下到释放的连续调音合为一步；原生滑块获得焦点时，每次由控件提交的键盘变化单独记步。恢复默认和重置音量沿用独立操作。撤销只保存本次 AppMixer 运行中的最后一步，只还原该步触及的字段。提高可听增益的撤销要求原输出选择仍一致。显式设备不可用，或音频处理开启且当前跟随系统时，该步保留并暂不可用。跟随系统时，默认设备可能在请求处理中改变。暂停处理后，只有输出条件通过检查才能撤销已保存值。

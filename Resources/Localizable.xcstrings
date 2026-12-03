@@ -1823,6 +1823,96 @@
           }
         }
       }
+    },
+    "Undo Volume or Mute Change": {
+      "comment": "Menu command that undoes one completed volume or mute adjustment.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo Volume or Mute Change"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销调音或静音"
+          }
+        }
+      }
+    },
+    "Edit volume for %@": {
+      "comment": "Accessible action on the percentage button; %@ is the app name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit volume for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑 %@ 的音量"
+          }
+        }
+      }
+    },
+    "Volume percentage for %@": {
+      "comment": "Accessible name of the inline volume editor. %@ is the app name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volume percentage for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 的音量百分比"
+          }
+        }
+      }
+    },
+    "Enter a whole number from 0 to 100.": {
+      "comment": "Validation feedback while the inline volume editor retains the draft.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a whole number from 0 to 100."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入 0 到 100 之间的整数。"
+          }
+        }
+      }
+    },
+    "Enter a whole number from 0 to 100, then press Return to apply or Escape to cancel.": {
+      "comment": "Help and accessibility hint for the native inline volume field.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a whole number from 0 to 100, then press Return to apply or Escape to cancel."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入 0 到 100 之间的整数，按回车应用，或按 Esc 取消。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

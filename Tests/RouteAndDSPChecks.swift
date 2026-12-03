@@ -13,6 +13,9 @@ private func require(_ condition: @autoclosure () -> Bool, _ description: String
 enum RouteAndDSPChecks {
     static func main() throws {
         try checkIssuePresentation()
+        try checkVolumePercentInput()
+        try checkAudioChangeHistory()
+        try checkUndoOutputSafety()
         try checkExplicitOutput()
         try checkSupersededPreparation()
         try checkExplicitTapRetention()
@@ -35,6 +38,185 @@ enum RouteAndDSPChecks {
 
     private static let speaker = OutputDevice(id: 10, uid: "speaker", name: "Built-in Output")
     private static let headset = OutputDevice(id: 20, uid: "headset", name: "Headphones")
+
+    private static func checkVolumePercentInput() throws {
+        let english = Locale(identifier: "en_US")
+        let chinese = Locale(identifier: "zh_Hans_CN")
+        let arabic = Locale(identifier: "ar_EG")
+        let french = Locale(identifier: "fr_FR")
+        let accepted: [(String, Locale, Int)] = [
+            ("0", english, 0), ("100%", english, 100), ("０９", chinese, 9), ("５０％", chinese, 50),
+            (" % 62 ", english, 62), ("٥٨٪", arabic, 58), ("६३", english, 63),
+            ("9８", chinese, 98), ("42\u{202F}%", french, 42), ("\u{1D7DC}", english, 4)
+        ]
+        for (text, locale, expected) in accepted {
+            try require(parseVolumePercent(text, locale: locale) == expected, "Expected a decimal percentage from \(text).")
+        }
+
+        let rejected = [
+            "", " ", "%", "101", "1000000000000000000000000", "-12", "−12", "+15", "12.0", "12,0",
+            "1,000", "1 00", "1\u{202F}00", "1e2", "0x22", "50%%", "%50٪", "50‰",
+            "prefix 30", "2\n0", "50%\nvideo", "²", "Ⅳ", "½", "4️⃣", "4\u{200B}2"
+        ]
+        for text in rejected {
+            try require(parseVolumePercent(text, locale: english) == nil, "Invalid input must not parse: \(text).")
+        }
+        print("PASS: strict localized percentage parsing and invalid pasted input")
+    }
+
+    private static func checkAudioChangeHistory() throws {
+        let a = AudioApp(id: "test.volume.a", name: "A", url: nil, processes: [], active: false, sourceDevices: [])
+        let b = AudioApp(id: "test.volume.b", name: "B", url: nil, processes: [], active: false, sourceDevices: [])
+        let start = Preference(volume: 60, name: a.name)
+        let destination = AudioUndoDestination(preference: start, inventoryIsCurrent: true, devices: [speaker], defaultID: speaker.id)
+        var history = AudioChangeHistory()
+        history.recordMute(for: b, before: false, destination: destination)
+        let previous = history.entry
+        let token = history.beginVolumeGesture(for: a, volume: start.volume, destination: destination)
+        try require(!history.recordVolume(for: a, before: 60, after: 60, destination: destination, gesture: token)
+                    && history.entry == previous, "A no-op before a gesture preserves the previous action.")
+        try require(history.recordVolume(for: a, before: 60, after: 70, destination: destination, gesture: token),
+                    "First volume change is accepted.")
+        try require(history.recordVolume(for: a, before: 70, after: 85, destination: destination, gesture: token)
+                    && history.entry?.change == .volume(before: 60, after: 85), "A gesture keeps its original value.")
+        try require(!history.recordVolume(for: b, before: 50, after: 77, destination: destination, gesture: token)
+                    && history.entry?.appID == a.id, "A token cannot write another application.")
+        try require(history.recordVolume(for: a, before: 85, after: 60, destination: destination, gesture: token)
+                    && history.entry == previous, "Returning a gesture to its initial value restores prior undo.")
+        history.endVolumeGesture(token)
+        try require(!history.recordVolume(for: a, before: 60, after: 75, destination: destination, gesture: token),
+                    "A completed gesture's late update cannot become a standalone action.")
+
+        let held = history.beginVolumeGesture(for: a, volume: 60, destination: destination)
+        try require(history.recordVolume(for: a, before: 60, after: 65, destination: destination, gesture: held),
+                    "A subsequent gesture starts independently.")
+        try require(history.recordVolume(for: b, before: 100, after: 99, destination: destination, gesture: nil)
+                    && history.entry?.appID == b.id, "A discrete step replaces the preceding action.")
+        try require(!history.recordVolume(for: a, before: 65, after: 70, destination: destination, gesture: held),
+                    "A stale held key cannot overwrite a newer action on another app.")
+        let newer = history.beginVolumeGesture(for: a, volume: 65, destination: destination)
+        history.endVolumeGesture(held)
+        try require(history.recordVolume(for: a, before: 65, after: 70, destination: destination, gesture: newer),
+                    "Ending an older sequence must not close the new sequence.")
+
+        let saved = Preference(volume: 70, name: a.name)
+        var edited = saved
+        edited.outputUID = headset.uid
+        edited.outputName = headset.name
+        history.invalidateEdit(for: a.id, before: saved, after: edited)
+        try require(history.entry?.change == .volume(before: 65, after: 70),
+                    "Changing route is not an undo step and keeps the recorded field.")
+        try require(!history.recordVolume(for: a, before: 70, after: 80, destination: destination, gesture: newer),
+                    "Changing the target ends an in-progress gesture.")
+        edited.muted = true
+        history.invalidateEdit(for: a.id, before: saved, after: edited)
+        try require(history.entry?.appID == a.id, "Changing an unrecorded field must not erase volume undo.")
+        let beforeReset = edited
+        edited.resetVolume()
+        history.invalidateEdit(for: a.id, before: beforeReset, after: edited)
+        try require(history.entry == nil, "A reset of the recorded field invalidates history without adding a new step.")
+        print("PASS: single-step gesture history, net no-op, separate apps and stale token rejection")
+    }
+
+    private static func checkUndoOutputSafety() throws {
+        let app = AudioApp(id: "test.volume", name: "Test Source", url: nil, processes: [81], active: true,
+                           sourceDevices: [speaker.id])
+        let devices = [speaker, headset]
+        let follow = Preference(volume: 50, name: app.name)
+
+        func output(_ preference: Preference, devices listed: [OutputDevice] = devices, defaultID: AudioObjectID = speaker.id,
+                    current: Bool = true, known: Bool? = nil, enabled: Bool = false, online: Bool = true) -> AudioUndoOutputContext {
+            AudioUndoOutputContext(preference: preference, inventoryIsKnown: known ?? current,
+                                   inventoryIsCurrent: current, devices: listed,
+                                   defaultID: defaultID, processingEnabled: enabled, sourceOnline: online)
+        }
+
+        func volumeUndo(from oldVolume: Double, to newVolume: Double, original: AudioUndoOutputContext) -> AudioUndoEntry {
+            AudioUndoEntry(appID: app.id, appName: app.name, change: .volume(before: oldVolume, after: newVolume),
+                           destination: original.destination)
+        }
+
+        let raise = volumeUndo(from: 75, to: 50, original: output(follow))
+        try require(raise.restoredPreference(follow, output: output(follow))?.volume == 75,
+                    "A confirmed unchanged default can restore gain.")
+        try require(raise.restoredPreference(follow, output: output(follow, defaultID: headset.id)) == nil,
+                    "A confirmed default change blocks restoring gain.")
+        try require(raise.restoredPreference(follow, output: output(follow, current: false)) == nil,
+                    "An unapplied routing revision or unknown inventory cannot confirm the current default.")
+        try require(raise.restoredPreference(follow, output: output(follow, current: false, enabled: true, online: false)) == nil,
+                    "Unknown default stays blocked when processing is on even for an offline application.")
+        try require(raise.restoredPreference(follow, output: output(follow, current: false, enabled: false)) == nil,
+                    "Unknown default stays blocked for a live app even when processing is off.")
+        try require(raise.restoredPreference(follow, output: output(follow, current: false, enabled: false, online: false))?.volume == 75,
+                    "No live source and processing off can save a following-system adjustment with unknown inventory.")
+        try require(raise.restoredPreference(follow, output: output(follow, defaultID: headset.id, enabled: false, online: false)) == nil,
+                    "Known default changes remain blocked even offline.")
+        try require(raise.restoredPreference(follow, output: output(follow, defaultID: headset.id, current: false,
+                                                                   known: true, online: false)) == nil,
+                    "A pending preference revision must not erase an already observed default change.")
+        let unknownOriginal = volumeUndo(from: 75, to: 50, original: output(follow, current: false))
+        try require(unknownOriginal.restoredPreference(follow, output: output(follow)) == nil,
+                    "A live gain increase cannot compare against an unknown original default.")
+
+        let release = volumeUndo(from: 100, to: 50, original: output(follow))
+        try require(raise.restoredPreference(follow, output: output(follow, enabled: true)) == nil,
+                    "While processing, even a confirmed unchanged default can race the next audio-owner request.")
+        try require(raise.restoredPreference(follow, output: output(follow, enabled: true, online: false)) == nil,
+                    "A following-system gain increase is unavailable during processing even if the source is offline.")
+        try require(release.restoredPreference(follow, output: output(follow, enabled: true)) == nil,
+                    "Undo must not release a live tap and restore full native gain while following the system.")
+        try require(release.restoredPreference(follow, output: output(follow))?.customized == false,
+                    "After pausing processing, an unchanged default permits saving the original full volume.")
+
+        var mutedFollow = follow
+        mutedFollow.muted = true
+        let undoUnmute = AudioUndoEntry(appID: app.id, appName: app.name, change: .mute(before: true, after: false),
+                                        destination: output(follow).destination)
+        try require(undoUnmute.restoredPreference(follow, output: output(follow, current: false, enabled: true)) == mutedFollow,
+                    "Undo can restore mute during processing without confirming the output.")
+
+        var explicit = follow
+        explicit.outputUID = headset.uid
+        explicit.outputName = "Remembered Headphones"
+        let explicitRaise = volumeUndo(from: 100, to: 50, original: output(explicit))
+        let restored = explicitRaise.restoredPreference(explicit, output: output(explicit, defaultID: speaker.id, enabled: true))
+        try require(restored?.volume == 100 && restored?.outputUID == headset.uid && restored?.outputName == explicit.outputName,
+                    "Undo keeps the explicit destination and its label, regardless of the system default.")
+        try require(explicitRaise.restoredPreference(explicit, output: output(explicit, devices: [speaker])) == nil,
+                    "A missing explicit device never permits a gain increase.")
+        try require(explicitRaise.restoredPreference(explicit, output: output(explicit, current: false, enabled: false, online: false)) == nil,
+                    "An explicit target still requires confirmation with processing off and the app offline.")
+        let duplex = OutputDevice(id: headset.id, uid: headset.uid, name: headset.name, hasPhysicalInput: true)
+        try require(raise.restoredPreference(follow, output: output(follow, devices: [speaker, duplex],
+                                                                   defaultID: duplex.id, online: false)) == nil,
+                    "A known system default change still blocks undo when the new default is unsupported.")
+        try require(explicitRaise.restoredPreference(explicit, output: output(explicit, devices: [speaker, duplex])) == nil,
+                    "A visible but unsupported explicit device cannot confirm the destination.")
+        try require(raise.restoredPreference(explicit, output: output(explicit)) == nil,
+                    "A gain increase cannot move to a newly selected output.")
+
+        var muted = explicit
+        muted.muted = true
+        let muteUndo = AudioUndoEntry(appID: app.id, appName: app.name, change: .mute(before: false, after: true),
+                                      destination: output(explicit).destination)
+        var volumeChangedWhileMuted = muted
+        volumeChangedWhileMuted.volume = 61
+        let unmuted = muteUndo.restoredPreference(volumeChangedWhileMuted, output: output(volumeChangedWhileMuted))
+        try require(unmuted?.muted == false && unmuted?.volume == 61 && unmuted?.outputUID == headset.uid,
+                    "Undo mute restores only mute even after a separate volume edit.")
+        try require(muteUndo.restoredPreference(muted, output: output(muted, devices: [speaker])) == nil,
+                    "Undo unmute cannot increase gain when the explicit target is missing.")
+        try require(explicitRaise.restoredPreference(muted, output: output(muted, current: false))?.muted == true,
+                    "Restoring volume under mute cannot increase audible gain and leaves mute set.")
+        let lower = volumeUndo(from: 25, to: 50, original: output(follow))
+        try require(lower.restoredPreference(explicit, output: output(explicit, current: false, enabled: true))?.volume == 25,
+                    "Reducing saved gain is safe even when the output changed and its inventory is unknown.")
+        var movedVolume = explicit
+        movedVolume.volume = 49
+        try require(explicitRaise.restoredPreference(movedVolume, output: output(movedVolume)) == nil,
+                    "Undo must not overwrite a field that no longer matches its recorded after value.")
+        print("PASS: route-aware undo protects known, missing, pending, and native output transitions")
+    }
 
     private static func checkIssuePresentation() throws {
         let failure = RouteNotice("No frames after recovery", display: .failure(revision: 8, selectedOutputUID: "headset", evidence: .confirmedRoute))

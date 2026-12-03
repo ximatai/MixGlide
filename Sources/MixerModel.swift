@@ -34,6 +34,7 @@ import UniformTypeIdentifiers
     private var discoveredApps: [AudioApp] = []
     private var consent: AppMixerConsent = .notAsked
     private var appPicker: NSOpenPanel?
+    @Published private var audioChangeHistory = AudioChangeHistory()
     init() {
         if let data=UserDefaults.standard.data(forKey:key), let saved=try? JSONDecoder().decode([String:Preference].self,from:data) {
             preferences = restoredRoutingPreferences(saved)
@@ -92,15 +93,96 @@ import UniformTypeIdentifiers
                                          || globalError != nil || permissionNotice != nil)
     }
 
-    func edit(_ app:AudioApp, promptForConsent: Bool = true, _ change:(inout Preference)->Void) {
+    func beginVolumeGesture(for app: AudioApp) -> UUID? {
+        guard !closed, app.controllable else { return nil }
+        let current = preference(app)
+        return audioChangeHistory.beginVolumeGesture(for: app, volume: current.volume,
+                                                     destination: undoDestination(for: current))
+    }
+
+    func endVolumeGesture(_ gesture: UUID) {
+        var history = audioChangeHistory
+        history.endVolumeGesture(gesture)
+        if history != audioChangeHistory { audioChangeHistory = history }
+    }
+
+    func setVolume(for app: AudioApp, to value: Double, gesture: UUID? = nil) {
+        guard !closed, app.controllable, value.isFinite, (0...100).contains(value) else { return }
+        let current = preference(app)
+        var history = audioChangeHistory
+        guard history.recordVolume(for: app, before: current.volume, after: value,
+                                   destination: undoDestination(for: current), gesture: gesture) else { return }
+        audioChangeHistory = history
+        edit(app, promptForConsent: true, preserveAudioHistory: true) { $0.volume = value }
+    }
+
+    func toggleMute(for app: AudioApp) {
+        guard !closed, app.controllable else { return }
+        let current = preference(app)
+        audioChangeHistory.recordMute(for: app, before: current.muted, destination: undoDestination(for: current))
+        edit(app, promptForConsent: true, preserveAudioHistory: true) { $0.muted.toggle() }
+    }
+
+    var canUndoAudioChange: Bool { audioUndoCandidate() != nil }
+
+    func undoAudioChange() {
+        guard let (app, restored, change) = audioUndoCandidate() else { return }
+        audioChangeHistory.clear()
+        edit(app, promptForConsent: false, preserveAudioHistory: true) {
+            switch change {
+            case .volume: $0.volume = restored.volume
+            case .mute: $0.muted = restored.muted
+            }
+        }
+    }
+
+    private var undoInventoryIsKnown: Bool {
+        outputInventoryKnown && !controllerSleeping && globalError == nil
+    }
+
+    private func undoDestination(for preference: Preference) -> AudioUndoDestination {
+        // Record the last verified device even if a prior gain edit is still pending.
+        // Performing a gain increase is stricter and requires the current revision.
+        AudioUndoDestination(preference: preference, inventoryIsCurrent: undoInventoryIsKnown,
+                             devices: devices, defaultID: defaultID)
+    }
+
+    private func audioUndoCandidate() -> (AudioApp, Preference, AudioUndoEntry.Change)? {
+        guard !closed, !needsConsent, let entry = audioChangeHistory.entry else { return nil }
+        let sourceOnline = discoveredApps.contains { $0.id == entry.appID && !$0.processes.isEmpty }
+        // Only use saved identity here. Undo must not promote a display name or path
+        // from an old row into the routing preferences.
+        let app = AudioApp(id: entry.appID, name: preferences[entry.appID]?.name ?? entry.appName,
+                           url: nil, processes: [], active: false, sourceDevices: [])
+        let current = preference(app)
+        let output = AudioUndoOutputContext(preference: current, inventoryIsKnown: undoInventoryIsKnown,
+                                            inventoryIsCurrent: appliedRevision == revision,
+                                            devices: devices, defaultID: defaultID, processingEnabled: enabled,
+                                            sourceOnline: sourceOnline)
+        guard let restored = entry.restoredPreference(current, output: output) else { return nil }
+        return (app, restored, entry.change)
+    }
+
+    func edit(_ app: AudioApp, promptForConsent: Bool = true, _ change: (inout Preference) -> Void) {
+        edit(app, promptForConsent: promptForConsent, preserveAudioHistory: false, change)
+    }
+
+    private func edit(_ app: AudioApp, promptForConsent: Bool, preserveAudioHistory: Bool,
+                      _ change: (inout Preference) -> Void) {
         guard !closed,app.controllable else { return }
-        var p = preference(app)
-        let previousOutput = p.outputUID
+        let previous = preference(app)
+        var p = previous
         change(&p)
         p.name = app.name
         if !isPinned(app) { p.appPath = app.url?.path ?? p.appPath }
+        guard p != previous else { return }
+        if !preserveAudioHistory {
+            var history = audioChangeHistory
+            history.invalidateEdit(for: app.id, before: previous, after: p)
+            if history != audioChangeHistory { audioChangeHistory = history }
+        }
         if p.customized { preferences[app.id]=p } else { preferences.removeValue(forKey:app.id) }
-        if previousOutput != p.outputUID {
+        if previous.outputUID != p.outputUID {
             activeRouteIDs.remove(app.id)
             if statuses[app.id]?.display != .safetyDetail {
                 statuses[app.id] = .init(L10n.text("Switching output · playback is not verified"), display: .transition)

@@ -119,6 +119,15 @@ struct Preference {
     func edit(_ app: AudioApp, _ change: (inout Preference) -> Void) {}
     func reset(_ app: AudioApp) {}
     func resetVolume(_ app: AudioApp) {}
+    #if PRODUCTION_PANEL
+    let canUndoAudioChange = false
+
+    func beginVolumeGesture(for app: AudioApp) -> UUID? { nil }
+    func endVolumeGesture(_ gesture: UUID) {}
+    func setVolume(for app: AudioApp, to value: Double, gesture: UUID? = nil) {}
+    func toggleMute(for app: AudioApp) {}
+    func undoAudioChange() {}
+    #endif
     func togglePinned(_ app: AudioApp) {
         if pinnedAppIDs.remove(app.id) == nil {
             pinnedAppIDs.insert(app.id)
@@ -209,7 +218,8 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         let dark = args[1].hasSuffix("-dark")
         let width: CGFloat = dark ? 520 : 680
         #if PRODUCTION_PANEL
-        let panel = MixerPanel(model: model, panelWidth: width)
+        let draft = dark ? MixerVolumeDraft(appID: "safari", openingFocus: nil, text: "37") : nil
+        let panel = MixerPanel(previewModel: model, width: width, draft: draft)
         #else
         let panel = args[1].hasPrefix("prior-") ? AnyView(ProposedMixerPanel(model: model, proposedWidth: width))
             : AnyView(LeadingPinMixerPanel(model: model, proposedWidth: width))
@@ -236,7 +246,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             }
             #if PRODUCTION_PANEL
             card("\(previewVersion) · 生产面板", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: true)
-            card("\(previewVersion) · 生产面板", detail: "English · 深色 · 520 pt", image: images[1], headline: true)
+            card("\(previewVersion) · 生产面板", detail: "English · 深色 · 520 pt · 未提交草稿", image: images[1], headline: true)
             #else
             card("上一轮 · 名称列图钉状态", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: false)
             card("已确认 · 行首图钉按钮", detail: "简体中文 · 浅色 · 680 pt", image: images[1], headline: true)

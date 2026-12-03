@@ -1,8 +1,9 @@
 import SwiftUI
+import Accessibility
 import AppKit
 
 enum MixerRowControl: Hashable {
-    case pin, volume, mute, output, issue, retry
+    case pin, volume, volumeValue, volumeField, mute, output, issue, retry
 }
 
 enum MixerPanelFocus: Hashable {
@@ -19,7 +20,16 @@ struct MixerVolumeKeySequence {
         return true
     }
 
+    func owns(key: Character) -> Bool { target?.key == key }
+    func owns(appID: AudioApp.ID?) -> Bool { target?.appID == appID }
     mutating func reset() { target = nil }
+}
+
+struct MixerVolumeDraft {
+    let appID: AudioApp.ID
+    let openingFocus: MixerPanelFocus?
+    var text: String
+    var invalid = false
 }
 
 @MainActor struct MixerPanel: View {
@@ -28,6 +38,8 @@ struct MixerVolumeKeySequence {
     @State private var dragRows: [AudioApp]?
     @State private var selectedAppID: AudioApp.ID?
     @State private var volumeKeySequence = MixerVolumeKeySequence()
+    @State private var arrowVolumeGesture: UUID?
+    @State private var volumeDraft: MixerVolumeDraft?
     @State private var focusedIssueRowID: AudioApp.ID?
     @FocusState private var focusedControl: MixerPanelFocus?
 
@@ -40,6 +52,12 @@ struct MixerVolumeKeySequence {
             panelContent(compact: panelWidth < 560, proxy: proxy)
                 .frame(width: panelWidth)
             .onChange(of: rows.map(\.id)) { _, ids in
+                if let draft = volumeDraft, !ids.contains(draft.appID) {
+                    volumeDraft = nil
+                    if !model.needsConsent, focusedControl == .row(draft.appID, .volumeField) {
+                        focusedControl = .actions
+                    }
+                }
                 if let id = focusedIssueRowID, !ids.contains(id) {
                     focusedIssueRowID = nil
                     if !model.needsConsent, focusedControl == nil || focusedControl == .row(id, .issue) {
@@ -48,8 +66,12 @@ struct MixerVolumeKeySequence {
                 }
                 scrollToFocusedRow(using: proxy)
             }
-            .onChange(of: focusedControl) { _, focus in
-                if focus != .navigation { volumeKeySequence.reset() }
+            .onChange(of: focusedControl) { oldFocus, focus in
+                if focus != .navigation { finishArrowVolumeGesture() }
+                if let draft = volumeDraft {
+                    let field: MixerPanelFocus = .row(draft.appID, .volumeField)
+                    if oldFocus == field, focus != field { volumeDraft = nil }
+                }
                 if case let .row(id, _) = focus { selectedAppID = id }
                 if case let .row(id, .issue) = focus {
                     focusedIssueRowID = id
@@ -58,16 +80,22 @@ struct MixerVolumeKeySequence {
                 }
                 scrollToFocusedRow(using: proxy)
             }
-            .onChange(of: selectedRow?.id) { _, _ in
+            .onChange(of: selectedRow?.id) { _, id in
+                if arrowVolumeGesture != nil, !volumeKeySequence.owns(appID: id) { finishArrowVolumeGesture() }
                 if rowNavigationFocused { scrollToFocusedRow(using: proxy) }
+            }
+            .onChange(of: volumeDraft?.invalid) { _, invalid in
+                if invalid == true, let id = volumeDraft?.appID { proxy.scrollTo(id, anchor: .bottom) }
             }
         }
         .defaultFocus($focusedControl, .navigation)
         .onDisappear {
-            dragRows = nil
             selectedAppID = nil
             focusedIssueRowID = nil
-            volumeKeySequence.reset()
+            cancelVolumeInput()
+        }
+        .onChange(of: model.needsConsent) { _, presenting in
+            if presenting { cancelVolumeInput() }
         }
         .alert(L10n.text("Let AppMixer process the audio of the apps you choose?"), isPresented: $model.needsConsent) {
             Button(L10n.text("Start processing")) {
@@ -76,6 +104,11 @@ struct MixerVolumeKeySequence {
             Button(L10n.text("Don't Enable"), role: .cancel) { model.deferConsent() }
         } message: {
             Text(L10n.text("macOS will ask for permission to record system audio. AppMixer adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow AppMixer in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."))
+        }
+        .background {
+            MixerWindowDeactivationObserver(onDeactivate: cancelVolumeInput)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .background {
             Button(L10n.text("Quit AppMixer")) { NSApplication.shared.terminate(nil) }
@@ -88,6 +121,7 @@ struct MixerVolumeKeySequence {
     private func panelContent(compact: Bool, proxy: ScrollViewProxy) -> some View {
         let keyboardSelection = rowNavigationFocused ? selectedRow?.id : nil
         let notices = rows.compactMap { model.inlineNotice(for: $0) }
+        let validationHeight = volumeDraft?.invalid == true ? 20 : 0
 
         return VStack(alignment: .leading, spacing: 8) {
             header
@@ -110,8 +144,12 @@ struct MixerVolumeKeySequence {
                         ForEach(rows) { app in
                             AppRow(model: model, app: app, compact: compact,
                                    keyboardSelected: keyboardSelection == app.id, focusedControl: $focusedControl,
+                                   volumeDraft: $volumeDraft, dragRowsFrozen: dragRows != nil,
                                    onTogglePin: { togglePin(for: app, using: proxy) },
-                                   onEditingVolume: { dragRows = $0 ? model.apps : nil })
+                                   onEditingVolume: { editing in
+                                       if editing { finishArrowVolumeGesture() }
+                                       dragRows = editing ? model.apps : nil
+                                   })
                                 .id(app.id)
                             if app.id != rows.last?.id {
                                 Divider().padding(.leading, 42)
@@ -119,7 +157,7 @@ struct MixerVolumeKeySequence {
                         }
                     }
                 }
-                .frame(height: min(420, CGFloat(rows.count * 47 + notices.count * 52)))
+                .frame(height: min(420, CGFloat(rows.count * 47 + notices.count * 52 + validationHeight)))
             }
         }
         .padding(10)
@@ -143,7 +181,7 @@ struct MixerVolumeKeySequence {
                 .focused($focusedControl, equals: .navigation)
                 .focusEffectDisabled(!rows.isEmpty)
                 .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .escape],
-                            phases: [.down, .repeat], action: handleNavigationKey)
+                            phases: [.down, .repeat, .up], action: handleNavigationKey)
                 .accessibilityValue(rowNavigationFocused ? selectedRow?.name ?? "" : "")
                 .accessibilityHint(L10n.text("Use the up and down arrows to select an app, and the left and right arrows to change its volume."))
                 .contextMenu { headerActions }
@@ -174,6 +212,11 @@ struct MixerVolumeKeySequence {
                 model.needsConsent = true
             }
         }
+        Button(L10n.text("Undo Volume or Mute Change")) {
+            volumeDraft = nil
+            model.undoAudioChange()
+        }
+        .disabled(!model.canUndoAudioChange)
         Button(L10n.text("Retry")) { model.retry() }
         Button(L10n.text("Copy Diagnostics")) { model.copyDiagnostics() }
         Divider()
@@ -211,9 +254,28 @@ struct MixerVolumeKeySequence {
         }
     }
 
+    private func finishArrowVolumeGesture() {
+        if let gesture = arrowVolumeGesture { model.endVolumeGesture(gesture) }
+        arrowVolumeGesture = nil
+        volumeKeySequence.reset()
+    }
+
+    private func cancelVolumeInput() {
+        volumeDraft = nil
+        dragRows = nil
+        finishArrowVolumeGesture()
+    }
+
     private func handleNavigationKey(_ press: KeyPress) -> KeyPress.Result {
-        guard rowNavigationFocused, !model.needsConsent, press.modifiers.isEmpty else { return .ignored }
+        guard rowNavigationFocused else { return .ignored }
+        if press.phase == .up {
+            guard volumeKeySequence.owns(key: press.key.character) else { return .ignored }
+            finishArrowVolumeGesture()
+            return .handled
+        }
+        guard !model.needsConsent, press.modifiers.isEmpty else { return .ignored }
         if press.key == .escape {
+            finishArrowVolumeGesture()
             // Only dismiss the panel that received this key, with native menus and controls outside this focus.
             guard let panel = NSApp.currentEvent?.window, panel.isKeyWindow else { return .ignored }
             panel.orderOut(nil)
@@ -225,23 +287,79 @@ struct MixerVolumeKeySequence {
         }
         switch press.key {
         case .upArrow, .downArrow:
+            finishArrowVolumeGesture()
             let offset = press.key == .upArrow ? -1 : 1
             let next = min(apps.count - 1, max(0, index + offset))
             selectedAppID = apps[next].id
         case .leftArrow, .rightArrow:
+            if press.phase == .down { finishArrowVolumeGesture() }
             guard app.controllable else { return .ignored }
-            // The selected row can change without a new key-down.
+            // A held key must keep its initial row and its own gesture token.
             guard volumeKeySequence.accepts(appID: app.id, key: press.key.character,
-                                            isRepeat: press.phase == .repeat) else { return .handled }
+                                            isRepeat: press.phase == .repeat) else {
+                if volumeKeySequence.owns(key: press.key.character) { finishArrowVolumeGesture() }
+                return .handled
+            }
+            if press.phase == .down { arrowVolumeGesture = model.beginVolumeGesture(for: app) }
+            guard let gesture = arrowVolumeGesture else { return .handled }
             selectedAppID = app.id
             let offset = press.key == .leftArrow ? -1.0 : 1.0
             let current = model.preference(app).volume
             let next = min(100, max(0, current + offset))
-            if next != current { model.edit(app) { $0.volume = next } }
+            if next != current { model.setVolume(for: app, to: next, gesture: gesture) }
         default:
             return .ignored
         }
         return .handled
+    }
+}
+
+private struct MixerWindowDeactivationObserver: NSViewRepresentable {
+    let onDeactivate: () -> Void
+
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.onDeactivate = onDeactivate
+        return view
+    }
+
+    func updateNSView(_ view: ObserverView, context: Context) {
+        view.onDeactivate = onDeactivate
+    }
+
+    static func dismantleNSView(_ view: ObserverView, coordinator: ()) {
+        view.stopObserving()
+        view.onDeactivate = nil
+    }
+
+    final class ObserverView: NSView {
+        var onDeactivate: (() -> Void)?
+        private weak var observedWindow: NSWindow?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window !== observedWindow else { return }
+            stopObserving()
+            guard let window else { return }
+            observedWindow = window
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(windowDeactivated),
+                               name: NSWindow.didResignKeyNotification, object: window)
+            center.addObserver(self, selector: #selector(windowDeactivated),
+                               name: NSWindow.willCloseNotification, object: window)
+        }
+
+        func stopObserving() {
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: observedWindow)
+            center.removeObserver(self, name: NSWindow.willCloseNotification, object: observedWindow)
+            observedWindow = nil
+        }
+
+        @objc private func windowDeactivated(_ notification: Notification) {
+            guard let observedWindow, notification.object as? NSWindow === observedWindow else { return }
+            onDeactivate?()
+        }
     }
 }
 
@@ -251,8 +369,13 @@ struct MixerVolumeKeySequence {
     let compact: Bool
     let keyboardSelected: Bool
     let focusedControl: FocusState<MixerPanelFocus?>.Binding
+    @Binding var volumeDraft: MixerVolumeDraft?
+    let dragRowsFrozen: Bool
     let onTogglePin: () -> Void
     let onEditingVolume: (Bool) -> Void
+    @State private var sliderGesture: UUID?
+    @State private var sliderEditing = false
+    @State private var restoreVolumeValueFocus = false
     @State private var issuePresented = false
     @State private var issueOpenedFromKeyboardFocus = false
 
@@ -284,9 +407,8 @@ struct MixerVolumeKeySequence {
                     .help(app.name)
                     .accessibilityLabel(app.active ? L10n.text("%@, output active", app.name) : L10n.text("%@, idle", app.name))
 
-                Slider(value: Binding(get: { self.preference.volume }, set: { value in
-                    model.edit(app) { $0.volume = value }
-                }), in: 0...100, step: 1, onEditingChanged: onEditingVolume)
+                Slider(value: Binding(get: { self.preference.volume }, set: updateSliderVolume),
+                       in: 0...100, step: 1, onEditingChanged: sliderEditingChanged)
                 .frame(width: 180)
                 .focused(focusedControl, equals: .row(app.id, .volume))
                 .opacity(preference.muted ? 0.4 : 1)
@@ -294,15 +416,9 @@ struct MixerVolumeKeySequence {
                 .accessibilityValue(preference.muted ? L10n.text("%@ when unmuted", percent) : percent)
                 .disabled(!app.controllable)
 
-                Text(percent)
-                    .font(.system(size: 12))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(width: compact ? 42 : 48, alignment: .trailing)
-                    .accessibilityHidden(true)
+                volumeValue(percent)
 
-                Button { model.edit(app) { $0.muted.toggle() } } label: {
+                Button { model.toggleMute(for: app) } label: {
                     Image(systemName: preference.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         .font(.system(size: 11))
                         .frame(width: 26, height: 26)
@@ -316,6 +432,12 @@ struct MixerVolumeKeySequence {
 
                 outputMenu(issue: issue)
                 issueSlot(issue)
+            }
+            if volumeDraft?.appID == app.id, volumeDraft?.invalid == true {
+                Text(L10n.text("Enter a whole number from 0 to 100."))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, compact ? 58 : 64)
             }
             if let notice = model.inlineNotice(for: app, issue: issue) {
                 HStack(alignment: .top, spacing: 6) {
@@ -342,6 +464,13 @@ struct MixerVolumeKeySequence {
                 RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.12))
             }
         }
+        .onDisappear { sliderEditingChanged(false) }
+        .onChange(of: dragRowsFrozen) { _, frozen in
+            if !frozen { sliderEditingChanged(false) }
+        }
+        .onChange(of: model.needsConsent) { _, presenting in
+            if presenting { sliderEditingChanged(false) }
+        }
         .onChange(of: issue != nil) { _, hasIssue in
             guard !hasIssue else { return }
             dismissIssue(issueStillExists: false)
@@ -361,6 +490,113 @@ struct MixerVolumeKeySequence {
             Button(L10n.text("Restore defaults")) { model.reset(app) }
                 .disabled(!preference.customized || !app.controllable)
         }
+    }
+
+    private func sliderEditingChanged(_ editing: Bool) {
+        guard editing != sliderEditing else { return }
+        guard !editing || !model.needsConsent else { return }
+        sliderEditing = editing
+        if editing {
+            onEditingVolume(true)
+            sliderGesture = model.beginVolumeGesture(for: app)
+        } else {
+            if let gesture = sliderGesture { model.endVolumeGesture(gesture) }
+            sliderGesture = nil
+            onEditingVolume(false)
+        }
+    }
+
+    private func updateSliderVolume(_ value: Double) {
+        guard !model.needsConsent else { return }
+        if sliderEditing {
+            guard let gesture = sliderGesture else { return }
+            model.setVolume(for: app, to: value, gesture: gesture)
+        } else {
+            model.setVolume(for: app, to: value)
+        }
+    }
+
+    private var volumeValueFocus: MixerPanelFocus { .row(app.id, .volumeValue) }
+    private var volumeFieldFocus: MixerPanelFocus { .row(app.id, .volumeField) }
+    private var volumeEntryHint: String { L10n.text("Enter a whole number from 0 to 100, then press Return to apply or Escape to cancel.") }
+
+    @ViewBuilder private func volumeValue(_ percent: String) -> some View {
+        Group {
+            if !app.controllable {
+                Text(percent)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(L10n.text("Volume for %@", app.name))
+                    .accessibilityValue(percent)
+            } else if volumeDraft?.appID == app.id {
+                TextField("", text: Binding(get: { volumeDraft?.text ?? "" }, set: { text in
+                    guard volumeDraft?.appID == app.id else { return }
+                    volumeDraft?.text = text
+                    volumeDraft?.invalid = false
+                }))
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .focused(focusedControl, equals: volumeFieldFocus)
+                .onAppear {
+                    guard let draft = volumeDraft, draft.appID == app.id else { return }
+                    let focus = focusedControl.wrappedValue
+                    if focus == nil || focus == draft.openingFocus || focus == volumeValueFocus {
+                        focusedControl.wrappedValue = volumeFieldFocus
+                    } else if focus != volumeFieldFocus {
+                        volumeDraft = nil
+                    }
+                }
+                .onSubmit { commitVolumeDraft() }
+                .onExitCommand { discardVolumeDraft() }
+                .accessibilityLabel(L10n.text("Volume percentage for %@", app.name))
+                .accessibilityHint(volumeEntryHint)
+                .help(volumeEntryHint)
+            } else {
+                Button {
+                    let current = Int(preference.volume.rounded())
+                    volumeDraft = MixerVolumeDraft(appID: app.id, openingFocus: focusedControl.wrappedValue,
+                                                   text: current.formatted(.number.grouping(.never)))
+                } label: {
+                    Text(percent)
+                        .foregroundStyle(Color.primary)
+                        .frame(maxWidth: .infinity, minHeight: 26, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .focused(focusedControl, equals: volumeValueFocus)
+                .onAppear {
+                    guard restoreVolumeValueFocus else { return }
+                    restoreVolumeValueFocus = false
+                    if !model.needsConsent, focusedControl.wrappedValue == nil || focusedControl.wrappedValue == volumeFieldFocus {
+                        focusedControl.wrappedValue = volumeValueFocus
+                    }
+                }
+                .accessibilityLabel(L10n.text("Edit volume for %@", app.name))
+                .accessibilityValue(preference.muted ? L10n.text("%@ when unmuted", percent) : percent)
+                .help(L10n.text("Edit volume for %@", app.name))
+            }
+        }
+        .font(.system(size: 12))
+        .monospacedDigit()
+        .lineLimit(1)
+        .frame(width: compact ? 42 : 48, height: 26, alignment: .trailing)
+    }
+
+    private func commitVolumeDraft() {
+        guard let draft = volumeDraft, draft.appID == app.id,
+              focusedControl.wrappedValue == volumeFieldFocus else { return }
+        guard let value = parseVolumePercent(draft.text, locale: .current) else {
+            volumeDraft?.invalid = true
+            AccessibilityNotification.Announcement(L10n.text("Enter a whole number from 0 to 100.")).post()
+            return
+        }
+        discardVolumeDraft()
+        model.setVolume(for: app, to: Double(value))
+    }
+
+    private func discardVolumeDraft() {
+        guard volumeDraft?.appID == app.id, focusedControl.wrappedValue == volumeFieldFocus else { return }
+        restoreVolumeValueFocus = true
+        volumeDraft = nil
     }
 
     private var pinButton: some View {

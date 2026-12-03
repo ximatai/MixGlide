@@ -31,12 +31,22 @@ import sys
 source = Path("Sources/AppMixer.swift").read_text()
 panel, marker, _ = source.partition("@MainActor final class AppDelegate")
 assert marker, "Cannot locate the production panel boundary"
+# Seed only a fixture draft for the narrow board; the TextField and layout are production views.
+panel += """
+extension MixerPanel {
+    init(previewModel: MixerModel, width: CGFloat, draft: MixerVolumeDraft?) {
+        _model = ObservedObject(wrappedValue: previewModel)
+        panelWidth = width
+        _volumeDraft = State(initialValue: draft)
+    }
+}
+"""
 Path(sys.argv[1]).write_text(panel)
 EXTRACT
   xcrun xcstringstool compile Resources/Localizable.xcstrings --output-directory "$host/Resources"
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
-    Sources/Localization.swift Sources/RouteNotice.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
+    Sources/Localization.swift Sources/VolumePercent.swift Sources/RouteNotice.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
   "$preview" production-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
   "$preview" production-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
   board="$out/AppMixer-$version-生产面板离屏预览.png"
