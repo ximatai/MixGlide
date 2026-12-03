@@ -39,7 +39,11 @@ struct Preference {
     let defaultID: UInt32 = 1
     let enabled = false
     @Published var needsConsent = false
+    #if PRODUCTION_PANEL
+    @Published private var pinnedAppIDs: Set<String> = ["quicktime", "archive"]
+    #else
     @Published private var pinnedAppIDs: Set<String> = ["archive"]
+    #endif
 
     init() {
         #if PRODUCTION_PANEL
@@ -121,6 +125,16 @@ struct Preference {
     func resetVolume(_ app: AudioApp) {}
     #if PRODUCTION_PANEL
     let canUndoAudioChange = false
+
+    var orderedPinnedApps: [AudioApp] { apps.filter { pinnedAppIDs.contains($0.id) } }
+
+    func canMovePinnedApp(_ id: AudioApp.ID, by offset: Int) -> Bool {
+        let pins = orderedPinnedApps
+        guard let index = pins.firstIndex(where: { $0.id == id }) else { return false }
+        return pins.indices.contains(index + offset)
+    }
+
+    func movePinnedApp(_ id: AudioApp.ID, by offset: Int) {}
 
     func beginVolumeGesture(for app: AudioApp) -> UUID? { nil }
     func endVolumeGesture(_ gesture: UUID) {}

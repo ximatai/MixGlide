@@ -25,6 +25,7 @@ enum RouteAndDSPChecks {
         try checkSystemOutput()
         try checkMuteAndReset()
         try checkPinnedApplicationVisibility()
+        try checkPinnedOrder()
         try checkSelectedAppPin()
         try checkLegacyPreferenceIdentity()
         try checkResetVolumePreservesOutput()
@@ -505,6 +506,74 @@ enum RouteAndDSPChecks {
         try require(!shouldManageRoute(exited, preference: volumeOnly), "An exited application's saved volume must not open a route.")
         volumeOnly.resetVolume()
         try require(!shouldManageRoute(playing, preference: volumeOnly), "Resetting a pin's only customization must stop requiring a managed route.")
+    }
+
+    private static func checkPinnedOrder() throws {
+        let a = "local.tests.pin.a"
+        let b = "local.tests.pin.b"
+        let c = "local.tests.pin.c"
+        let d = "local.tests.pin.d"
+        var pins = [b: PinnedApplication(name: "Player"), a: PinnedApplication(name: "Player"),
+                    c: PinnedApplication(name: "Console")]
+
+        let migrated = PinnedOrder(pins: pins)
+        try require(migrated.ids == [c, a, b], "Legacy pins sort by saved name and then Bundle ID.")
+        var order = PinnedOrder(saved: [b, "local.tests.ghost", b], pins: pins)
+        try require(order.ids == [b, c, a], "Repair preserves the first valid occurrence and appends missing pins.")
+        try require(!order.canMove(b, by: -1) && !order.canMove(a, by: 1), "First and last moves stop at their boundaries.")
+        try require(!order.canMove("local.tests.ordinary", by: 1) && !order.move(a, by: 0)
+                    && !order.move(a, by: 2) && !order.move(a, by: .min), "Unknown rows and invalid offsets never move.")
+        try require(order.ids == [b, c, a], "Moves that cannot succeed leave the stored order unchanged.")
+        try require(order.canMove(a, by: -1) && order.move(a, by: -1) && order.ids == [b, a, c],
+                    "A valid move swaps the pin with its immediate neighbor.")
+        var single = PinnedOrder(pins: [a: PinnedApplication(name: "Player")])
+        try require(!single.move(a, by: -1) && !single.move(a, by: 1) && single.ids == [a],
+                    "Neither direction moves a single pin.")
+
+        let stored = try PropertyListEncoder().encode(order.ids)
+        let reopened = try PropertyListDecoder().decode([String].self, from: stored)
+        pins[b] = PinnedApplication(name: "Zebra")
+        pins[c] = PinnedApplication(name: "Aardvark")
+        order = PinnedOrder(saved: reopened, pins: pins)
+        try require(order.ids == [b, a, c], "Restart from the persisted IDs does not sort pins by changed names.")
+
+        pins[d] = PinnedApplication(name: "Added first alphabetically")
+        order = PinnedOrder(saved: order.ids, pins: pins)
+        try require(order.ids == [b, a, c, d], "A new pin is appended regardless of its name.")
+        let removed = pins.removeValue(forKey: a)
+        order = PinnedOrder(saved: order.ids, pins: pins)
+        try require(order.ids == [b, c, d], "Unpinning removes the ID without moving other pins around.")
+        pins[a] = removed
+        order = PinnedOrder(saved: order.ids, pins: pins)
+        try require(order.ids == [b, c, d, a], "Adding the same pin again appends it to the block.")
+
+        func row(_ id: String, active: Bool) -> AudioApp {
+            AudioApp(id: id, name: id, url: nil, processes: [81], active: active, sourceDevices: [])
+        }
+
+        let ordinary1 = row("local.tests.normal.z", active: true)
+        let ordinary2 = row("local.tests.normal.a", active: true)
+        let liveB = row(b, active: true)
+        let idleC = row(c, active: false)
+        let saved = Preference(volume: 36, muted: true, outputUID: headset.uid, name: "Saved player", outputName: headset.name)
+        let preferences = [a: saved]
+        let discovery = [liveB, ordinary1, idleC, ordinary2]
+        let visible = order.arrange(visibleAudioApps(discovery, preferences: preferences, pinned: pins))
+        try require(visible.map(\.id) == [ordinary1.id, ordinary2.id, b, c, d, a],
+                    "Pins form a trailing block and ordinary rows retain their original relative order.")
+        try require(visible.first(where: { $0.id == b }) == liveB, "A live pin retains its real row details.")
+        try require(visible.first(where: { $0.id == a })?.processes.isEmpty == true,
+                    "An undiscovered pin remains visible without inventing live audio state.")
+
+        let flipped = [row(c, active: true), ordinary1, ordinary2, row(b, active: false)]
+        let afterActivityChange = order.arrange(visibleAudioApps(flipped, preferences: preferences, pinned: pins))
+        try require(afterActivityChange.map(\.id) == visible.map(\.id), "Activity changes cannot reorder pinned rows.")
+        try require(order.move(a, by: -1), "A saved offline row can be moved.")
+        let afterMove = order.arrange(visibleAudioApps(flipped, preferences: preferences, pinned: pins))
+        try require(afterMove.map(\.id) == [ordinary1.id, ordinary2.id, b, c, a, d]
+                    && afterMove.first(where: { $0.id == a }) == visible.first(where: { $0.id == a })
+                    && preferences[a] == saved, "Moving an offline pin keeps its visibility and independent audio setting.")
+        print("PASS: pin order migration, repair, restart, reorder bounds, and stable display projection")
     }
 
     private static func checkSelectedAppPin() throws {

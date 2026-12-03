@@ -30,6 +30,8 @@ import UniformTypeIdentifiers
     private var saveTask:Task<Void,Never>?
     private let key="AppMixer.Preferences.v1"
     private let pinsKey = "AppMixer.PinnedApplications.v1"
+    private let pinnedOrderKey = "AppMixer.PinnedOrder.v1"
+    private var pinnedOrder = PinnedOrder()
     @Published private var pinned: [String: PinnedApplication] = [:]
     private var discoveredApps: [AudioApp] = []
     private var consent: AppMixerConsent = .notAsked
@@ -39,10 +41,20 @@ import UniformTypeIdentifiers
         if let data=UserDefaults.standard.data(forKey:key), let saved=try? JSONDecoder().decode([String:Preference].self,from:data) {
             preferences = restoredRoutingPreferences(saved)
         }
-        if let data = UserDefaults.standard.data(forKey: pinsKey),
-           let stored = try? JSONDecoder().decode([String: PinnedApplication].self, from: data) {
-            pinned = stored
+        let pinValue = UserDefaults.standard.object(forKey: pinsKey)
+        let storedPins = (pinValue as? Data).flatMap { try? JSONDecoder().decode([String: PinnedApplication].self, from: $0) }
+        if let storedPins {
+            pinned = storedPins
             savePins() // Re-encoding removes path fields left by older pin records.
+        }
+        // Unreadable pin metadata cannot tell us whether saved order IDs are ghosts.
+        if pinValue == nil || storedPins != nil {
+            let storedOrder = UserDefaults.standard.object(forKey: pinnedOrderKey)
+            let storedIDs = (storedOrder as? [Any])?.compactMap { $0 as? String } ?? []
+            pinnedOrder = PinnedOrder(saved: storedIDs, pins: pinned)
+            if (storedOrder != nil || !pinnedOrder.ids.isEmpty), storedOrder as? [String] != pinnedOrder.ids {
+                savePinnedOrder()
+            }
         }
         enabled=UserDefaults.standard.bool(forKey:"AppMixer.ProcessingEnabled")
         if enabled { consent = .enabled }
@@ -199,12 +211,23 @@ import UniformTypeIdentifiers
     func reset(_ app:AudioApp) { edit(app) { $0.volume=100; $0.muted=false; $0.outputUID=nil; $0.outputName=nil } }
     func isPinned(_ app: AudioApp) -> Bool { pinned[app.id] != nil }
 
+    var orderedPinnedApps: [AudioApp] { apps.filter { isPinned($0) } }
+
+    func canMovePinnedApp(_ id: AudioApp.ID, by offset: Int) -> Bool {
+        !closed && pinnedOrder.canMove(id, by: offset)
+    }
+
+    func movePinnedApp(_ id: AudioApp.ID, by offset: Int) {
+        guard !closed, pinnedOrder.move(id, by: offset) else { return }
+        savePinnedOrder()
+        refreshVisibleApps()
+    }
+
     func togglePinned(_ app: AudioApp) {
         guard !closed, app.controllable, apps.contains(where: { $0.id == app.id }) else { return }
         if isPinned(app) { pinned.removeValue(forKey: app.id) }
         else { pinned[app.id] = PinnedApplication(app) }
-        savePins()
-        refreshVisibleApps()
+        pinSetDidChange()
     }
 
     func chooseApplicationToPin() {
@@ -233,8 +256,7 @@ import UniformTypeIdentifiers
                 self.showPinNotice(L10n.text("This app is already pinned."))
                 return
             }
-            self.savePins()
-            self.refreshVisibleApps()
+            self.pinSetDidChange()
         }
     }
 
@@ -243,6 +265,17 @@ import UniformTypeIdentifiers
         alert.messageText = message
         alert.addButton(withTitle: L10n.text("OK"))
         alert.runModal()
+    }
+
+    private func pinSetDidChange() {
+        pinnedOrder = PinnedOrder(saved: pinnedOrder.ids, pins: pinned)
+        savePins()
+        savePinnedOrder()
+        refreshVisibleApps()
+    }
+
+    private func savePinnedOrder() {
+        UserDefaults.standard.set(pinnedOrder.ids, forKey: pinnedOrderKey)
     }
 
     private func savePins() {
@@ -285,7 +318,7 @@ import UniformTypeIdentifiers
     }
 
     private func refreshVisibleApps() {
-        let rows = visibleAudioApps(discoveredApps, preferences: preferences, pinned: pinned)
+        let rows = pinnedOrder.arrange(visibleAudioApps(discoveredApps, preferences: preferences, pinned: pinned))
         if apps != rows { apps = rows }
     }
     func retry() { request(scan:true,retry:true) }

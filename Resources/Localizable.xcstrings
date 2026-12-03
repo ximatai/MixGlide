@@ -1913,6 +1913,78 @@
           }
         }
       }
+    },
+    "Arrange Favorite Apps": {
+      "comment": "Title of the header submenu for moving pinned apps.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arrange Favorite Apps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排列常用 App"
+          }
+        }
+      }
+    },
+    "Move %@ Up": {
+      "comment": "Moves a pinned app up one place. %@ contains the full name and, for duplicate names, the bundle identifier.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move %@ Up"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向上移动 %@"
+          }
+        }
+      }
+    },
+    "Move %@ Down": {
+      "comment": "Moves a pinned app down one place. %@ contains the full name and, for duplicate names, the bundle identifier.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move %@ Down"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向下移动 %@"
+          }
+        }
+      }
+    },
+    "%1$@ (%2$@)": {
+      "comment": "Disambiguates pinned apps with identical names. First placeholder is the app name; second is its bundle identifier.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@（%2$@）"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

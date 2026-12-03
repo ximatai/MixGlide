@@ -204,6 +204,7 @@ struct MixerVolumeDraft {
 
     @ViewBuilder private var headerActions: some View {
         Button(L10n.text("Add Favorite App…")) { model.chooseApplicationToPin() }
+        pinnedOrderMenu
         Divider()
         Button(model.enabled ? L10n.text("Pause audio processing") : L10n.text("Enable audio processing")) {
             if model.enabled {
@@ -221,6 +222,34 @@ struct MixerVolumeDraft {
         Button(L10n.text("Copy Diagnostics")) { model.copyDiagnostics() }
         Divider()
         Button(L10n.text("Quit AppMixer")) { NSApplication.shared.terminate(nil) }
+    }
+
+    private var pinnedOrderMenu: some View {
+        let pinnedApps = model.orderedPinnedApps
+        let duplicateNames = Set(Dictionary(grouping: pinnedApps, by: \.name)
+            .filter { $0.value.count > 1 }.keys)
+
+        return Menu(L10n.text("Arrange Favorite Apps")) {
+            ForEach(pinnedApps) { app in
+                let name = duplicateNames.contains(app.name) ? L10n.text("%1$@ (%2$@)", app.name, app.id) : app.name
+                Button(L10n.text("Move %@ Up", name)) { movePinnedApp(app.id, by: -1) }
+                    .disabled(!model.canMovePinnedApp(app.id, by: -1))
+                Button(L10n.text("Move %@ Down", name)) { movePinnedApp(app.id, by: 1) }
+                    .disabled(!model.canMovePinnedApp(app.id, by: 1))
+                if app.id != pinnedApps.last?.id { Divider() }
+            }
+        }
+        .disabled(pinnedApps.count < 2)
+    }
+
+    private func movePinnedApp(_ id: AudioApp.ID, by offset: Int) {
+        guard model.canMovePinnedApp(id, by: offset) else { return }
+        // A pointer-opened menu may leave the field as the logical focus.
+        if let draft = volumeDraft, focusedControl == .row(draft.appID, .volumeField) {
+            focusedControl = .actions
+        }
+        volumeDraft = nil
+        model.movePinnedApp(id, by: offset)
     }
 
     private func scrollToFocusedRow(using proxy: ScrollViewProxy) {
