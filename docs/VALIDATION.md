@@ -1,5 +1,7 @@
 # Validation — 2026-12-03
 
+This page records the initial engineering baseline. See [the latest stage record](阶段复核.md) for current results and remaining manual checks.
+
 ## Result and environment
 
 **Build/launch/offline tests pass; the real two-app audio gate has not passed.** No system audio recording permission was granted or bypassed. No tap/aggregate audio session was started by the agent. The optional synthetic sources were built but not played. A locally running process proves the bundle launches; it does not prove the popup looks correct or any sound is processed.

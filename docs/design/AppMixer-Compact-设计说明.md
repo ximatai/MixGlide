@@ -60,7 +60,7 @@
 
 ## 原型证据和验收
 
-[行首图钉设计对照.png](../../build/design-compact/AppMixer-Compact-行首图钉设计对照.png) 用 `09b588c` 重建名称列图钉版，再从同一份 SwiftUI 视图派生行首按钮版。四张卡共用模拟长名称、固定/未固定、静音与断开数据。两版都以简中浅色 680 pt 和英文深色 520 pt 各渲染一次。最终 PNG 为 1504 × 2602 px，SHA-256 为 `f4403069fd7332cdaf957f2d8f992b574a0bfeddaeb8f5d39683cb40c2ce839d`。the test Mac 的离屏构建目标为 arm64、macOS 26.0。复现命令为 `./Tools/DesignPreview/render.sh`，输出单独命名。[上一轮对照图](../../build/design-compact/AppMixer-Compact-设计对照.png) 可继续比较其生产基线与标题菜单。
+[行首图钉设计对照.png](../../build/design-compact/AppMixer-Compact-行首图钉设计对照.png) 用 `09b588c` 重建名称列图钉版，再从同一份 SwiftUI 视图派生行首按钮版。四张卡共用模拟长名称、固定/未固定、静音与断开数据。两版都以简中浅色 680 pt 和英文深色 520 pt 各渲染一次。最终 PNG 为 1504 × 2602 px，SHA-256 为 `f4403069fd7332cdaf957f2d8f992b574a0bfeddaeb8f5d39683cb40c2ce839d`。测试机 的离屏构建目标为 arm64、macOS 26.0。复现命令为 `./Tools/DesignPreview/render.sh`，输出单独命名。[上一轮对照图](../../build/design-compact/AppMixer-Compact-设计对照.png) 可继续比较其生产基线与标题菜单。
 
 | 验收场景 | 通过条件 | 当前证据 |
 | --- | --- | --- |
@@ -82,6 +82,6 @@
 
 基线 `2653904`。专职 UI Agent 核查正常、空态、权限、切换与设备状态，独立交互 reviewer 复验这一处生产 diff。两人使用 GPT‑6.2 Sol／Medium。实际修剪只涉及未收到行状态时的二级「正在检测…」占位及随它出现的重复「重试」。输出控件的帮助和 VoiceOver 值仍保留「正在检测…」，标题菜单仍可重试。已收到的路由详情、权限说明、原始播放可能继续的警告均保留。切换、启动或恢复中的提示，以及全局枚举失败和行级未知的潜在重复需要更明确的状态区分，本轮只纳入上方规范。
 
-主控在 the test Mac 离屏核对了简中浅色 680 pt 与英文深色 520 pt。用相同的隔离模拟数据比较前后，确认未确认行收成一行，故障行、已知未连接和列对齐均保留。另渲染空态与清单未知场景，空态只用一句指引，清单未知时保留原设备名。图在 `build/ui-copy-review/`，权限对话框通过源码与双语资源核对，没有渲染或触发真实系统提示。
+主控在 测试机 离屏核对了简中浅色 680 pt 与英文深色 520 pt。用相同的隔离模拟数据比较前后，确认未确认行收成一行，故障行、已知未连接和列对齐均保留。另渲染空态与清单未知场景，空态只用一句指引，清单未知时保留原设备名。图在 `build/ui-copy-review/`，权限对话框通过源码与双语资源核对，没有渲染或触发真实系统提示。
 
 隔离副本通过 `scripts/check.sh`、`Tests/run-headless-acceptance.sh`、严格签名、路由/DSP 与 92 项本地化检查。验证包为 `build/0.1.5-copy-review/AppMixer.app`，仍为 0.1.5 build 6。LaunchServices 以处理关闭启动验证包，随后只结束新实例，原交付包与原实例保留。实际菜单、VoiceOver、系统提示及真机听测仍待验。

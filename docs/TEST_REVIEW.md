@@ -1,6 +1,6 @@
 # 隔离测试与音频边界复核
 
-在 the test Mac 的 AppMixer 目录运行 `./Tests/run-route-dsp.sh`。脚本从生产 Swift 和 C 源码编译独立测试进程，最低部署目标为 arm64 macOS 26.0。本次环境为 macOS 27.2.1 (26B131)、Xcode 27.2 (27B52) 和 Swift 6.4.2（Swift 6 语言模式）。本机执行结果为 PASS，退出码为 0。
+在 测试机 的 AppMixer 目录运行 `./Tests/run-route-dsp.sh`。脚本从生产 Swift 和 C 源码编译独立测试进程，最低部署目标为 arm64 macOS 26.0。本次环境为 macOS 27.2.1 (26B131)、Xcode 27.2 (27B52) 和 Swift 6.4.2（Swift 6 语言模式）。本机执行结果为 PASS，退出码为 0。
 
 | 测试 | 覆盖 |
 | --- | --- |
