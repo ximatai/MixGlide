@@ -177,11 +177,33 @@ func visibleAudioApps(_ discovered: [AudioApp], preferences: [String: Preference
         return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
     }
     rows.append(contentsOf: savedRows)
-    return rows
+    // The transition from an idle process to a saved placeholder must not reorder pins.
+    let idlePins = rows.filter { !$0.active && pinned[$0.id] != nil }.sorted {
+        let left = pinned[$0.id]?.name ?? $0.name
+        let right = pinned[$1.id]?.name ?? $1.name
+        let comparison = left.localizedStandardCompare(right)
+        return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
+    }
+    return rows.filter { $0.active || pinned[$0.id] == nil } + idlePins
+}
+
+func includeInactiveDiscovery(_ routedRows: [AudioApp], discovered: [AudioApp]) -> [AudioApp] {
+    let ids = Set(routedRows.map(\.id))
+    return routedRows + discovered.filter { !ids.contains($0.id) }
 }
 
 func shouldManageRoute(_ app: AudioApp, preference: Preference?) -> Bool {
     app.active && app.controllable && !app.processes.isEmpty && preference?.customized == true
+}
+
+// A known idle source may need muting before its first output notification.
+func shouldHoldInactiveSource(_ app: AudioApp, preference: Preference?) -> Bool {
+    guard !app.active, app.controllable, !app.processes.isEmpty, let preference else { return false }
+    return preference.muted || preference.volume == 0 || preference.outputUID != nil
+}
+
+func diagnosticRouteIsUncertain(currentRevision: UInt64, appliedRevision: UInt64?, controllerUncertain: Bool) -> Bool {
+    currentRevision != appliedRevision || controllerUncertain
 }
 
 enum AppMixerConsent: String, Encodable { case notAsked, declined, enabled }

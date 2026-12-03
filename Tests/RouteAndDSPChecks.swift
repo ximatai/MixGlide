@@ -214,17 +214,37 @@ enum RouteAndDSPChecks {
         let unpinned = visibleAudioApps([idle], preferences: [:], pinned: [:])
         try require(unpinned.isEmpty, "An idle app without a pin or customization stays out of the list.")
 
-        let idleRows = visibleAudioApps([idle], preferences: [:], pinned: restored)
+        let routedRows = visibleAudioApps([idle], preferences: [:], pinned: [:])
+        let snapshotRows = includeInactiveDiscovery(routedRows, discovered: [idle])
+        let idleRows = visibleAudioApps(snapshotRows, preferences: [:], pinned: restored)
         try require(idleRows.filter { $0.id == idle.id } == [idle], "A pinned live app stays visible when idle and retains its live identity.")
         try require(!shouldManageRoute(idle, preference: nil), "A pin alone must not open a route for a live application.")
 
         let exitedRows = visibleAudioApps([], preferences: [:], pinned: restored)
+        try require(idleRows.map(\.id) == exitedRows.map(\.id), "Idle pins keep their order when the underlying process exits.")
         try require(Set(exitedRows.map(\.id)) == Set(pins.keys), "All pinned applications remain visible after exit.")
         guard let exited = exitedRows.first(where: { $0.id == idle.id }) else {
             throw CheckFailure(description: "The pinned application disappeared after exit.")
         }
         try require(exited.name == idle.name && exited.url?.path == idle.url?.path, "An exited pin retains its saved display name and path.")
         try require(!exited.active && exited.processes.isEmpty && exited.sourceDevices.isEmpty, "An exited pin must not invent live audio state.")
+
+        try require(!shouldHoldInactiveSource(idle, preference: nil), "A pin alone must not prepare a mute tap.")
+        try require(!shouldHoldInactiveSource(idle, preference: Preference(volume: 50, name: idle.name)),
+                    "Ordinary idle volume adjustment needs no mute tap.")
+        let explicit = Preference(outputUID: headset.uid, name: idle.name)
+        let editedRows = visibleAudioApps(snapshotRows, preferences: [idle.id: explicit], pinned: [:])
+        try require(editedRows == [idle], "Editing a known idle pin routes the live row before another HAL scan.")
+        try require(shouldHoldInactiveSource(editedRows[0], preference: explicit)
+                    && !shouldManageRoute(idle, preference: explicit)
+                    && decideRoute(explicit, devices: [speaker], defaultID: speaker.id) == .wait,
+                    "An idle explicit destination keeps source protection without starting output; missing UID cannot fall back.")
+        try require(shouldHoldInactiveSource(idle, preference: Preference(muted: true, name: idle.name)),
+                    "An idle source saved as muted must be eligible for source mute before resuming.")
+        try require(shouldHoldInactiveSource(idle, preference: Preference(volume: 0, name: idle.name)),
+                    "A saved zero slider value must also protect the first frames.")
+        try require(!shouldHoldInactiveSource(exited, preference: explicit),
+                    "An exited source has no live process to suppress.")
 
         var volumeOnly = Preference(volume: 50, name: idle.name)
         try require(!shouldManageRoute(idle, preference: volumeOnly), "Idle customization waits without starting a route.")
@@ -234,7 +254,7 @@ enum RouteAndDSPChecks {
         try require(!shouldManageRoute(playing, preference: nil), "A playing pin alone still does not start a route.")
         try require(!shouldManageRoute(exited, preference: volumeOnly), "An exited application's saved volume must not open a route.")
         volumeOnly.resetVolume()
-        try require(!shouldManageRoute(idle, preference: volumeOnly), "Resetting a pin's only customization must stop requiring a managed route.")
+        try require(!shouldManageRoute(playing, preference: volumeOnly), "Resetting a pin's only customization must stop requiring a managed route.")
     }
 
     private static func checkLegacyPreferenceIdentity() throws {
@@ -294,6 +314,12 @@ enum RouteAndDSPChecks {
         try require(json["systemAudioPermission"] as? String == "unknown"
                     && json["appMixerConsent"] as? String == "declined",
                     "In-app refusal must not be labelled as system denial.")
+        try require(diagnosticRouteIsUncertain(currentRevision: 2, appliedRevision: 1, controllerUncertain: false),
+                    "An older snapshot cannot certify counts after a pending edit or pause.")
+        try require(diagnosticRouteIsUncertain(currentRevision: 2, appliedRevision: 2, controllerUncertain: true),
+                    "An applied revision with a route error is still uncertain.")
+        try require(!diagnosticRouteIsUncertain(currentRevision: 2, appliedRevision: 2, controllerUncertain: false),
+                    "Matching healthy snapshot does not need the uncertainty flag.")
         print("PASS: diagnostics allow-list and distinct in-app consent / unknown system authorization")
     }
 

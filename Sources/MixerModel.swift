@@ -18,6 +18,8 @@ import CoreAudio
     private var draining = false
     private var revision:UInt64=0
     private var appliedSequence:UInt64=0
+    private var appliedRevision: UInt64?
+    private var controllerRouteUncertain = true
     private var closed=false
     private var timer:Timer?
     private var observers:[NSObjectProtocol]=[]
@@ -109,10 +111,11 @@ import CoreAudio
             renderingRouteCount: activeRouteIDs.count,
             explicitRouteCount: explicit.count,
             waitingExplicitRouteCount: waiting.count,
-            routeStateUncertain: appliedSequence == 0 || globalError != nil
+            routeStateUncertain: diagnosticRouteIsUncertain(currentRevision: revision, appliedRevision: appliedRevision,
+                                                           controllerUncertain: controllerRouteUncertain)
         )
         guard let text = diagnostic.clipboardText() else { return }
-        NSPasteboard.general.clearContents()
+        NSPasteboard.general.prepareForNewContents(with: .currentHostOnly)
         NSPasteboard.general.setString(text, forType: .string)
     }
 
@@ -141,6 +144,8 @@ import CoreAudio
     private func apply(_ snapshot:AudioSnapshot) {
         guard !closed,snapshot.revision==revision,snapshot.sequence>appliedSequence else { return }
         appliedSequence=snapshot.sequence
+        appliedRevision = snapshot.revision
+        controllerRouteUncertain = snapshot.routeStateUncertain
         if activeRouteIDs != snapshot.activeRouteIDs { activeRouteIDs=snapshot.activeRouteIDs }
         discoveredApps = snapshot.apps
         refreshVisibleApps()
