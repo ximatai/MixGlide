@@ -18,9 +18,11 @@ import UniformTypeIdentifiers
     private lazy var controller = AudioController(intent: intent)
     private var pendingWork = PendingRouteWork()
     private var draining = false
-    private var revision:UInt64=0
+    @Published private var revision: UInt64 = 0
     private var appliedSequence:UInt64=0
-    private var appliedRevision: UInt64?
+    @Published private var appliedRevision: UInt64?
+    @Published private var controllerSleeping = false
+    @Published private var hasUnverifiedAudioStart = false
     private var controllerRouteUncertain = true
     private var closed=false
     private var timer:Timer?
@@ -63,6 +65,33 @@ import UniformTypeIdentifiers
     func preference(_ app: AudioApp) -> Preference {
         preferences[app.id] ?? Preference(name: app.name, appPath: isPinned(app) ? nil : app.url?.path)
     }
+    func routeNotice(for app: AudioApp) -> RouteNotice? {
+        currentRouteNotice(statuses[app.id], revision: revision, appliedRevision: appliedRevision)
+    }
+
+    func isSelectedOutputUnavailable(for app: AudioApp) -> Bool {
+        let uid = preference(app).outputUID
+        return confirmedOutputUnavailable(uid: uid, inventoryKnown: outputInventoryKnown
+                                          && appliedRevision == revision && !controllerSleeping,
+                                          containsUID: devices.contains { $0.uid == uid })
+    }
+
+    var permissionNotice: MixerPermissionNotice? {
+        let currentStartIssue = enabled && appliedRevision == revision && hasUnverifiedAudioStart
+        return classifyMixerPermissionNotice(appDeclined: consent == .declined,
+                                             systemUnverified: currentStartIssue,
+                                             globalError: globalError != nil, presentingConsent: needsConsent)
+    }
+
+    func rowIssue(for app: AudioApp) -> MixerRowIssue? {
+        guard app.controllable, appliedRevision == revision else { return nil }
+        return classifyMixerRowIssue(outputUnavailable: isSelectedOutputUnavailable(for: app),
+                                     currentNotice: enabled ? routeNotice(for: app) : nil,
+                                     rendering: activeRouteIDs.contains(app.id),
+                                     globallyBlocked: closed || controllerSleeping || needsConsent
+                                         || globalError != nil || permissionNotice != nil)
+    }
+
     func edit(_ app:AudioApp, promptForConsent: Bool = true, _ change:(inout Preference)->Void) {
         guard !closed,app.controllable else { return }
         var p = preference(app)
@@ -73,7 +102,9 @@ import UniformTypeIdentifiers
         if p.customized { preferences[app.id]=p } else { preferences.removeValue(forKey:app.id) }
         if previousOutput != p.outputUID {
             activeRouteIDs.remove(app.id)
-            statuses[app.id] = .init(L10n.text("Switching output · playback is not verified"))
+            if statuses[app.id]?.display != .safetyDetail {
+                statuses[app.id] = .init(L10n.text("Switching output · playback is not verified"), display: .transition)
+            }
         }
         saveTask?.cancel()
         saveTask=Task { [weak self] in
@@ -196,7 +227,9 @@ import UniformTypeIdentifiers
     private func apply(_ snapshot:AudioSnapshot) {
         guard !closed,snapshot.revision==revision,snapshot.sequence>appliedSequence else { return }
         appliedSequence=snapshot.sequence
-        appliedRevision = snapshot.revision
+        if appliedRevision != snapshot.revision { appliedRevision = snapshot.revision }
+        if controllerSleeping != snapshot.sleeping { controllerSleeping = snapshot.sleeping }
+        if hasUnverifiedAudioStart != snapshot.hasUnverifiedAudioStart { hasUnverifiedAudioStart = snapshot.hasUnverifiedAudioStart }
         controllerRouteUncertain = snapshot.routeStateUncertain
         if activeRouteIDs != snapshot.activeRouteIDs { activeRouteIDs=snapshot.activeRouteIDs }
         discoveredApps = snapshot.apps

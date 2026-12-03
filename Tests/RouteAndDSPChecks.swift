@@ -12,6 +12,7 @@ private func require(_ condition: @autoclosure () -> Bool, _ description: String
 @main
 enum RouteAndDSPChecks {
     static func main() throws {
+        try checkIssuePresentation()
         try checkExplicitOutput()
         try checkSupersededPreparation()
         try checkExplicitTapRetention()
@@ -34,6 +35,72 @@ enum RouteAndDSPChecks {
 
     private static let speaker = OutputDevice(id: 10, uid: "speaker", name: "Built-in Output")
     private static let headset = OutputDevice(id: 20, uid: "headset", name: "Headphones")
+
+    private static func checkIssuePresentation() throws {
+        let failure = RouteNotice("No frames after recovery", display: .failure(revision: 8, selectedOutputUID: "headset", evidence: .confirmedRoute))
+        let uncertain = RouteNotice("Could not start", display: .failure(revision: 8, selectedOutputUID: "headset", evidence: .authorizationUnverified))
+        let transition = RouteNotice("Switching", display: .transition)
+        let waiting = RouteNotice("Waiting to start", display: .waitingForApp)
+
+        func issue(_ notice: RouteNotice? = nil, unavailable: Bool = false,
+                   rendering: Bool = false, blocked: Bool = false) -> MixerRowIssue? {
+            classifyMixerRowIssue(outputUnavailable: unavailable, currentNotice: notice,
+                                  rendering: rendering, globallyBlocked: blocked)
+        }
+
+        try require(issue() == nil && issue(waiting) == nil, "normal and waiting rows stay quiet")
+        try require(issue(transition, unavailable: true) == nil, "switching wins over a transient unavailable selection")
+        try require(!confirmedOutputUnavailable(uid: "headset", inventoryKnown: false, containsUID: false),
+                    "a failed enumeration cannot confirm an unavailable device")
+        let unavailable = confirmedOutputUnavailable(uid: "headset", inventoryKnown: true, containsUID: false)
+        try require(issue(unavailable: unavailable) == .outputUnavailable,
+                    "explicit selection absent from the known selectable inventory is unavailable")
+        try require(!confirmedOutputUnavailable(uid: nil, inventoryKnown: true, containsUID: false),
+                    "following system has no explicit missing selection")
+        try require(!confirmedOutputUnavailable(uid: "headset", inventoryKnown: true, containsUID: true),
+                    "reappearance in the inventory clears the unavailability indicator")
+        let current = currentRouteNotice(failure, revision: 8, appliedRevision: 8)
+        try require(issue(current) == .routingFailed(detail: failure.message), "confirmed current failure is actionable")
+        try require(issue(currentRouteNotice(failure, revision: 9, appliedRevision: 8)) == nil,
+                    "a newer pending intent invalidates the old failure")
+        try require(issue(currentRouteNotice(failure, revision: 9, appliedRevision: 9)) == nil,
+                    "a carried-forward failure also remains invalid after a new snapshot")
+        try require(issue(uncertain) == nil, "unverified authorization is not an individual confirmed route failure")
+        let retained = retainedFailure(failure, sameAttempt: true, remainsFailed: true, revision: 9, selectedOutputUID: "headset")
+        try require(issue(currentRouteNotice(retained, revision: 9, appliedRevision: 9)) == .routingFailed(detail: failure.message),
+                    "another row or a gain edit can republish the failure of the same locked attempt")
+        try require(retainedFailure(failure, sameAttempt: false, remainsFailed: true, revision: 9, selectedOutputUID: "headset") == nil,
+                    "an output, process, or format change cannot carry forward old failure")
+        try require(retainedFailure(failure, sameAttempt: true, remainsFailed: false, revision: 9, selectedOutputUID: "headset") == nil,
+                    "retry or successful recovery clears locked evidence")
+        try require(retainedFailure(uncertain, sameAttempt: true, remainsFailed: true,
+                                    revision: 9, selectedOutputUID: "other missing headset") == nil,
+                    "two different missing output UIDs can share one wait attempt but not its notice")
+        try require(retainedFailure(uncertain, sameAttempt: true, remainsFailed: true,
+                                    revision: 9, selectedOutputUID: nil) == nil,
+                    "following system cannot inherit a failure for an explicit selection")
+        let safety = RouteNotice("Original playback may continue", display: .safetyDetail)
+        try require(currentRouteNotice(safety, revision: 9, appliedRevision: 8) == safety,
+                    "a source-mute failure keeps its safety warning during the next request")
+        try require(issue(safety, unavailable: true) == .outputUnavailable,
+                    "selected output unavailability and a safety warning can coexist")
+        try require(issue(current, unavailable: true, blocked: true) == nil,
+                    "a global block takes precedence over row issues")
+        try require(issue(current, rendering: true) == nil, "observed rendering clears the badge")
+        try require(classifyMixerPermissionNotice(appDeclined: true, systemUnverified: false, globalError: false,
+                                                 presentingConsent: false) == .appDeclined,
+                    "declining in AppMixer is a distinct signal")
+        try require(classifyMixerPermissionNotice(appDeclined: false, systemUnverified: true, globalError: false,
+                                                 presentingConsent: false) == .systemUnverified,
+                    "start error has unknown system authorization")
+        try require(classifyMixerPermissionNotice(appDeclined: true, systemUnverified: true, globalError: false,
+                                                 presentingConsent: true) == nil,
+                    "the global notice stays quiet while the existing modal presents consent")
+        try require(classifyMixerPermissionNotice(appDeclined: false, systemUnverified: true, globalError: true,
+                                                 presentingConsent: false) == nil,
+                    "global error occupies the single global status position")
+        print("PASS: row issue evidence, stale requests, global precedence, and recovery")
+    }
 
     private static func checkSupersededPreparation() throws {
         let intent = RouteRevision()

@@ -1,4 +1,4 @@
-# AppMixer 0.1.5 — local engineering preview
+# AppMixer 0.1.6 — local engineering preview
 
 独立实现的 Apple Silicon / macOS 26+ 菜单栏音频工具。原生 A / Compact 面板：每应用一行，行首固定按钮、图标与名称、180 pt 音量滑块、地区感知百分比、独立静音、单输出原生菜单。英语回退与简体中文随 macOS 应用语言选择，没有自造语言切换。
 
@@ -9,7 +9,7 @@
 下列路径均相对于项目根目录。
 
 - 源码：`Sources/`，可选本地测试音源：`Tools/ToneSource.swift`
-- 本地交付：`build/0.1.5/AppMixer.app`。手动从源码复建的默认产物为 `build/AppMixer.app`。
+- 本地交付：`build/0.1.6/AppMixer.app`。手动从源码复建的默认产物为 `build/AppMixer.app`。
 - 两个可选验收音源：`build/Tone A.app`（440 Hz）、`build/Tone B.app`（660 Hz）。点击“播放”才输出低振幅信号，均未自动播放。
 - 架构与复盘：`docs/ARCHITECTURE.md`
 - 实测、性能和人工验收：`docs/VALIDATION.md`
@@ -87,3 +87,7 @@ Build 2 adds current-request activation, explicit-source retention on route faul
 行首图钉用轮廓或实心区分固定状态。音量滑块保持 180 pt，系统菜单仍保留完整设备名称。所选设备掉线时，输出格显示「未连接」；可从菜单查看原设备全名，当前处理状态在输出控件的帮助与 VoiceOver 值中。标题右侧操作菜单包含添加常用、启用或暂停、重试、复制诊断与退出。
 
 从项目根目录运行 `./Tools/DesignPreview/render.sh --production`，可用模拟应用与设备数据离屏渲染生产面板。实际键盘、VoiceOver 和输出结果仍按[阶段复核](docs/阶段复核.md)及[五分钟真机验收](docs/五分钟真机验收.md)核对。
+
+## 0.1.6 声音去哪了
+
+已确认的行级问题在输出旁显示感叹号。打开可读原因与下一步，并可直接关闭。想换设备时继续用原输出菜单，AppMixer 不代选设备。设备名和「不可用」表示当前 AppMixer 清单里的可选状态。系统权限未知与用户在 AppMixer 内不启用分别说明。普通等待、切换和处理中不增加故障图标。实际焦点与音频测试仍见[阶段复核](docs/阶段复核.md)。

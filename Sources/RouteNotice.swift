@@ -1,7 +1,13 @@
 // Presentation metadata carried with the existing controller status.
 struct RouteNotice: Equatable, Sendable {
     enum Display: Equatable, Sendable {
-        case detail, waitingForApp, missingOutputHeld
+        case detail, safetyDetail, waitingForApp, missingOutputHeld
+        case transition, inventoryUnknown, processingOff
+        case failure(revision: UInt64, selectedOutputUID: String?, evidence: FailureEvidence)
+    }
+
+    enum FailureEvidence: Equatable, Sendable {
+        case confirmedRoute, authorizationUnverified, unspecified
     }
 
     let message: String
@@ -11,4 +17,61 @@ struct RouteNotice: Equatable, Sendable {
         self.message = message
         self.display = display
     }
+}
+
+enum MixerRowIssue: Equatable, Sendable {
+    case outputUnavailable
+    case routingFailed(detail: String)
+}
+
+enum MixerPermissionNotice: Equatable, Sendable {
+    case appDeclined, systemUnverified
+}
+
+func currentRouteNotice(
+    _ notice: RouteNotice?, revision: UInt64, appliedRevision: UInt64?
+) -> RouteNotice? {
+    guard let notice else { return nil }
+    if notice.display == .transition || notice.display == .safetyDetail { return notice }
+    guard appliedRevision == revision else { return nil }
+    if case let .failure(failureRevision, _, _) = notice.display, failureRevision != revision {
+        return nil
+    }
+    return notice
+}
+
+func retainedFailure(
+    _ notice: RouteNotice, sameAttempt: Bool, remainsFailed: Bool,
+    revision: UInt64, selectedOutputUID: String?
+) -> RouteNotice? {
+    guard case let .failure(_, previousUID, evidence) = notice.display else { return notice }
+    // Distinct unavailable selections can both resolve to the same low-level wait attempt.
+    guard sameAttempt, remainsFailed, previousUID == selectedOutputUID else { return nil }
+    return RouteNotice(notice.message, display: .failure(revision: revision,
+                                                        selectedOutputUID: selectedOutputUID, evidence: evidence))
+}
+
+func confirmedOutputUnavailable(uid: String?, inventoryKnown: Bool, containsUID: Bool) -> Bool {
+    uid != nil && inventoryKnown && !containsUID
+}
+
+func classifyMixerRowIssue(
+    outputUnavailable: Bool,
+    currentNotice: RouteNotice?,
+    rendering: Bool,
+    globallyBlocked: Bool
+) -> MixerRowIssue? {
+    guard !globallyBlocked, !rendering, currentNotice?.display != .transition else { return nil }
+    if case .failure(_, _, .confirmedRoute) = currentNotice?.display, let currentNotice {
+        return .routingFailed(detail: currentNotice.message)
+    }
+    return outputUnavailable ? .outputUnavailable : nil
+}
+
+func classifyMixerPermissionNotice(
+    appDeclined: Bool, systemUnverified: Bool, globalError: Bool, presentingConsent: Bool
+) -> MixerPermissionNotice? {
+    guard !globalError, !presentingConsent else { return nil }
+    if appDeclined { return .appDeclined }
+    return systemUnverified ? .systemUnverified : nil
 }

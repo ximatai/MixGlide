@@ -7,6 +7,8 @@ struct AudioSnapshot: Sendable {
     var apps: [AudioApp]
     var devices: [OutputDevice]
     var outputInventoryKnown: Bool
+    var sleeping: Bool
+    var hasUnverifiedAudioStart: Bool
     var defaultID: AudioObjectID
     var statuses: [String: RouteNotice]
     // Observed output-buffer rendering, never proof of acoustic playback.
@@ -109,10 +111,16 @@ actor AudioController {
         let uncertain = !topologyKnown || sourceMembershipUnknown || fatalError != nil
             || failed.contains(where: { id in preferences[id]?.customized == true })
             || sessions.contains(where: { id, session in session.outputID != 0 && !activeRouteIDs.contains(id) })
+        let hasUnverifiedAudioStart = enabled && !sleeping && apps.contains { app in
+            guard app.controllable, !app.processes.isEmpty, preferences[app.id]?.customized == true,
+                  !activeRouteIDs.contains(app.id), let notice = statuses[app.id],
+                  case let .failure(failureRevision, _, .authorizationUnverified) = notice.display else { return false }
+            return failureRevision == revision
+        }
         let snapshot = AudioSnapshot(revision: revision, sequence: sequence,
                                      apps: includeInactiveDiscovery(apps, discovered: discoveredApps),
-                                     devices: devices, outputInventoryKnown: outputInventoryKnown,
-                                     defaultID: defaultID, statuses: statuses,
+                                     devices: devices, outputInventoryKnown: outputInventoryKnown, sleeping: sleeping,
+                                     hasUnverifiedAudioStart: hasUnverifiedAudioStart, defaultID: defaultID, statuses: statuses,
                                      activeRouteIDs: activeRouteIDs, error: fatalError ?? globalError,
                                      routeStateUncertain: uncertain)
         if let sink { Task { @MainActor in sink(snapshot) } }
@@ -135,7 +143,7 @@ actor AudioController {
             liveObjects = nil
             globalError=L10n.text("Device state is unknown: %@",error.localizedDescription)
             activeRouteIDs.removeAll()
-            for id in preferences.keys { statuses[id] = .init(L10n.text("Device state unknown · playback not verified")) }
+            for id in preferences.keys { statuses[id] = .init(L10n.text("Device state unknown · playback not verified"), display: .inventoryUnknown) }
             for (id, session) in sessions {
                 do { try session.hold() }
                 catch { recordHoldFailure(id, session, error) }
@@ -204,7 +212,7 @@ actor AudioController {
                 statuses[app.id] = .init(names.isEmpty ? L10n.text("Original app playback path") : L10n.text("Original output: %@",ListFormatter.localizedString(byJoining:names)))
                 continue
             }
-            guard enabled else { statuses[app.id] = .init(L10n.text("Saved · processing is off")); continue }
+            guard enabled else { statuses[app.id] = .init(L10n.text("Saved · processing is off"), display: .processingOff); continue }
             guard !app.processes.isEmpty else { statuses[app.id] = .init(L10n.text("Saved · waiting for the app to start"), display: .waitingForApp); continue }
             let decision=decideRoute(p,devices:devices,defaultID:defaultID)
             let target:AudioObjectID
@@ -212,10 +220,18 @@ actor AudioController {
             let output=devices.first(where:{$0.id==target})
             let layout:(Result<[UInt64],Error>)=Result { try output.map(fingerprint) ?? [] }
             let key=AttemptKey(processes:app.processes.sorted(),route:decision,uid:output?.uid,layout:(try? layout.get()) ?? [],active:app.active)
-            if attempts[app.id] != key { failed.remove(app.id); recoveryCount[app.id]=0 }
+            let sameAttempt = attempts[app.id] == key
+            if !sameAttempt { failed.remove(app.id); recoveryCount[app.id]=0 }
+            if let notice = statuses[app.id] {
+                // Changes to another row or to gain do not restart an unchanged failed attempt.
+                statuses[app.id] = retainedFailure(notice, sameAttempt: sameAttempt,
+                                                  remainsFailed: failed.contains(app.id), revision: revision,
+                                                  selectedOutputUID: p.outputUID)
+            }
             attempts[app.id]=key
             guard !failed.contains(app.id), quarantined[app.id] == nil else { continue }
             guard intent.isCurrent(revision) else { continue }
+            var failureEvidence: RouteNotice.FailureEvidence = .unspecified
             do {
                 let s:TapSession
                 if let existing=sessions[app.id] {
@@ -240,7 +256,9 @@ actor AudioController {
                         statuses[app.id] = .init(L10n.text("Saved · waiting for the app to start"), display: .waitingForApp)
                         continue
                     }
+                    failureEvidence = .authorizationUnverified
                     s = try TapSession(processes: app.processes)
+                    failureEvidence = .unspecified
                     sessions[app.id] = s
                 }
                 guard let output else {
@@ -284,16 +302,21 @@ actor AudioController {
                         guard intent.isCurrent(revision) else { continue }
                         try s.start(output:output)
                         guard try intent.finishPreparation(revision, activate: { s.setGain(p.gain) }, discard: { try s.hold() }) else { continue }
-                        previousFrames[app.id]=(0,Date()); statuses[app.id] = .init(L10n.text("Recovering audio IO · playback is not verified")); continue
+                        previousFrames[app.id]=(0,Date()); statuses[app.id] = .init(L10n.text("Recovering audio IO · playback is not verified"), display: .transition); continue
                     }
-                    throw HALFailure(operation:L10n.text("No rendered frames for 4 seconds after one recovery attempt"),code:-20)
+                    // A global block can prevent recovery from being attempted at all.
+                    let attemptedRecovery = recoveryCount[app.id, default: 0] > 0
+                    if attemptedRecovery && intent.isCurrent(revision) { failureEvidence = .confirmedRoute }
+                    let reason = attemptedRecovery ? L10n.text("No rendered frames for 4 seconds after one recovery attempt")
+                        : L10n.text("No rendered frames for 4 seconds")
+                    throw HALFailure(operation: reason, code: -20)
                 }
                 if previousFrames[app.id]?.0 != frames { previousFrames[app.id]=(frames,Date()) }
                 if frames>0 {
                     activeRouteIDs.insert(app.id)
                     statuses[app.id] = .init(L10n.text("Rendering to %@ · device playback is not verified",output.name))
-                } else { statuses[app.id] = .init(L10n.text("Starting · no output frames observed")) }
-            } catch { fail(app.id,error) }
+                } else { statuses[app.id] = .init(L10n.text("Starting · no output frames observed"), display: .transition) }
+            } catch { fail(app.id, error, evidence: failureEvidence) }
         }
     }
     private func recordHoldFailure(_ id: String, _ session: TapSession, _ error: Error) {
@@ -304,14 +327,20 @@ actor AudioController {
             quarantined[id] = session
             fatalError=L10n.text("Audio cleanup could not be confirmed. Quit AppMixer before starting another route. %@", session.cleanupError?.localizedDescription ?? "")
         }
-        statuses[id] = .init(L10n.text("Processing and source mute failed: %@ Original playback may continue.",error.localizedDescription))
+        statuses[id] = .init(L10n.text("Processing and source mute failed: %@ Original playback may continue.", routeErrorDetail(error)),
+                             display: .safetyDetail)
     }
 
-    private func fail(_ id:String,_ error:Error) {
+    private func fail(_ id: String, _ error: Error, evidence: RouteNotice.FailureEvidence = .unspecified) {
+        let failure = error as? HALFailure
+        let displayEvidence = failure?.presentationOperation != nil ? .authorizationUnverified : evidence
+        let display = RouteNotice.Display.failure(revision: revision, selectedOutputUID: preferences[id]?.outputUID,
+                                                 evidence: displayEvidence)
+        let detail = routeErrorDetail(error)
         failed.insert(id)
         activeRouteIDs.remove(id)
         guard let session = sessions[id] else {
-            statuses[id] = .init(L10n.text("Not applied: %@ Original playback may continue.",error.localizedDescription))
+            statuses[id] = .init(L10n.text("Not applied: %@ Original playback may continue.", detail), display: display)
             return
         }
         if session.cleanupError != nil {
@@ -322,14 +351,20 @@ actor AudioController {
         if session.sourceMuteRequested || retainExplicitTap(enabled: enabled, preference: preferences[id]) {
             do {
                 try session.hold()
-                statuses[id] = .init(L10n.text("Processing paused: %@ Source mute requested; restore defaults manually if needed.",error.localizedDescription))
+                statuses[id] = .init(L10n.text("Processing paused: %@ Source mute requested; restore defaults manually if needed.", detail), display: display)
             } catch { recordHoldFailure(id, session, error) }
         } else {
             if intent.isCurrent(revision) { retire(id) }
             else { session.silenceOutput() }
-            statuses[id] = .init(L10n.text("Not applied: %@ Original playback may continue.",error.localizedDescription))
+            statuses[id] = .init(L10n.text("Not applied: %@ Original playback may continue.", detail), display: display)
         }
     }
+    private func routeErrorDetail(_ error: Error) -> String {
+        guard let failure = error as? HALFailure else { return error.localizedDescription }
+        return L10n.text("%1$@: error %2$d (0x%3$@).", failure.presentationOperation ?? failure.operation,
+                         failure.code, String(UInt32(bitPattern: failure.code), radix: 16))
+    }
+
     func shutdown() {
         guard !closed else { return }; closed=true
         for (var address,block) in listeners { AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject),&address,notificationQueue,block) }

@@ -22,6 +22,8 @@ cat > "$host/Info.plist" <<'PLIST'
 PLIST
 
 if [[ "${1:-}" == --production ]]; then
+  version="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$host/Info.plist"
   python3 - "$scratch/ProductionPanel.swift" <<'EXTRACT'
 from pathlib import Path
 import sys
@@ -37,7 +39,7 @@ EXTRACT
     Sources/Localization.swift Sources/RouteNotice.swift Tools/DesignPreview/DesignPreview.swift -o "$preview"
   "$preview" production-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
   "$preview" production-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
-  board="$out/AppMixer-0.1.5-生产面板离屏预览.png"
+  board="$out/AppMixer-$version-生产面板离屏预览.png"
   "$preview" compose "$board" "$scratch/light.png" "$scratch/dark.png"
   printf '%s\n' "$board"
   exit 0

@@ -1500,24 +1500,6 @@
         }
       }
     },
-    "Offline": {
-      "comment": "Short menu label for an explicitly selected output that is no longer present.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Offline"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未连接"
-          }
-        }
-      }
-    },
     "Pin %@": {
       "comment": "Pin-button action; %@ is the system-provided full application name.",
       "extractionState": "manual",
@@ -1586,6 +1568,258 @@
           "stringUnit": {
             "state": "translated",
             "value": "未固定"
+          }
+        }
+      }
+    },
+    "Unavailable": {
+      "comment": "Compact output selector title for a selected device absent from the current output list.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不可用"
+          }
+        }
+      }
+    },
+    "Output unavailable": {
+      "comment": "Short warning for a selected output absent from AppMixer’s current output list.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Output unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输出不可用"
+          }
+        }
+      }
+    },
+    "Audio routing failed": {
+      "comment": "Short label for a confirmed, current audio route failure.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio routing failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频路由失败"
+          }
+        }
+      }
+    },
+    "Selected Output: %@": {
+      "comment": "Help and accessibility value for a selected unavailable output; the device name is not shortened.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected Output: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指定输出：%@"
+          }
+        }
+      }
+    },
+    "Close": {
+      "comment": "Closes the row warning details.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        }
+      }
+    },
+    "Audio processing was declined in AppMixer. Use AppMixer Actions to enable it.": {
+      "comment": "Single global notice after the user declines enabling processing in AppMixer.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio processing was declined in AppMixer. Use AppMixer Actions to enable it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你已在 AppMixer 中选择不启用音频处理。可在 AppMixer 操作菜单中启用。"
+          }
+        }
+      }
+    },
+    "System audio permission could not be verified. If macOS denied access, allow AppMixer in System Settings and reopen it.": {
+      "comment": "Single global notice when a failure prevents verifying macOS system audio permission.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System audio permission could not be verified. If macOS denied access, allow AppMixer in System Settings and reopen it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认系统音频录制权限。如果 macOS 拒绝了访问，请在「系统设置」中允许 AppMixer，然后重新打开 AppMixer。"
+          }
+        }
+      }
+    },
+    "Audio could not start": {
+      "comment": "Short audio start failure reason. Permission guidance appears separately.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio could not start"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法启动音频处理"
+          }
+        }
+      }
+    },
+    "%1$@: error %2$d (0x%3$@).": {
+      "comment": "Short failure reason and technical error codes. Permission guidance appears separately.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: error %2$d (0x%3$@)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@：错误 %2$d（0x%3$@）。"
+          }
+        }
+      }
+    },
+    "%@ is not in AppMixer’s current output list.": {
+      "comment": "Reason for an unavailable output. %@ is the full device name; absence does not imply physical disconnection.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is not in AppMixer’s current output list."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AppMixer 当前的输出清单中没有 %@。"
+          }
+        }
+      }
+    },
+    "%@ is not in AppMixer’s current output list. AppMixer requested source mute.": {
+      "comment": "Details when a device is unavailable and source mute has been requested. %@ is the full device name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is not in AppMixer’s current output list. AppMixer requested source mute."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AppMixer 当前的输出清单中没有 %@。AppMixer 已请求将原始输出静音。"
+          }
+        }
+      }
+    },
+    "Check the device or choose an output from this app’s output menu.": {
+      "comment": "User-directed route troubleshooting shown in the detail popover. AppMixer does not take action here.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the device or choose an output from this app’s output menu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查设备，或在此应用的输出菜单中选择输出。"
+          }
+        }
+      }
+    },
+    "Show details for %1$@: %2$@": {
+      "comment": "VoiceOver action for a row's warning button; first placeholder is the app name, second is the issue summary.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show details for %1$@: %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看 %1$@ 的详情：%2$@"
+          }
+        }
+      }
+    },
+    "No rendered frames for 4 seconds": {
+      "comment": "Audio route failure when no render progress has been observed in the last four seconds.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No rendered frames for 4 seconds"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4 秒内未观察到渲染帧"
           }
         }
       }

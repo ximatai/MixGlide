@@ -6,6 +6,14 @@ import Synchronization
 
 struct HALFailure: LocalizedError {
     let operation: String; let code: OSStatus
+    // Existing start errors carry a separate, permission-neutral reason for UI presentation.
+    let presentationOperation: String?
+
+    init(operation: String, code: OSStatus, presentationOperation: String? = nil) {
+        self.operation = operation
+        self.code = code
+        self.presentationOperation = presentationOperation
+    }
     var errorDescription: String? { L10n.text("%1$@: error %2$d (0x%3$@). Check System Audio Recording permission and the device, then retry manually.", operation, code, String(UInt32(bitPattern:code),radix:16)) }
 }
 func checked(_ code: OSStatus, _ operation: String) throws { if code != noErr { throw HALFailure(operation: operation, code: code) } }
@@ -292,7 +300,8 @@ func holdRoute(fence: () -> Void, muteSource: () throws -> Void, stopOutput: () 
 }
 
 func audioStartFailure(_ code: OSStatus) -> HALFailure {
-    HALFailure(operation: L10n.text("Audio could not start. If you denied System Audio Recording, allow AppMixer in System Settings, then reopen it"), code: code)
+    HALFailure(operation: L10n.text("Audio could not start. If you denied System Audio Recording, allow AppMixer in System Settings, then reopen it"), code: code,
+               presentationOperation: L10n.text("Audio could not start"))
 }
 
 // Shared only by the UI and control actor. Never accessed by the IO callback.

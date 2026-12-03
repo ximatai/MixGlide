@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum MixerRowControl: Hashable {
-    case pin, volume, mute, output, retry
+    case pin, volume, mute, output, issue, retry
 }
 
 enum MixerPanelFocus: Hashable {
@@ -28,6 +28,7 @@ struct MixerVolumeKeySequence {
     @State private var dragRows: [AudioApp]?
     @State private var selectedAppID: AudioApp.ID?
     @State private var volumeKeySequence = MixerVolumeKeySequence()
+    @State private var focusedIssueRowID: AudioApp.ID?
     @FocusState private var focusedControl: MixerPanelFocus?
 
     private var rows: [AudioApp] { dragRows ?? model.apps }
@@ -38,11 +39,22 @@ struct MixerVolumeKeySequence {
         ScrollViewReader { proxy in
             panelContent(compact: panelWidth < 560, proxy: proxy)
                 .frame(width: panelWidth)
-            .onChange(of: rows.map(\.id)) { _, _ in scrollToFocusedRow(using: proxy) }
+            .onChange(of: rows.map(\.id)) { _, ids in
+                if let id = focusedIssueRowID, !ids.contains(id) {
+                    focusedIssueRowID = nil
+                    if !model.needsConsent, focusedControl == nil || focusedControl == .row(id, .issue) {
+                        focusedControl = .actions
+                    }
+                }
+                scrollToFocusedRow(using: proxy)
+            }
             .onChange(of: focusedControl) { _, focus in
                 if focus != .navigation { volumeKeySequence.reset() }
-                if case let .row(id, _) = focus {
-                    selectedAppID = id
+                if case let .row(id, _) = focus { selectedAppID = id }
+                if case let .row(id, .issue) = focus {
+                    focusedIssueRowID = id
+                } else if focus != nil {
+                    focusedIssueRowID = nil
                 }
                 scrollToFocusedRow(using: proxy)
             }
@@ -54,6 +66,7 @@ struct MixerVolumeKeySequence {
         .onDisappear {
             dragRows = nil
             selectedAppID = nil
+            focusedIssueRowID = nil
             volumeKeySequence.reset()
         }
         .alert(L10n.text("Let AppMixer process the audio of the apps you choose?"), isPresented: $model.needsConsent) {
@@ -80,6 +93,11 @@ struct MixerVolumeKeySequence {
             header
             if let error = model.globalError {
                 Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
+            } else if let permission = model.permissionNotice {
+                Text(permissionMessage(permission))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
             }
             if rows.isEmpty {
                 Text(L10n.text("Apps appear here when they play audio."))
@@ -105,6 +123,15 @@ struct MixerVolumeKeySequence {
             }
         }
         .padding(10)
+    }
+
+    private func permissionMessage(_ permission: MixerPermissionNotice) -> String {
+        switch permission {
+        case .appDeclined:
+            L10n.text("Audio processing was declined in AppMixer. Use AppMixer Actions to enable it.")
+        case .systemUnverified:
+            L10n.text("System audio permission could not be verified. If macOS denied access, allow AppMixer in System Settings and reopen it.")
+        }
     }
 
     private var header: some View {
@@ -226,15 +253,19 @@ struct MixerVolumeKeySequence {
     let focusedControl: FocusState<MixerPanelFocus?>.Binding
     let onTogglePin: () -> Void
     let onEditingVolume: (Bool) -> Void
+    @State private var issuePresented = false
+    @State private var issueOpenedFromKeyboardFocus = false
 
+    private var issueFocus: MixerPanelFocus { .row(app.id, .issue) }
     private var preference: Preference { model.preference(app) }
 
     var body: some View {
         let preference = preference
         let percent = L10n.percent(preference.volume)
+        let issue = model.rowIssue(for: app)
 
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: compact ? 5 : 7) {
+            HStack(spacing: compact ? 4 : 7) {
                 pinButton
                 Group {
                     if let url = app.url {
@@ -249,7 +280,7 @@ struct MixerVolumeKeySequence {
                 Text(app.name)
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
-                    .frame(width: compact ? 68 : 104, alignment: .leading)
+                    .frame(width: compact ? 54 : 104, alignment: .leading)
                     .help(app.name)
                     .accessibilityLabel(app.active ? L10n.text("%@, output active", app.name) : L10n.text("%@, idle", app.name))
 
@@ -283,9 +314,10 @@ struct MixerVolumeKeySequence {
                 .accessibilityLabel(preference.muted ? L10n.text("Unmute %@", app.name) : L10n.text("Mute %@", app.name))
                 .help(preference.muted ? L10n.text("Unmute and restore %@", percent) : L10n.text("Mute"))
 
-                outputMenu
+                outputMenu(issue: issue)
+                issueSlot(issue)
             }
-            if let notice = model.inlineNotice(for: app) {
+            if let notice = model.inlineNotice(for: app, issue: issue) {
                 HStack(alignment: .top, spacing: 6) {
                     Text(notice)
                         .font(.caption2)
@@ -298,16 +330,26 @@ struct MixerVolumeKeySequence {
                             .focused(focusedControl, equals: .row(app.id, .retry))
                     }
                 }
-                .padding(.leading, compact ? 60 : 64)
+                .padding(.leading, compact ? 58 : 64)
             }
         }
         // A wrapped notice must fit the controls' width and never shift their columns.
-        .frame(width: compact ? 482 : 558, alignment: .leading)
+        .frame(width: compact ? 482 : 589, alignment: .leading)
         .padding(.horizontal, 8)
         .padding(.vertical, 9)
         .background {
             if keyboardSelected {
                 RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.12))
+            }
+        }
+        .onChange(of: issue != nil) { _, hasIssue in
+            guard !hasIssue else { return }
+            dismissIssue(issueStillExists: false)
+        }
+        .onChange(of: focusedControl.wrappedValue) { oldFocus, focus in
+            // SwiftUI can clear focus when the button leaves its reserved slot.
+            if oldFocus == issueFocus, focus == nil, model.rowIssue(for: app) == nil, !model.needsConsent {
+                focusedControl.wrappedValue = issueFallbackFocus
             }
         }
         .contextMenu {
@@ -340,18 +382,99 @@ struct MixerVolumeKeySequence {
         .help(title)
     }
 
-    private var outputMenu: some View {
+    @ViewBuilder private func issueSlot(_ issue: MixerRowIssue?) -> some View {
+        ZStack {
+            if let issue {
+                let summary = issueSummary(issue)
+                Button {
+                    issueOpenedFromKeyboardFocus = focusedControl.wrappedValue == issueFocus
+                    issuePresented = true
+                } label: {
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 24, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .focused(focusedControl, equals: issueFocus)
+                .accessibilityLabel(L10n.text("Show details for %1$@: %2$@", app.name, summary))
+                .help(summary)
+            } else {
+                Color.clear
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(width: 24, height: 26)
+        .popover(isPresented: issuePresentation, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
+            if let issue {
+                MixerIssuePopover(title: issueSummary(issue), detail: issueDetail(issue)) {
+                    dismissIssue(issueStillExists: model.rowIssue(for: app) != nil)
+                }
+            }
+        }
+    }
+
+    private var issuePresentation: Binding<Bool> {
+        Binding(get: { issuePresented }, set: { presented in
+            if presented {
+                issuePresented = true
+            } else if issuePresented {
+                dismissIssue(issueStillExists: model.rowIssue(for: app) != nil)
+            }
+        })
+    }
+
+    private var issueFallbackFocus: MixerPanelFocus {
+        model.apps.contains(where: { $0.id == app.id && $0.controllable }) ? .row(app.id, .output) : .actions
+    }
+
+    private func dismissIssue(issueStillExists: Bool) {
+        let focus = focusedControl.wrappedValue
+        let hadIssueFocus = focus == issueFocus || (issuePresented && focus == nil && issueOpenedFromKeyboardFocus)
+        issuePresented = false
+        issueOpenedFromKeyboardFocus = false
+        if hadIssueFocus, !model.needsConsent {
+            let fallback = issueFallbackFocus
+            focusedControl.wrappedValue = issueStillExists && fallback != .actions ? issueFocus : fallback
+        }
+    }
+
+    private func issueSummary(_ issue: MixerRowIssue) -> String {
+        switch issue {
+        case .outputUnavailable: L10n.text("Output unavailable")
+        case .routingFailed: L10n.text("Audio routing failed")
+        }
+    }
+
+    private func issueDetail(_ issue: MixerRowIssue) -> String {
+        switch issue {
+        case .outputUnavailable:
+            if model.routeNotice(for: app)?.display == .missingOutputHeld {
+                return L10n.text("%@ is not in AppMixer’s current output list. AppMixer requested source mute.", outputLabel)
+            }
+            return L10n.text("%@ is not in AppMixer’s current output list.", outputLabel)
+        case let .routingFailed(detail):
+            return detail
+        }
+    }
+
+    private func outputMenu(issue: MixerRowIssue?) -> some View {
         let output = outputLabel
-        let missing = explicitOutputIsMissing(uid: preference.outputUID, devices: model.devices,
-                                              inventoryKnown: model.outputInventoryKnown)
-        let width: CGFloat = compact ? 86 : 108
+        let missing = model.isSelectedOutputUnavailable(for: app)
+        let width: CGFloat = compact ? 78 : 108
         let accessibilityOutput = missing ? L10n.text("%@ · unavailable", output) : output
-        let status = model.statuses[app.id]?.message ?? L10n.text("Checking…")
+        let notice = model.routeNotice(for: app)
+        let safetyMessage = notice?.safetyMessage
+        let status = safetyMessage ?? issue.map(issueSummary) ?? notice?.message ?? L10n.text("Checking…")
         let explanation: String
         if !preference.customized {
             explanation = L10n.text("Output: %1$@\n%2$@", accessibilityOutput, status)
         } else if preference.outputUID == nil {
             explanation = L10n.text("Following System: %1$@\n%2$@", accessibilityOutput, status)
+        } else if case .outputUnavailable = issue, safetyMessage == nil {
+            explanation = L10n.text("Selected Output: %@", accessibilityOutput)
         } else {
             explanation = L10n.text("Selected Output: %1$@\n%2$@", accessibilityOutput, status)
         }
@@ -382,9 +505,9 @@ struct MixerVolumeKeySequence {
                 Text(L10n.text("%@ · unavailable", output))
             }
         } label: {
-            Text(shortOutputTitle(missing ? L10n.text("Offline") : output, width: width - 29))
+            Text(missing ? L10n.text("Unavailable") : shortOutputTitle(output, width: width - 29))
                 .lineLimit(1)
-                .font(.system(size: 11))
+                .font(.system(size: compact && missing ? 10.5 : 11))
                 .foregroundStyle(missing ? Color.secondary : Color.primary)
                 .padding(.trailing, 17)
                 .frame(width: width, height: 26, alignment: .leading)
@@ -399,7 +522,7 @@ struct MixerVolumeKeySequence {
         .overlay(alignment: .trailing) {
             Image(systemName: "chevron.down")
                 .font(.system(size: 8, weight: .semibold))
-                .padding(.trailing, 5)
+                .padding(.trailing, 3)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -434,21 +557,71 @@ struct MixerVolumeKeySequence {
     }
 }
 
-private func explicitOutputIsMissing(uid: String?, devices: [OutputDevice], inventoryKnown: Bool) -> Bool {
-    guard let uid, inventoryKnown else { return false }
-    return !devices.contains { $0.uid == uid }
+private struct MixerIssuePopover: View {
+    let title: String
+    let detail: String
+    let close: () -> Void
+    @FocusState private var closeFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            ViewThatFits(in: .vertical) {
+                message.fixedSize(horizontal: false, vertical: true)
+                ScrollView { message }
+            }
+            .font(.callout)
+            .frame(maxHeight: 180)
+            HStack {
+                Spacer()
+                Button(L10n.text("Close"), action: close)
+                    .keyboardShortcut(.cancelAction)
+                    .focused($closeFocused)
+            }
+        }
+        .padding(16)
+        .frame(width: 300)
+        .defaultFocus($closeFocused, true)
+    }
+
+    private var message: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(detail)
+            Text(L10n.text("Check the device or choose an output from this app’s output menu."))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 private extension MixerModel {
     func inlineNotice(for app: AudioApp) -> String? {
-        let status = statuses[app.id]
-        if !app.controllable { return status?.message }
-        let saved = preference(app)
-        guard saved.customized, !activeRouteIDs.contains(app.id) else { return nil }
-        if !app.active && status?.display == .waitingForApp { return nil }
-        if status?.display == .missingOutputHeld
-            && explicitOutputIsMissing(uid: saved.outputUID, devices: devices, inventoryKnown: outputInventoryKnown) { return nil }
-        return status?.message
+        inlineNotice(for: app, issue: rowIssue(for: app))
+    }
+
+    func inlineNotice(for app: AudioApp, issue: MixerRowIssue?) -> String? {
+        guard let status = routeNotice(for: app) else { return nil }
+        if let warning = status.safetyMessage { return warning }
+        if !app.controllable { return status.message }
+        guard preference(app).customized, !activeRouteIDs.contains(app.id) else { return nil }
+        // Only a routing failure moves the route's full message into the popover.
+        if case .routingFailed = issue { return nil }
+        switch status.display {
+        case .transition: return nil
+        case .inventoryUnknown where globalError != nil: return nil
+        case .processingOff where globalError == nil && permissionNotice == .appDeclined: return nil
+        case .waitingForApp where !app.active: return nil
+        case .missingOutputHeld where isSelectedOutputUnavailable(for: app): return nil
+        default: return status.message
+        }
+    }
+}
+
+private extension RouteNotice {
+    var safetyMessage: String? {
+        if case .safetyDetail = display { return message }
+        return nil
     }
 }
 
@@ -531,10 +704,10 @@ func runSelfTests()->Int {
           keys.accepts(appID: "neighbor", key: "R", isRepeat: false) else { return 9 }
     keys.reset()
     guard !keys.accepts(appID: "neighbor", key: "R", isRepeat: true) else { return 10 }
-    guard explicitOutputIsMissing(uid: "headphones", devices: [], inventoryKnown: true),
-          !explicitOutputIsMissing(uid: "headphones", devices: [], inventoryKnown: false),
-          !explicitOutputIsMissing(uid: "headphones", devices: devices, inventoryKnown: true),
-          !explicitOutputIsMissing(uid: nil, devices: [], inventoryKnown: true) else { return 11 }
+    guard confirmedOutputUnavailable(uid: "headphones", inventoryKnown: true, containsUID: false),
+          !confirmedOutputUnavailable(uid: "headphones", inventoryKnown: false, containsUID: false),
+          !confirmedOutputUnavailable(uid: "headphones", inventoryKnown: true, containsUID: true),
+          !confirmedOutputUnavailable(uid: nil, inventoryKnown: true, containsUID: false) else { return 11 }
     print("PANEL PASS: repeat target stays tied to key-down; known-empty and unknown inventories differ")
     print("MODEL PASS: follow system, explicit UID, disconnected wait (no speaker fallback), mute restoration, Codable roundtrip")
     return 0

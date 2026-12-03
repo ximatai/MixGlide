@@ -67,11 +67,29 @@ struct Preference {
     var statuses: [String: RouteNotice] {
         [
             "safari": .init(L10n.text("Rendering to %@ · device playback is not verified", devices[0].name)),
-            "music": .init(L10n.text("Device unavailable · source mute requested"), display: .missingOutputHeld),
-            "quicktime": .init(L10n.text("Processing and source mute failed: %@ Original playback may continue.",
-                                        "Example output · Studio USB Headphones · Stream Monitor 2")),
+            "music": .init(L10n.text("Processing and source mute failed: %@ Original playback may continue.",
+                                    L10n.text("Audio could not start")), display: .safetyDetail),
+            "quicktime": .init(L10n.text("No rendered frames for 4 seconds after one recovery attempt"),
+                                display: .failure(revision: 1, selectedOutputUID: "speaker", evidence: .confirmedRoute)),
             "archive": .init(L10n.text("Saved · waiting for the app to start"), display: .waitingForApp)
         ]
+    }
+    let permissionNotice: MixerPermissionNotice? = nil
+
+    func routeNotice(for app: AudioApp) -> RouteNotice? {
+        currentRouteNotice(statuses[app.id], revision: 1, appliedRevision: 1)
+    }
+
+    func isSelectedOutputUnavailable(for app: AudioApp) -> Bool {
+        let uid = preference(app).outputUID
+        return confirmedOutputUnavailable(uid: uid, inventoryKnown: outputInventoryKnown,
+                                          containsUID: devices.contains { $0.uid == uid })
+    }
+
+    func rowIssue(for app: AudioApp) -> MixerRowIssue? {
+        classifyMixerRowIssue(outputUnavailable: isSelectedOutputUnavailable(for: app),
+                              currentNotice: routeNotice(for: app),
+                              rendering: activeRouteIDs.contains(app.id), globallyBlocked: false)
     }
     #else
     var statuses: [String: String] {
@@ -217,8 +235,8 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                     .foregroundStyle(Color(red: 0.30, green: 0.35, blue: 0.42))
             }
             #if PRODUCTION_PANEL
-            card("0.1.5 · 生产面板", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: true)
-            card("0.1.5 · 生产面板", detail: "English · 深色 · 520 pt", image: images[1], headline: true)
+            card("\(previewVersion) · 生产面板", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: true)
+            card("\(previewVersion) · 生产面板", detail: "English · 深色 · 520 pt", image: images[1], headline: true)
             #else
             card("上一轮 · 名称列图钉状态", detail: "简体中文 · 浅色 · 680 pt", image: images[0], headline: false)
             card("已确认 · 行首图钉按钮", detail: "简体中文 · 浅色 · 680 pt", image: images[1], headline: true)
@@ -231,9 +249,13 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         .background(Color(red: 0.93, green: 0.95, blue: 0.97))
     }
 
+    private static var previewVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+
     private static var boardSubtitle: String {
         #if PRODUCTION_PANEL
-        "0.1.5 生产 SwiftUI 视图 · 模拟数据离屏渲染 · 非运行截图"
+        "\(previewVersion) 生产 SwiftUI 视图 · 模拟数据离屏渲染 · 非运行截图"
         #else
         "行首图钉 · 原生 SwiftUI 离屏对照 · 模拟数据，非实际应用截图"
         #endif
