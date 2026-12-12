@@ -1,0 +1,87 @@
+import Foundation
+
+/// Keep the v1 keys compatible with existing installs. Runtime route evidence is never persisted.
+struct MixerPreferencesStore {
+    private let defaults: UserDefaults
+    private let ignoredKey = "AppMixer.IgnoredApplications.v1"
+    var ignoredApps: [String: String] {
+        get { defaults.dictionary(forKey: ignoredKey) as? [String: String] ?? [:] }
+        nonmutating set { defaults.set(newValue, forKey: ignoredKey) }
+    }
+    private let softwareKey = "AppMixer.SoftwareVolume.v1"
+    var softwareVolumes: [String: SoftwareVolumePreference] {
+        get {
+            let saved: [String: SoftwareVolumePreference] = read(softwareKey) ?? [:]
+            return saved.filter { !$0.key.isEmpty && $0.value.valid }
+        }
+        nonmutating set { write(newValue, key: softwareKey) }
+    }
+    private let routesKey = "AppMixer.Preferences.v1"
+    private let pinsKey = "AppMixer.PinnedApplications.v1"
+    private let orderKey = "AppMixer.PinnedOrder.v1"
+    private let scenesKey = "AppMixer.VolumeScenes.v1"
+    private let memoryKey = "AppMixer.DeviceVolumes.v1"
+    private let guideKey = "AppMixer.IntroductionDismissed.v1"
+    private let enabledKey = "AppMixer.ProcessingEnabled"
+
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    var appearance: MixerAppearance {
+        get {
+            let values = defaults.dictionary(forKey: "AppMixer.Appearance.v1") ?? [:]
+            return MixerAppearance(
+                layout: (values["layout"] as? String).flatMap(MixerAppearance.Layout.init(rawValue:)) ?? .capsule,
+                palette: (values["palette"] as? String).flatMap(MixerAppearance.Palette.init(rawValue:)) ?? .system,
+                showPercent: values["percent"] as? Bool ?? true)
+        }
+        nonmutating set {
+            defaults.set(["layout": newValue.layout.rawValue, "palette": newValue.palette.rawValue,
+                          "percent": newValue.showPercent], forKey: "AppMixer.Appearance.v1")
+        }
+    }
+
+    var showIntroduction: Bool {
+        !defaults.bool(forKey: guideKey) && defaults.object(forKey: enabledKey) == nil
+    }
+    func dismissIntroduction() { defaults.set(true, forKey: guideKey) }
+
+    func deviceVolumes() -> DeviceVolumeMemory {
+        DeviceVolumeMemory(read(memoryKey) ?? [:])
+    }
+    func saveDeviceVolumes(_ memory: DeviceVolumeMemory) { write(memory.entries, key: memoryKey) }
+
+    var enabled: Bool {
+        get { defaults.bool(forKey: enabledKey) }
+        nonmutating set { defaults.set(newValue, forKey: enabledKey) }
+    }
+
+    private func read<T: Decodable>(_ key: String) -> T? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func write<T: Encodable>(_ value: T, key: String) {
+        if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key) }
+    }
+
+    func routes() -> [String: Preference] { restoredRoutingPreferences(read(routesKey) ?? [:]) }
+    func scenes() -> [VolumeScene] { VolumeScene.normalized(read(scenesKey) ?? []) }
+
+    func loadPins() -> (pins: [String: PinnedApplication], order: PinnedOrder) {
+        let stored: [String: PinnedApplication]? = read(pinsKey)
+        // Corrupt pin data cannot tell us whether the order contains obsolete IDs.
+        guard stored != nil || defaults.object(forKey: pinsKey) == nil else { return ([:], PinnedOrder()) }
+        if let stored { savePins(stored) } // Strip legacy paths.
+        let pins = stored ?? [:]
+        let raw = defaults.object(forKey: orderKey)
+        let ids = (raw as? [Any])?.compactMap { $0 as? String } ?? []
+        let order = PinnedOrder(saved: ids, pins: pins)
+        if (raw != nil || !order.ids.isEmpty), raw as? [String] != order.ids { saveOrder(order) }
+        return (pins, order)
+    }
+
+    func saveRoutes(_ routes: [String: Preference]) { write(routes, key: routesKey) }
+    func saveScenes(_ scenes: [VolumeScene]) { write(scenes, key: scenesKey) }
+    func savePins(_ pins: [String: PinnedApplication]) { write(pins, key: pinsKey) }
+    func saveOrder(_ order: PinnedOrder) { defaults.set(order.ids, forKey: orderKey) }
+}

@@ -13,6 +13,8 @@ struct AMRenderState {
  _Atomic(uint64_t) callbacks;
  _Atomic(uint64_t) nonzeroFrames;
  _Atomic(uint64_t) renderedFrames;
+ _Atomic(bool) metering;
+ _Atomic(float) inputPeak;
  float current, step;
  uint32_t inputOffset;
 };
@@ -20,7 +22,8 @@ AMRenderState *AMCreate(float rate, uint32_t offset) {
  AMRenderState *s = calloc(1, sizeof(*s));
  if (!s) return NULL;
  atomic_init(&s->target, 0); atomic_init(&s->fenced, false); atomic_init(&s->inFlight, 0); atomic_init(&s->callbacks, 0); atomic_init(&s->nonzeroFrames, 0); atomic_init(&s->renderedFrames, 0);
- if (!atomic_is_lock_free(&s->target) || !atomic_is_lock_free(&s->fenced) || !atomic_is_lock_free(&s->inFlight) || !atomic_is_lock_free(&s->callbacks) || !atomic_is_lock_free(&s->nonzeroFrames) || !atomic_is_lock_free(&s->renderedFrames)) { free(s); return NULL; }
+ atomic_init(&s->metering, false); atomic_init(&s->inputPeak, -1);
+ if (!atomic_is_lock_free(&s->target) || !atomic_is_lock_free(&s->fenced) || !atomic_is_lock_free(&s->inFlight) || !atomic_is_lock_free(&s->callbacks) || !atomic_is_lock_free(&s->nonzeroFrames) || !atomic_is_lock_free(&s->renderedFrames) || !atomic_is_lock_free(&s->metering) || !atomic_is_lock_free(&s->inputPeak)) { free(s); return NULL; }
  s->step = 1.0f / fmaxf(rate * 0.01f, 1); s->inputOffset = offset; return s;
 }
 void AMDestroy(AMRenderState *s) { free(s); }
@@ -30,6 +33,18 @@ uint32_t AMInFlight(AMRenderState *s) { return atomic_load_explicit(&s->inFlight
 uint64_t AMCallbacks(AMRenderState *s) { return atomic_load_explicit(&s->callbacks,memory_order_relaxed); }
 uint64_t AMRenderedFrames(AMRenderState *s) { return atomic_load_explicit(&s->renderedFrames,memory_order_relaxed); }
 uint64_t AMNonzeroFrames(AMRenderState *s) { return atomic_load_explicit(&s->nonzeroFrames,memory_order_relaxed); }
+void AMSetMetering(AMRenderState *s, bool enabled) {
+ atomic_store_explicit(&s->metering, enabled, memory_order_relaxed);
+ if (!enabled) (void)AMTakeInputPeak(s);
+}
+float AMTakeInputPeak(AMRenderState *s) {
+ return atomic_exchange_explicit(&s->inputPeak, -1, memory_order_relaxed);
+}
+static void AMAccumulatePeak(AMRenderState *s, float peak) {
+ float previous = atomic_load_explicit(&s->inputPeak, memory_order_relaxed);
+ while (peak > previous && !atomic_compare_exchange_weak_explicit(&s->inputPeak, &previous, peak,
+                                                                  memory_order_relaxed, memory_order_relaxed)) {}
+}
 // Channel lookup is bounded by the device's AudioBufferList. No allocations, locks, logging or ARC.
 static float *channel(const AudioBufferList *list, uint32_t ch, uint32_t *stride, uint32_t *frames) {
  if (!list) return NULL;
@@ -61,12 +76,20 @@ OSStatus AMIOProc(AudioDeviceID d,const AudioTimeStamp *n,const AudioBufferList 
  for(uint32_t c=0;c<2;c++) { ip[c]=channel(in,s->inputOffset+c,&is[c],&nf[c]); op[c]=channel(out,c,&os[c],&of[c]); }
  uint32_t frames = fminf(fminf(nf[0],nf[1]),fminf(of[0],of[1]));
  float target=atomic_load_explicit(&s->target,memory_order_relaxed); uint64_t nonzero=0;
+ const bool metering=atomic_load_explicit(&s->metering,memory_order_relaxed);
+ float peak=0;
  if(layoutValid&&ip[0]&&ip[1]&&op[0]&&op[1]) for(uint32_t f=0;f<frames;f++) {
   float delta=target-s->current; s->current += fmaxf(-s->step,fminf(s->step,delta));
   float l=ip[0][f*is[0]],r=ip[1][f*is[1]];
   if (s->current > 0) { op[0][f*os[0]]=l*s->current; op[1][f*os[1]]=r*s->current; }
-  if(fabsf(l)>0.000001f || fabsf(r)>0.000001f) nonzero++;
+  float left=fabsf(l),right=fabsf(r);
+  if(left>0.000001f || right>0.000001f) nonzero++;
+  if(metering) {
+   if(left>peak) peak=left;
+   if(right>peak) peak=right;
+  }
  }
+ if(metering && layoutValid && ip[0] && ip[1] && op[0] && op[1] && frames>0) AMAccumulatePeak(s,peak);
  if(layoutValid&&ip[0]&&ip[1]&&op[0]&&op[1]) atomic_fetch_add_explicit(&s->renderedFrames,frames,memory_order_relaxed);
  atomic_fetch_add_explicit(&s->callbacks,1,memory_order_relaxed);
  atomic_fetch_add_explicit(&s->nonzeroFrames,nonzero,memory_order_relaxed);
@@ -74,6 +97,31 @@ OSStatus AMIOProc(AudioDeviceID d,const AudioTimeStamp *n,const AudioBufferList 
  return noErr;
 }
 OSStatus AMRegister(AudioDeviceID d, AMRenderState *s, AudioDeviceIOProcID *proc) { return AudioDeviceCreateIOProcID(d, AMIOProc, s, proc); }
+static OSStatus AMMonitorIOProc(AudioDeviceID d, const AudioTimeStamp *n, const AudioBufferList *in,
+                                const AudioTimeStamp *it, AudioBufferList *out, const AudioTimeStamp *ot, void *ctx) {
+ AMRenderState *s=ctx;
+ atomic_fetch_add_explicit(&s->inFlight,1,memory_order_acquire);
+ if (!atomic_load_explicit(&s->fenced,memory_order_acquire) && in) {
+  uint32_t channels=0;
+  for (uint32_t b=0;b<in->mNumberBuffers;b++) channels+=in->mBuffers[b].mNumberChannels;
+  uint32_t leftStride=0,rightStride=0,leftFrames=0,rightFrames=0;
+  const float *left=channel(in,0,&leftStride,&leftFrames),*right=channel(in,1,&rightStride,&rightFrames);
+  if (channels==2 && left && right && leftFrames>0 && leftFrames==rightFrames) {
+   float peak=0;
+   for (uint32_t frame=0;frame<leftFrames;frame++) {
+    float l=fabsf(left[frame*leftStride]),r=fabsf(right[frame*rightStride]);
+    if (l>peak) peak=l;
+    if (r>peak) peak=r;
+   }
+   AMAccumulatePeak(s,peak);
+  }
+ }
+ atomic_fetch_sub_explicit(&s->inFlight,1,memory_order_release);
+ return noErr;
+}
+OSStatus AMRegisterMonitor(AudioDeviceID d, AMRenderState *s, AudioDeviceIOProcID *proc) {
+ return AudioDeviceCreateIOProcID(d, AMMonitorIOProc, s, proc);
+}
 OSStatus AMEnableTapInputOnly(AudioDeviceID d, AudioDeviceIOProcID proc, uint32_t tapStreamIndex) {
  AudioObjectPropertyAddress a={kAudioDevicePropertyStreams,kAudioDevicePropertyScopeInput,kAudioObjectPropertyElementMain};
  UInt32 bytes=0; OSStatus e=AudioObjectGetPropertyDataSize(d,&a,0,NULL,&bytes); if(e) return e;
@@ -110,5 +158,29 @@ int AMSelfTest(void) {
  for(int i=1;i<480;i++) if(fabsf(ol[i]-ol[i-1])>0.0011f) return 8;
  pi.buffers[1].mData=NULL; AMIOProc(0,NULL,(AudioBufferList*)&pi,NULL,(AudioBufferList*)&po,NULL,s);
  for(int i=0;i<1024;i++) if(ol[i]!=0 || orr[i]!=0) return 9;
- AMDestroy(s); puts("DSP PASS: interleaved/planar stereo gain, 10ms slew, mute, independent states, input offset, null-input silence, counters, lock-free atomics"); return 0;
+ AMDestroy(s);
+
+ float signal[] = {0, -0.75f, 0, 0};
+ float silence[] = {0, 0, 0, 0};
+ float muted[] = {1, 1, 1, 1};
+ AudioBufferList source = {.mNumberBuffers=1,.mBuffers={{2,sizeof(signal),signal}}};
+ AudioBufferList quiet = {.mNumberBuffers=1,.mBuffers={{2,sizeof(silence),silence}}};
+ AudioBufferList playback = {.mNumberBuffers=1,.mBuffers={{2,sizeof(muted),muted}}};
+ s = AMCreate(48000,0); if(!s) return 10;
+ AMIOProc(0,NULL,&source,NULL,&playback,NULL,s);
+ if(AMTakeInputPeak(s)!=-1) return 11;
+ AMSetMetering(s,true);
+ AMIOProc(0,NULL,&source,NULL,&playback,NULL,s);
+ AMIOProc(0,NULL,&quiet,NULL,&playback,NULL,s);
+ if(muted[1]!=0 || AMTakeInputPeak(s)!=0.75f || AMTakeInputPeak(s)!=-1) return 12;
+ AMMonitorIOProc(0,NULL,&quiet,NULL,NULL,NULL,s);
+ if(AMTakeInputPeak(s)!=0) return 13;
+ AMMonitorIOProc(0,NULL,&source,NULL,NULL,NULL,s);
+ if(AMTakeInputPeak(s)!=0.75f) return 14;
+ AMFenceOutput(s);
+ AMMonitorIOProc(0,NULL,&source,NULL,NULL,NULL,s);
+ if(AMTakeInputPeak(s)!=-1 || AMInFlight(s)!=0) return 15;
+ AMDestroy(s);
+ puts("DSP PASS: stereo gain, slew, mute, independent states, input layout, counters, and pre-gain metering");
+ return 0;
 }

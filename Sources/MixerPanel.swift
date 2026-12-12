@@ -1,0 +1,616 @@
+import SwiftUI
+import Accessibility
+import AppKit
+
+enum MixerRowControl: Hashable {
+    case volume, volumeValue, volumeField, mute, output, issue
+}
+
+enum MixerPanelFocus: Hashable {
+    case navigation, actions
+    case row(AudioApp.ID, MixerRowControl)
+}
+
+struct MixerVolumeKeySequence {
+    private var target: (appID: AudioApp.ID, key: Character)?
+
+    mutating func accepts(appID: AudioApp.ID, key: Character, isRepeat: Bool) -> Bool {
+        if isRepeat { return target?.appID == appID && target?.key == key }
+        target = (appID, key)
+        return true
+    }
+
+    func owns(key: Character) -> Bool { target?.key == key }
+    func owns(appID: AudioApp.ID?) -> Bool { target?.appID == appID }
+    mutating func reset() { target = nil }
+}
+
+struct MixerVolumeDraft {
+    let appID: AudioApp.ID
+    let openingFocus: MixerPanelFocus?
+    var text: String
+    var invalid = false
+}
+
+@MainActor struct MixerPanel: View {
+    @ObservedObject var model: MixerModel
+    @StateObject private var systemOutput: SystemOutputModel
+    @Environment(\.openWindow) private var openWindow
+    private var panelWidth: CGFloat { model.appearance.layout.panelWidth }
+    var showSettings: (() -> Void)?
+    var showVolumeScenes: (() -> Void)?
+    var dismissPanel: (() -> Void)?
+    var screenHeight: CGFloat = NSScreen.main?.visibleFrame.height ?? 800
+    @State private var listOffset: CGFloat = 0
+    @State private var dragRows: [AudioApp]?
+    @State private var selectedAppID: AudioApp.ID?
+    @State private var volumeKeySequence = MixerVolumeKeySequence()
+    @State private var arrowVolumeGesture: UUID?
+    @State private var volumeDraft: MixerVolumeDraft?
+    @State private var focusedIssueRowID: AudioApp.ID?
+    @State private var sceneUndoBlocked = false
+    @State private var confirmingSoftwareVolumeQuit = false
+    @State private var activityPanelVisible = false
+    @State private var systemOutputCancellationRevision: UInt = 0
+    @State private var expiredActivityDeadline: ContinuousClock.Instant?
+    @FocusState private var focusedControl: MixerPanelFocus?
+
+    init(model: MixerModel, systemOutput: SystemOutputModel, screenHeight: CGFloat? = nil, showSettings: @escaping () -> Void,
+         showVolumeScenes: @escaping () -> Void, dismissPanel: @escaping () -> Void) {
+        self.model = model
+        _systemOutput = StateObject(wrappedValue: systemOutput)
+        if let screenHeight { self.screenHeight = screenHeight }
+        self.showSettings = showSettings
+        self.showVolumeScenes = showVolumeScenes
+        self.dismissPanel = dismissPanel
+    }
+
+    private var rows: [AudioApp] { dragRows ?? model.apps }
+    private var selectedRow: AudioApp? { rows.first { $0.id == selectedAppID } ?? rows.first }
+    private var rowNavigationFocused: Bool { focusedControl == .navigation }
+
+    var body: some View {
+        keyboardPanel
+        .background(MixerSurface())
+        .preferredColorScheme(model.appearance.palette.scheme)
+        .defaultFocus($focusedControl, .navigation)
+        .task(id: activityDeadline) { [deadline = activityDeadline] in
+            if let deadline { await expireActivity(at: deadline) }
+        }
+        .onAppear(perform: panelDidActivate)
+        .onDisappear {
+            selectedAppID = nil
+            focusedIssueRowID = nil
+            panelDidClose()
+        }
+        .onChange(of: model.needsConsent) { _, presenting in
+            if presenting {
+                cancelSystemOutputInput()
+                cancelVolumeInput()
+            }
+        }
+        .alert(L10n.text("Let AppMixer process the audio of the apps you choose?"), isPresented: $model.needsConsent) {
+            Button(L10n.text("Start processing")) {
+                if !model.enabled { model.toggleEnabled() }
+            }
+            Button(L10n.text("Don't Enable"), role: .cancel) { model.deferConsent() }
+        } message: {
+            Text(L10n.text("macOS will ask for permission to record system audio. AppMixer adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow AppMixer in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."))
+        }
+        .alert(L10n.text("Could not safely undo the whole scene."), isPresented: $sceneUndoBlocked) {
+            Button(L10n.text("OK"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("This undo made no changes. Every app changed by the scene must be safe to restore."))
+        }
+        .alert(L10n.text("Quit AppMixer?"), isPresented: $confirmingSoftwareVolumeQuit) {
+            Button(L10n.text("Quit AppMixer"), role: .destructive) { NSApplication.shared.terminate(nil) }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("Audio may return to its original volume on this device."))
+        }
+        .background {
+            MixerWindowDeactivationObserver(onActivate: panelDidActivate,
+                                           onDeactivate: panelDidDeactivate, onClose: panelDidClose)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .background { panelShortcuts }
+    }
+
+    private var activityDeadline: ContinuousClock.Instant? {
+        activityPanelVisible ? model.processOutputActivity?.expiresAt : nil
+    }
+
+    private var activeAudioStreamIDs: Set<AudioApp.ID> {
+        guard let activity = model.processOutputActivity,
+              activity.expiresAt != expiredActivityDeadline else { return [] }
+        return activity.currentAppIDs(at: ContinuousClock().now)
+    }
+
+    private func expireActivity(at deadline: ContinuousClock.Instant) async {
+        let clock = ContinuousClock()
+        if clock.now < deadline {
+            do {
+                try await clock.sleep(until: deadline, tolerance: .zero)
+            } catch {
+                return
+            }
+        }
+        guard !Task.isCancelled, activityDeadline == deadline else { return }
+        expiredActivityDeadline = deadline
+    }
+
+    private func panelDidActivate() {
+        activityPanelVisible = true
+    }
+
+    private func panelDidDeactivate() {
+        cancelSystemOutputInput()
+        cancelVolumeInput()
+    }
+
+    private func panelDidClose() {
+        activityPanelVisible = false
+        cancelSystemOutputInput()
+        cancelVolumeInput()
+    }
+
+    private func cancelSystemOutputInput() {
+        systemOutputCancellationRevision &+= 1
+    }
+
+    private var keyboardPanel: some View {
+        ScrollViewReader { proxy in
+            panelContent(compact: panelWidth < 560, proxy: proxy)
+                .frame(width: panelWidth)
+                .onChange(of: rows.map(\.id)) { _, ids in
+                    visibleRowsChanged(ids)
+                    scrollToFocusedRow(using: proxy)
+                }
+                .onChange(of: focusedControl) { (oldFocus: MixerPanelFocus?, focus: MixerPanelFocus?) in
+                    focusChanged(from: oldFocus, to: focus)
+                    scrollToFocusedRow(using: proxy)
+                }
+                .onChange(of: selectedRow?.id) { _, id in
+                    if arrowVolumeGesture != nil, !volumeKeySequence.owns(appID: id) { finishArrowVolumeGesture() }
+                    if rowNavigationFocused { scrollToFocusedRow(using: proxy) }
+                }
+                .onChange(of: volumeDraft?.invalid) { _, invalid in
+                    if invalid == true, let id = volumeDraft?.appID { proxy.scrollTo(id, anchor: .bottom) }
+                }
+        }
+    }
+
+    private var panelShortcuts: some View {
+        Button(L10n.text("Quit AppMixer"), action: requestQuit)
+            .keyboardShortcut("q")
+            .hidden()
+            .accessibilityHidden(true)
+    }
+
+    private func visibleRowsChanged(_ ids: [AudioApp.ID]) {
+        let fallback: MixerPanelFocus = .actions
+        if let draft = volumeDraft, !ids.contains(draft.appID) {
+            volumeDraft = nil
+            if !model.needsConsent, focusedControl == .row(draft.appID, .volumeField) {
+                focusedControl = fallback
+            }
+        }
+        if let id = focusedIssueRowID, !ids.contains(id) {
+            focusedIssueRowID = nil
+            if !model.needsConsent, focusedControl == nil || focusedControl == .row(id, .issue) {
+                focusedControl = fallback
+            }
+        }
+        if !model.needsConsent, case let .row(id, _) = focusedControl, !ids.contains(id) {
+            focusedControl = .actions
+        }
+    }
+
+    private func panelContent(compact: Bool, proxy: ScrollViewProxy) -> some View {
+        let rows = rows
+        let activeAudioStreamIDs = activeAudioStreamIDs
+        let keyboardSelection = rowNavigationFocused && selectedAppID != nil ? (rows.first { $0.id == selectedAppID } ?? rows.first)?.id : nil
+        let validationHeight = volumeDraft?.invalid == true ? 20 : 0
+        let capsule = model.appearance.layout == .capsule
+        let fullHeight = CGFloat(rows.count) * model.appearance.layout.rowHeight + CGFloat(validationHeight)
+        let extra = (model.showMeterPermissionGuidance ? 54 : 0)
+            + (model.globalError != nil || model.permissionNotice != nil || (model.showIntroduction && !model.enabled) ? 100 : 0)
+        let limit = capsule ? max(model.appearance.layout.rowHeight, screenHeight - 114 - CGFloat(extra)) : 420
+        let overflow = fullHeight > limit
+
+        return VStack(alignment: .leading, spacing: capsule ? 6 : 8) {
+            header
+            Divider().opacity(capsule ? 0.65 : 1).padding(.horizontal, capsule ? 5 : 3)
+            if model.showIntroduction && !model.enabled && model.globalError == nil { introduction }
+            if let error = model.globalError {
+                Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
+            } else if let permission = model.permissionNotice {
+                Text(permissionMessage(permission))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+            }
+            if model.showMeterPermissionGuidance { meterPermissionGuidance }
+            if rows.isEmpty {
+                Text(L10n.text("Apps appear here when they play audio."))
+                    .foregroundStyle(.secondary)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, minHeight: 72)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(rows) { app in
+                            AppRow(model: model, app: app, compact: compact,
+                                   audioStreamActive: activeAudioStreamIDs.contains(app.id),
+                                   keyboardSelected: keyboardSelection == app.id, focusedControl: $focusedControl,
+                                   volumeDraft: $volumeDraft, dragRowsFrozen: dragRows != nil,
+                                   onTogglePin: { togglePin(for: app, using: proxy) },
+                                   onEditingVolume: { editing in
+                                       if editing { finishArrowVolumeGesture() }
+                                       dragRows = editing ? model.apps : nil
+                                   })
+                                .id(app.id)
+                        }
+                    }
+                }
+                .frame(height: min(limit, fullHeight))
+                .scrollDisabled(capsule && !overflow)
+                .scrollIndicators(capsule && !overflow ? .hidden : .automatic)
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.contentOffset.y + geometry.contentInsets.top
+                } action: { _, offset in listOffset = offset }
+                .background {
+                    if capsule {
+                        CapsuleWheel(model: model, rows: rows, offset: overflow ? listOffset : 0,
+                                     blocked: volumeDraft != nil || dragRows != nil || arrowVolumeGesture != nil)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, capsule ? 7 : 12)
+        .padding(.vertical, model.appearance.layout.verticalInset)
+    }
+
+    private var introduction: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "slider.horizontal.3")
+                .font(.title3)
+                .foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(L10n.text("Adjust each app separately")).font(.headline)
+                Text(L10n.text("Play audio, then enable app processing. AppMixer needs system audio access to adjust volume locally. It never uses your microphone or saves recordings."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button(L10n.text("Enable app processing")) { model.needsConsent = true }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.sceneChangePending || model.needsConsent)
+                    Button(L10n.text("Later")) { model.dismissIntroduction() }
+                        .buttonStyle(.borderless)
+                }
+                .padding(.top, 4)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 6)
+    }
+
+    private var meterPermissionGuidance: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(L10n.text("No audio signal received. If an app is playing, allow AppMixer to record system audio only."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(L10n.text("Open System Settings")) {
+                let pane = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture")!
+                if !NSWorkspace.shared.open(pane) {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!)
+                }
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private func permissionMessage(_ permission: MixerPermissionNotice) -> String {
+        switch permission {
+        case .appDeclined:
+            L10n.text("App processing is off. Changes are saved for later.")
+        case .systemUnverified:
+            L10n.text("System audio permission could not be verified. If macOS denied access, allow AppMixer in System Settings and reopen it.")
+        }
+    }
+
+    private var header: some View {
+        let slim = model.appearance.layout == .capsule
+        return HStack(spacing: slim ? 5 : 8) {
+            Image(systemName: systemOutput.state.volume == nil ? "display" : "speaker.wave.2")
+                .font(.system(size: slim ? 15 : 18, weight: .medium))
+                .frame(width: 24, height: 26)
+                .accessibilityLabel(L10n.text("System Output"))
+                .help(L10n.text("Use the up and down arrows to select an app, and the left and right arrows to change its volume."))
+                .focusable()
+                .focused($focusedControl, equals: .navigation)
+                .focusEffectDisabled(!rows.isEmpty)
+                .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .escape],
+                            phases: [.down, .repeat, .up], action: handleNavigationKey)
+                .accessibilityValue(rowNavigationFocused ? selectedRow?.name ?? "" : "")
+                .accessibilityHint(L10n.text("Use the up and down arrows to select an app, and the left and right arrows to change its volume."))
+                .contextMenu { headerActions }
+            SystemOutputView(model: systemOutput, cancellationRevision: $systemOutputCancellationRevision,
+                             controlsEnabled: !model.needsConsent, slim: slim, softwareOutput: model.softwareOutput,
+                             savedVolumes: model.softwareVolumes,
+                             canOfferSoftware: { uid in
+                                 model.outputInventoryKnown && model.devices.contains { $0.uid == uid && $0.profile == .stereo }
+                             },
+                             enableSoftware: model.enableSoftwareOutput,
+                             disableSoftware: model.disableSoftwareOutput,
+                             changeSoftware: model.changeSoftwareOutput)
+            if !model.enabled && (!model.showIntroduction || model.globalError != nil) {
+                processingStatus
+            }
+            Menu {
+                headerActions
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: slim ? 13 : 14, weight: .semibold))
+                    .frame(width: 28, height: 28)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .allowsWindowActivationEvents(true)
+            .mixerHover()
+            .focused($focusedControl, equals: .actions)
+            .accessibilityLabel(L10n.text("AppMixer Actions"))
+            .help(L10n.text("AppMixer Actions"))
+        }
+        .padding(.horizontal, 9)
+        .frame(minHeight: slim ? 32 : 40)
+    }
+
+    @ViewBuilder private var processingStatus: some View {
+        Button { model.needsConsent = true } label: {
+            Image(systemName: "power").foregroundStyle(.orange).frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.sceneChangePending || model.needsConsent)
+        .accessibilityLabel(L10n.text("Enable app processing"))
+        .help(L10n.text("App processing is off. Changes are saved for later."))
+    }
+
+    private func requestQuit() {
+        if model.softwareOutput?.returningToOriginalVolumeMayBeLouder == true {
+            confirmingSoftwareVolumeQuit = true
+        } else {
+            NSApplication.shared.terminate(nil)
+        }
+    }
+
+    @ViewBuilder private var headerActions: some View {
+        Button(model.isSceneUndoPending ? L10n.text("Undo Volume Scene") : L10n.text("Undo Volume or Mute Change")) {
+            volumeDraft = nil
+            model.undoAudioChange { sceneUndoBlocked = true }
+        }
+        .disabled(model.sceneChangePending || (!model.canUndoAudioChange && !model.isSceneUndoPending))
+        Button(L10n.text("Volume Scenes…")) {
+            cancelVolumeInput()
+            if let showVolumeScenes { showVolumeScenes() }
+            else {
+                NSApp.activate()
+                openWindow(id: volumeScenesWindowID)
+            }
+        }
+        Toggle(L10n.text("Live Levels"), isOn: Binding(
+            get: { model.liveMetersEnabled },
+            set: { if $0 != model.liveMetersEnabled { model.toggleLiveMeters() } }
+        ))
+        Divider()
+        Button(model.enabled ? L10n.text("Pause audio processing") : L10n.text("Enable audio processing")) {
+            if model.enabled {
+                model.toggleEnabled()
+            } else {
+                model.needsConsent = true
+            }
+        }
+        .disabled(model.sceneChangePending)
+        Button(L10n.text("Retry All")) { model.retryAll() }
+            .disabled(model.sceneChangePending)
+        Divider()
+        Button(L10n.text("Settings…")) {
+            cancelVolumeInput()
+            showSettings?()
+        }
+        .keyboardShortcut(",", modifiers: .command)
+        Button(L10n.text("Quit AppMixer"), action: requestQuit)
+    }
+
+    private func focusChanged(from oldFocus: MixerPanelFocus?, to focus: MixerPanelFocus?) {
+        if focus != .navigation { finishArrowVolumeGesture() }
+        if let draft = volumeDraft {
+            let field: MixerPanelFocus = .row(draft.appID, .volumeField)
+            if oldFocus == field, focus != field { volumeDraft = nil }
+        }
+        if case let .row(id, _) = focus { selectedAppID = id }
+        if case let .row(id, .issue) = focus {
+            focusedIssueRowID = id
+        } else if focus != nil {
+            focusedIssueRowID = nil
+        }
+    }
+
+    private func scrollToFocusedRow(using proxy: ScrollViewProxy) {
+        if rowNavigationFocused, let id = selectedRow?.id {
+            proxy.scrollTo(id)
+        } else if case let .row(id, _) = focusedControl, rows.contains(where: { $0.id == id }) {
+            proxy.scrollTo(id)
+        }
+    }
+
+    private func togglePin(for app: AudioApp, using proxy: ScrollViewProxy) {
+        let oldRows = rows
+        let focus = focusedControl
+        model.togglePinned(app)
+        let remaining = model.apps
+        guard !remaining.contains(where: { $0.id == app.id }),
+              let index = oldRows.firstIndex(where: { $0.id == app.id }) else { return }
+
+        let controllableIDs = Set(remaining.filter(\.controllable).map(\.id))
+        let next = oldRows[(index + 1)...].first { controllableIDs.contains($0.id) }
+        let previous = oldRows[..<index].last { controllableIDs.contains($0.id) }
+        let replacement = next ?? previous ?? remaining.first(where: \.controllable)
+        if selectedAppID == app.id { selectedAppID = replacement?.id }
+        // A pointer or context menu action should not move an unrelated keyboard focus.
+        guard case let .row(id, _) = focus, id == app.id else { return }
+        if let replacement {
+            proxy.scrollTo(replacement.id)
+            focusedControl = .row(replacement.id, .output)
+        } else {
+            focusedControl = .actions
+        }
+    }
+
+    private func finishArrowVolumeGesture() {
+        if let gesture = arrowVolumeGesture { model.endVolumeGesture(gesture) }
+        arrowVolumeGesture = nil
+        volumeKeySequence.reset()
+    }
+
+    private func cancelVolumeInput() {
+        volumeDraft = nil
+        dragRows = nil
+        finishArrowVolumeGesture()
+    }
+
+    private func handleNavigationKey(_ press: KeyPress) -> KeyPress.Result {
+        guard rowNavigationFocused else { return .ignored }
+        if press.phase == .up {
+            guard volumeKeySequence.owns(key: press.key.character) else { return .ignored }
+            finishArrowVolumeGesture()
+            return .handled
+        }
+        guard !model.needsConsent, press.modifiers.isEmpty else { return .ignored }
+        if press.key == .escape {
+            guard press.phase == .down else { return .handled }
+            finishArrowVolumeGesture()
+            // Only dismiss the panel that received this key, with native menus and controls outside this focus.
+            guard let panel = NSApp.currentEvent?.window, panel.isKeyWindow else { return .ignored }
+            if let dismissPanel { dismissPanel() }
+            else { panel.orderOut(nil) }
+            return .handled
+        }
+        let apps = rows
+        guard let app = selectedRow, let index = apps.firstIndex(where: { $0.id == app.id }) else {
+            return .ignored
+        }
+        switch press.key {
+        case .upArrow, .downArrow:
+            finishArrowVolumeGesture()
+            let offset = press.key == .upArrow ? -1 : 1
+            let next = min(apps.count - 1, max(0, index + offset))
+            selectedAppID = apps[next].id
+        case .leftArrow, .rightArrow:
+            if press.phase == .down { finishArrowVolumeGesture() }
+            guard app.controllable else { return .ignored }
+            // A held key must keep its initial row and its own gesture token.
+            guard volumeKeySequence.accepts(appID: app.id, key: press.key.character,
+                                            isRepeat: press.phase == .repeat) else {
+                if volumeKeySequence.owns(key: press.key.character) { finishArrowVolumeGesture() }
+                return .handled
+            }
+            if press.phase == .down { arrowVolumeGesture = model.beginVolumeGesture(for: app) }
+            guard let gesture = arrowVolumeGesture else { return .handled }
+            selectedAppID = app.id
+            let offset = press.key == .leftArrow ? -1.0 : 1.0
+            let current = model.preference(app).volume
+            let next = min(100, max(0, current + offset))
+            if next != current { model.setVolume(for: app, to: next, gesture: gesture) }
+        default:
+            return .ignored
+        }
+        return .handled
+    }
+}
+
+private struct MixerWindowDeactivationObserver: NSViewRepresentable {
+    let onActivate: () -> Void
+    let onDeactivate: () -> Void
+    let onClose: () -> Void
+
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.onActivate = onActivate
+        view.onDeactivate = onDeactivate
+        view.onClose = onClose
+        return view
+    }
+
+    func updateNSView(_ view: ObserverView, context: Context) {
+        view.onActivate = onActivate
+        view.onDeactivate = onDeactivate
+        view.onClose = onClose
+    }
+
+    static func dismantleNSView(_ view: ObserverView, coordinator: ()) {
+        view.stopObserving()
+        view.onActivate = nil
+        view.onDeactivate = nil
+        view.onClose = nil
+    }
+
+    final class ObserverView: NSView {
+        var onActivate: (() -> Void)?
+        var onDeactivate: (() -> Void)?
+        var onClose: (() -> Void)?
+        private weak var observedWindow: NSWindow?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window !== observedWindow else { return }
+            stopObserving()
+            guard let window else { return }
+            observedWindow = window
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(windowActivated),
+                               name: NSWindow.didBecomeKeyNotification, object: window)
+            center.addObserver(self, selector: #selector(windowDeactivated),
+                               name: NSWindow.didResignKeyNotification, object: window)
+            center.addObserver(self, selector: #selector(windowDeactivated),
+                               name: NSWindow.willCloseNotification, object: window)
+        }
+
+        func stopObserving() {
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: observedWindow)
+            center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: observedWindow)
+            center.removeObserver(self, name: NSWindow.willCloseNotification, object: observedWindow)
+            observedWindow = nil
+        }
+
+        @objc private func windowActivated(_ notification: Notification) {
+            guard let observedWindow, notification.object as? NSWindow === observedWindow else { return }
+            onActivate?()
+        }
+
+        @objc private func windowDeactivated(_ notification: Notification) {
+            guard let observedWindow, notification.object as? NSWindow === observedWindow else { return }
+            if notification.name == NSWindow.willCloseNotification {
+                onClose?()
+                return
+            }
+            onDeactivate?()
+            // A child menu or popover may temporarily make a still visible panel resign key.
+            DispatchQueue.main.async { [weak self, weak observedWindow] in
+                guard let self, let observedWindow, self.observedWindow === observedWindow,
+                      !observedWindow.isVisible else { return }
+                self.onClose?()
+            }
+        }
+    }
+}

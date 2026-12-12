@@ -1,5 +1,26 @@
 import Foundation
 
+// A tap can start without delivering audio after access is declined. A quiet
+// stream alone cannot establish why, so the UI offers guidance, not a denial diagnosis.
+struct MeterPermissionFeedback {
+    private var observedSignal = false
+    private var waitingSince: ContinuousClock.Instant?
+
+    mutating func needsGuidance(hasMonitoringStream: Bool, startFailed: Bool,
+                                hasSignal: Bool, at now: ContinuousClock.Instant) -> Bool {
+        observedSignal = observedSignal || hasSignal
+        guard !observedSignal else { return false }
+        if startFailed { return true }
+        guard hasMonitoringStream else {
+            waitingSince = nil
+            return false
+        }
+        if let waitingSince { return waitingSince.duration(to: now) >= .seconds(2) }
+        waitingSince = now
+        return false
+    }
+}
+
 // Positive process-output metadata only. It says nothing about samples or destination.
 struct ProcessOutputActivity: Equatable, Sendable {
     let appIDs: Set<String>

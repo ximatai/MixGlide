@@ -1,9 +1,25 @@
-# Architecture and retrospective — 0.1
+# Architecture and retrospective
+
+## 0.2.0 · Panel lifetime and routing retries
+
+AppDelegate opens and closes MixerPanelSession with the popover and closes it on shutdown. The session owns output observation and meter visibility. SwiftUI may release a previous panel after its successor opens. Its disappearance must leave the current session intact. Tests/LiveReadOnly.swift exercises this ordering with live output discovery and processing disabled.
+
+Routing attempts distinguish explicitly selected device UIDs even when the devices cannot be resolved. A completed reset clears stale failure and recovery state for a non-quarantined app. Edits that depend on a changed system default wait for a fresh device scan.
+
+## 0.1.16 · Application routing and recovery
+
+- AppMixer.swift owns the application lifecycle. MixerPanel.swift owns the popover, focus and keyboard routing. AppRow.swift owns row controls, live levels and issue details.
+- MixerPreferencesStore preserves the original v1 keys and pin migration. MixerModel owns debouncing and shutdown flush. Its enabled preference expresses intent only.
+- AudioController owns all application sessions. AudioRouteBackend supplies discovery, layout validation and application session creation. ApplicationAudioSession is synchronous and actor-confined. The C callback never crosses this interface. Hardware notifications, software master and monitoring taps still use Core Audio directly.
+- RouteRetry merges per-app IDs across queued work, with all-app requests taking precedence. RouteRecovery tracks failed and previously restarted apps. A scoped retry leaves unrelated unchanged attempts locked. A changed device or process list still triggers ordinary re-evaluation. Neither retry scope can remove quarantine entries.
+- The idle hold and stalled-render watchdog use a monotonic clock. Tests/ControllerChecks.swift injects synthetic devices, failures, stalled sessions and elapsed time. No listener registration or real system tap is required for these tests.
+- RouteObservations publishes notices and observed render IDs together. Output edits invalidate only the edited render ID. On discovery failure, the UI receives a copy with unknown device status while existing safety warnings remain visible. The actor keeps the original failure evidence for recovery.
+- MixerSettingsView shares the existing StartupOptions instance. Its window owns no audio sessions. Registration and approval still use the existing Service Management guards. Diagnostic copying only runs on a button press.
 
 ## Boundaries and ownership
 
 ```text
-SwiftUI MenuBarExtra(.window) / AppRow
+AppKit NSStatusItem / NSPopover → SwiftUI MixerPanel / AppRow
         ↕ MainActor, value snapshots and explicit user intent
 MixerModel (@MainActor): UI state, preferences, revision, debounced persistence
         ↕ asynchronous requests / immutable Sendable snapshots
@@ -14,13 +30,13 @@ HAL-owned IO thread → AudioDSP.c: preallocated state, Float32 channel copy, 10
 
 The UI remains ObservableObject to avoid an unrelated migration. Its state is explicitly MainActor-isolated. The target uses Swift 6 strict concurrency and explicit isolation rather than default MainActor isolation across the entire target: the same small build contains the non-UI audio owner, and implicit isolation must not leak into it. C is compiled separately. This follows the separation between UI and concurrent work in [WWDC25 concurrency](https://developer.apple.com/videos/play/wwdc2025/268/) and [SwiftUI concurrency](https://developer.apple.com/videos/play/wwdc2025/266/).
 
-One actor owns all HAL handles. Audio transitions have no `await` inside them, so start/stop/route/exit operations do not interleave. System device/default/process listeners enqueue notifications to that owner; a 750 ms scan refreshes process output-IO state and serves as listener fallback. Requests carry a revision; snapshots carry a separate monotonic sequence so stale same-revision events cannot overwrite newer results. MainActor changes only unequal snapshot values. Persisted volume is debounced 250 ms. Identity lookup is cached by process-object ID, PID and raw Bundle ID, then pruned when objects disappear.
+One actor owns all HAL handles. Audio transitions have no `await` inside them, so start/stop/route/exit operations do not interleave. System device/default/process listeners enqueue notifications to that owner; the fallback timer normally samples process output every 750 ms. ScanCadence selects a 5 s interval with 500 ms tolerance only when processing is disabled, the panel and scene window are closed, no software volume state is present, and the current revision is settled. Opening either surface requests a scan immediately. Requests carry a revision; snapshots carry a separate monotonic sequence so stale same-revision events cannot overwrite newer results. MainActor changes only unequal snapshot values. Persisted volume is debounced 250 ms. Identity lookup is cached by process-object ID, PID and raw Bundle ID, then pruned when objects disappear.
 
 `NSApplicationDelegate` receives the model at app construction, not when the popup first opens. Normal termination returns `.terminateLater`, awaits actor cleanup, then replies. Sleep requests source mute and releases output IO; wake refreshes current hardware. Abnormal process termination relies on HAL's process-private resource lifetime and is not certified as silent.
 
 ## Tap, format and realtime boundary
 
-For each customized, identified app, the actor creates an inclusion-only private stereo process tap and a private aggregate containing one chosen output. It never writes the system default device. No global tap, installed driver or microphone capture path exists. The implementation was authored from the [Apple tap sample documentation](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps); no competitive source or PR patches were fetched.
+For each customized, identified app, the actor creates an inclusion-only private stereo process tap and a private aggregate containing one chosen output. Per-app routing does not change the system default. The separate system output menu can change the default media device. Optional software volume uses a device-scoped exclusion tap. No installed driver or microphone capture path exists. The implementation was authored from the [Apple tap sample documentation](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps); no competitive source or PR patches were fetched.
 
 Format gates check the tap's own ASBD against the aggregate stream; PCM Float32 must be packed, native endian, one frame per packet, with consistent byte counts. Output channels must be contiguous from channel 1 and total exactly two; stream configuration is checked against the callback layout. Unknown layouts fail visibly. The callback handles interleaved/planar stereo and zeroes output first. One silent side does not suppress the other side.
 
@@ -38,11 +54,13 @@ A route failure is keyed by processes, target UID/ID, output format and active-I
 
 After two seconds of inactive output IO, the output aggregate is released while the customized app's tap retains its source-mute request. On resume it rebuilds the chosen route with the saved gain before playback starts. This is a mitigation for idle device retention and onset blasts, not a hardware-tested guarantee. Process membership updates modify the existing tap description rather than destroying a live tap first. Unknown WebKit ownership is excluded instead of merged speculatively.
 
+When HAL still lists a tracked process object but cannot identify its app, both follow-system and explicit routes hold the existing tap and stop output. This also covers an incomplete helper list. A later scan can reuse the tap once ownership is resolved. A confirmed exit, reset, pause or opt-out allows cleanup. The controller tests exercise this lifecycle with simulated hardware.
+
 An explicit missing UID resolves to wait, never to the default speaker. The source is requested muted while waiting, even before a new output can be opened. Restore-default/pause/quit are deliberate releases. OS-side fallback, permission revocation and newly created processes before discovery remain leakage gaps. macOS 26 tap `bundleIDs` / `processRestoreEnabled` are possible targeted follow-ups; this preview does not enable raw helper Bundle-ID restoration because shared WebKit identities may belong to multiple host apps.
 
 ## Native UI and localization
 
-The A layout uses native Slider/Button/Menu and MenuBarExtra(.window), system text/material and separators, no imitation system menu bar or glass rendering. App/device names come from macOS and are not translated. Slider width stays 180 pt; device menu is fixed at 118 pt; long text truncates with complete help and accessibility values. System rendering is used in line with [WWDC25 native design](https://developer.apple.com/videos/play/wwdc2025/323/); labels supplement native accessibility following [WWDC24 SwiftUI accessibility](https://developer.apple.com/videos/play/wwdc2024/10073/). Runtime keyboard/VoiceOver and appearance verification remains open.
+The A layout uses native Slider/Button/Menu inside a single AppKit status-item popover, system text/material and separators, no imitation system menu bar or glass rendering. App/device names come from macOS and are not translated. Slider width stays 180 pt; device menu is fixed at 118 pt; long text truncates with complete help and accessibility values. System rendering is used in line with [WWDC25 native design](https://developer.apple.com/videos/play/wwdc2025/323/); labels supplement native accessibility following [WWDC24 SwiftUI accessibility](https://developer.apple.com/videos/play/wwdc2024/10073/). Runtime keyboard/VoiceOver and appearance verification remains open.
 
 `Localizable.xcstrings` and `InfoPlist.xcstrings` compile into en/zh-Hans `.lproj` resources. English is the development/fallback language. Complete sentences with positional parameters are translated as units, and `.percent` formatting respects the locale. No display string is a routing identifier or state discriminator. Resources and APIs follow [WWDC25 localization](https://developer.apple.com/videos/play/wwdc2025/225/) and [String Catalog documentation](https://developer.apple.com/documentation/xcode/localizing-and-varying-text-with-a-string-catalog). Japanese and Traditional Chinese are not claimed supported; an unsupported language falls back to English.
 
@@ -55,3 +73,19 @@ The method follows [WWDC26 profile/fix/verify](https://developer.apple.com/video
 The main acceptance gap remains the requested two-app real tap experiment. No permission was granted or bypassed, so the GUI and audio code were integrated as an engineering preview while the high-risk hardware gate stays **open**. Do not promote this build to daily-use status before the manual checks pass. No PR, publish, login item or external deployment was created.
 
 Build 2 supersedes the earlier ordering and Stop-failure descriptions above. See [the 0.1.1 route audit](ROUTE-AUDIT-0.1.1.md) for the revision gate, permanent callback fence, explicit-source retention and conservative cleanup policy.
+
+## 0.1.16 · Device preflight and route activation
+
+HAL.outputLayout reads the input stream count and output metadata. OutputProfile checks configured channel count, consecutive start channels, packed native Float32 and sample rates. Software volume requires a single stereo stream. A failed read disables the device for app routing until the next valid observation. Aggregate and tap validation remain mandatory. The device fingerprint now includes the configured output channel count and each stream's starting channel.
+
+AudioController.startRoute handles both initial preparation and the single watchdog restart. The DSP starts with zero gain. After start, the actor checks the session ID and UID, source mute request, current hardware fingerprint and, for following routes, the current default device. Only the current revision can commit gain. Failure uses the same hold and quarantine paths as other startup errors. This check narrows the change window without making hardware state atomic.
+
+Tests/DSPStability.c exercises the production AMIOProc directly with separate render states, changing buffer lengths, gain steps, muted intervals, metering and a final fence. The test advances 60 seconds of synthetic frames per rate without using a real device or measuring wall-clock latency.
+
+## 0.1.16 · Panel and per-device volume memory
+
+MixerPreferencesStore tracks introduction dismissal separately from processing consent. Existing installs with a processing key skip the introduction. PanelAppVisibility keeps ordinary rows for eight seconds after the last active observation. A running pin or a live route failure can remain visible while idle. When a process disappears from Core Audio, the panel checks whether its host is still running before showing an idle pin or a recent row. Failed discovery keeps display identities without stale audio process handles. PinnedOrder places visible pins first in saved order for both display and keyboard navigation. Routing separately considers active and customized discovered clients, so hiding an idle row cannot release its mute or explicit output protection. Row states depend on route evidence and revision freshness. A safety warning takes precedence over a previous render.
+
+DeviceVolumeMemory stores a map of bundle IDs to per-output UID percentages under AppMixer.DeviceVolumes.v1. An empty inner map marks opt-in before a device is available. Ordinary volume edits and individual undo update the observed device record. Scene transactions, mute changes and route-only changes do not replace device values. Explicit device selection applies at most the current percentage; a separate named action revalidates the latest observation and pins the selected device before applying a recalled increase. Passive HAL changes do not change stored app gain. Clearing memory is independent of resetting the active route.
+
+Tests run MixerModel against a simulated backend with hardware listeners disabled and an isolated UserDefaults domain. The design preview uses synthetic records and never registers a tap.

@@ -15,23 +15,6 @@ struct PinnedOrder {
         ids.append(contentsOf: missing.map(\.key))
     }
 
-    func canMove(_ id: AudioApp.ID, by offset: Int) -> Bool {
-        moveIndices(id, by: offset) != nil
-    }
-
-    @discardableResult
-    mutating func move(_ id: AudioApp.ID, by offset: Int) -> Bool {
-        guard let (source, target) = moveIndices(id, by: offset) else { return false }
-        ids.swapAt(source, target)
-        return true
-    }
-
-    private func moveIndices(_ id: AudioApp.ID, by offset: Int) -> (Int, Int)? {
-        guard offset == -1 || offset == 1, let source = ids.firstIndex(of: id) else { return nil }
-        let target = source + offset
-        return ids.indices.contains(target) ? (source, target) : nil
-    }
-
     func arrange(_ rows: [AudioApp]) -> [AudioApp] {
         guard !ids.isEmpty else { return rows }
         let pinnedIDs = Set(ids)
@@ -41,6 +24,32 @@ struct PinnedOrder {
             pinnedRows[row.id] = row
             return false
         }
-        return ordinary + ids.compactMap { pinnedRows[$0] }
+        return ids.compactMap { pinnedRows[$0] } + ordinary
+    }
+}
+
+// Display lifetime is independent of route lifetime. A pause can close
+// an audio process while its host app is still running.
+struct PanelAppVisibility {
+    private var recent: [String: (name: String, until: ContinuousClock.Instant)] = [:]
+
+    mutating func rows(_ discovered: [AudioApp], pinned: [String: PinnedApplication],
+                       policy: AudioManagementPolicy, now: ContinuousClock.Instant,
+                       needsAttention: (AudioApp) -> Bool, isRunning: (String) -> Bool) -> [AudioApp] {
+        recent = recent.filter { now < $0.value.until && !policy.excludes($0.key) }
+        let live = discovered.filter { !$0.processes.isEmpty && !policy.excludes($0.id) }
+        for app in live where app.active {
+            recent[app.id] = (app.name, now.advanced(by: .seconds(8)))
+        }
+        var rows = live.filter { pinned[$0.id] != nil || recent[$0.id] != nil || needsAttention($0) }
+        let missing = Set(pinned.keys).union(recent.keys).subtracting(live.map(\.id))
+        for id in missing.sorted() where !policy.excludes(id) {
+            guard isRunning(id), let name = pinned[id]?.name ?? recent[id]?.name else {
+                recent.removeValue(forKey: id)
+                continue
+            }
+            rows.append(AudioApp(id: id, name: name, url: nil, processes: [], active: false, sourceDevices: []))
+        }
+        return rows
     }
 }

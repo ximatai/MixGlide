@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import CoreAudio
-import UniformTypeIdentifiers
+import Combine
 
 @MainActor final class MixerModel: ObservableObject {
     @Published private(set) var apps: [AudioApp] = []
@@ -9,20 +9,31 @@ import UniformTypeIdentifiers
     @Published private(set) var devices: [OutputDevice] = []
     @Published private(set) var outputInventoryKnown = false
     @Published private(set) var preferences: [String: Preference] = [:]
-    @Published private(set) var activeRouteIDs:Set<String>=[]
-    @Published private(set) var statuses: [String: RouteNotice] = [:]
+    @Published private var routes = RouteObservations()
     @Published private(set) var enabled = false
+    @Published private(set) var liveMetersEnabled = false
+    @Published private(set) var showMeterPermissionGuidance = false
+    let meterPeaks = CurrentValueSubject<[String: Float], Never>([:])
+    private var meterPanelVisible = false
+    private var meterTask: Task<Void, Never>?
+    private var meterGeneration: UInt64 = 0
     @Published var needsConsent = false
     @Published private(set) var globalError: String?
     @Published private(set) var defaultID: AudioObjectID = 0
+    @Published private(set) var softwareOutput: SoftwareOutputState?
+    private var softwareOutputSequence: UInt64 = 0
     private let intent = RouteRevision()
-    private lazy var controller = AudioController(intent: intent)
+    private let currentDefault: @Sendable () -> AudioObjectID
+    private let controller: AudioController
     private var pendingWork = PendingRouteWork()
     private var draining = false
     @Published private var revision: UInt64 = 0
     private var appliedSequence:UInt64=0
     private var activityFeed = ProcessOutputActivityFeed(startedAt: .now)
     @Published private var appliedRevision: UInt64?
+    // nil means a global change is pending. Otherwise accumulate every row edited
+    // since the last accepted snapshot, including coalesced wheel/drag updates.
+    private var pendingRowEdits: Set<AudioApp.ID>?
     @Published private var controllerSleeping = false
     @Published private var hasUnverifiedAudioStart = false
     private var controllerRouteUncertain = true
@@ -30,42 +41,42 @@ import UniformTypeIdentifiers
     private var timer:Timer?
     private var observers:[NSObjectProtocol]=[]
     private var saveTask:Task<Void,Never>?
-    private let key="AppMixer.Preferences.v1"
-    private let pinsKey = "AppMixer.PinnedApplications.v1"
-    private let pinnedOrderKey = "AppMixer.PinnedOrder.v1"
-    private let volumeScenesKey = "AppMixer.VolumeScenes.v1"
+    @Published private(set) var showIntroduction = false
+    @Published private(set) var softwareVolumes: [String: SoftwareVolumePreference] = [:]
+    @Published private var memory = DeviceVolumeMemory()
+    private let store: MixerPreferencesStore
+    @Published var appearance: MixerAppearance {
+        didSet { if appearance != oldValue { store.appearance = appearance } }
+    }
     @Published private(set) var volumeScenes: [VolumeScene] = []
     @Published private(set) var sceneChangePending = false
+    private var policy = AudioManagementPolicy()
+    @Published private(set) var ignoredApps: [String: String] = [:]
     private var pinnedOrder = PinnedOrder()
     @Published private var pinned: [String: PinnedApplication] = [:]
     private var discoveredApps: [AudioApp] = []
     private var consent: AppMixerConsent = .notAsked
-    private var appPicker: NSOpenPanel?
+    private var visibility = PanelAppVisibility()
+    private var discoveryKnown = false
     @Published private var audioChangeHistory = AudioChangeHistory()
-    init() {
-        if let data=UserDefaults.standard.data(forKey:key), let saved=try? JSONDecoder().decode([String:Preference].self,from:data) {
-            preferences = restoredRoutingPreferences(saved)
-        }
-        if let data = UserDefaults.standard.data(forKey: volumeScenesKey),
-           let stored = try? JSONDecoder().decode([VolumeScene].self, from: data) {
-            volumeScenes = VolumeScene.normalized(stored)
-        }
-        let pinValue = UserDefaults.standard.object(forKey: pinsKey)
-        let storedPins = (pinValue as? Data).flatMap { try? JSONDecoder().decode([String: PinnedApplication].self, from: $0) }
-        if let storedPins {
-            pinned = storedPins
-            savePins() // Re-encoding removes path fields left by older pin records.
-        }
-        // Unreadable pin metadata cannot tell us whether saved order IDs are ghosts.
-        if pinValue == nil || storedPins != nil {
-            let storedOrder = UserDefaults.standard.object(forKey: pinnedOrderKey)
-            let storedIDs = (storedOrder as? [Any])?.compactMap { $0 as? String } ?? []
-            pinnedOrder = PinnedOrder(saved: storedIDs, pins: pinned)
-            if (storedOrder != nil || !pinnedOrder.ids.isEmpty), storedOrder as? [String] != pinnedOrder.ids {
-                savePinnedOrder()
-            }
-        }
-        enabled=UserDefaults.standard.bool(forKey:"AppMixer.ProcessingEnabled")
+    init(store: MixerPreferencesStore = MixerPreferencesStore(), backend: (any AudioRouteBackend)? = nil) {
+        let routeBackend = backend ?? CoreAudioRouteBackend()
+        currentDefault = { routeBackend.defaultOutput() }
+        controller = AudioController(intent: intent, backend: routeBackend)
+        let monitorHardware = backend == nil
+        self.store = store
+        appearance = store.appearance
+        memory = store.deviceVolumes()
+        softwareVolumes = store.softwareVolumes
+        showIntroduction = store.showIntroduction
+        ignoredApps = store.ignoredApps
+        policy.ignored = Set(ignoredApps.keys)
+        preferences = store.routes()
+        volumeScenes = store.scenes()
+        let favorites = store.loadPins()
+        pinned = favorites.pins
+        pinnedOrder = favorites.order
+        enabled = store.enabled
         if enabled { consent = .enabled }
         refreshVisibleApps()
         let center=NSWorkspace.shared.notificationCenter
@@ -77,18 +88,50 @@ import UniformTypeIdentifiers
         })
         Task { [weak self] in
             guard let self else { return }
-            await controller.start { [weak self] snapshot in self?.apply(snapshot) }
+            await controller.start(monitorHardware: monitorHardware) { [weak self] snapshot in self?.apply(snapshot) }
             self.request(scan:true)
         }
-        timer=Timer.scheduledTimer(withTimeInterval:0.75,repeats:true) { [weak self] _ in
-            Task { @MainActor in self?.request(scan:true) }
-        }
+        updateScanCadence()
     }
+
+    private var scenesVisible = false
+    func setScenesVisible(_ visible: Bool) {
+        guard !closed, visible != scenesVisible else { return }
+        scenesVisible = visible
+        updateScanCadence()
+        if visible { request(scan: true) }
+    }
+
+    private func updateScanCadence() {
+        guard !closed else { return }
+        let cadence = ScanCadence.select(visible: meterPanelVisible || scenesVisible,
+                                         processing: enabled, softwareOutput: softwareOutput != nil,
+                                         settled: appliedRevision == revision && !controllerRouteUncertain)
+        guard timer?.timeInterval != cadence.rawValue else { return }
+        timer?.invalidate()
+        let next = Timer.scheduledTimer(withTimeInterval: cadence.rawValue, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.request(scan: true) }
+        }
+        if cadence == .idle { next.tolerance = 0.5 }
+        timer = next
+    }
+
     func preference(_ app: AudioApp) -> Preference {
         preferences[app.id] ?? Preference(name: app.name, appPath: isPinned(app) ? nil : app.url?.path)
     }
+    // Only an unchanged, non-rendering row's informational text may bridge a
+    // pending edit. Never promote an old route failure or playback confirmation.
+    private func detailRevision(for app: AudioApp) -> UInt64 {
+        guard let appliedRevision, revision != appliedRevision,
+              pendingRowEdits?.contains(app.id) == false,
+              !routes.rendering.contains(app.id),
+              let notice = routes.notices[app.id], notice.display == .detail,
+              notice.safetyEvidence == nil else { return revision }
+        return appliedRevision
+    }
+
     func routeNotice(for app: AudioApp) -> RouteNotice? {
-        currentRouteNotice(statuses[app.id], revision: revision, appliedRevision: appliedRevision)
+        currentRouteNotice(routes.notices[app.id], revision: detailRevision(for: app), appliedRevision: appliedRevision)
     }
 
     func isSelectedOutputUnavailable(for app: AudioApp) -> Bool {
@@ -107,15 +150,25 @@ import UniformTypeIdentifiers
 
     func rowIssue(for app: AudioApp) -> MixerRowIssue? {
         guard !closed else { return nil }
-        let notice = routeNotice(for: app)
-        let safetyWarning = notice?.display == .safetyDetail || notice?.safetyEvidence != nil
-        guard appliedRevision == revision || safetyWarning else { return nil }
-        return classifyMixerRowIssue(outputUnavailable: isSelectedOutputUnavailable(for: app),
-                                     currentNotice: enabled || !app.controllable || safetyWarning ? notice : nil,
-                                     rendering: activeRouteIDs.contains(app.id),
-                                     globallyBlocked: controllerSleeping || needsConsent
-                                         || globalError != nil || permissionNotice != nil,
-                                     showUnrenderedDetail: !app.controllable || preference(app).customized)
+        return routes.issue(for: app.id, revision: detailRevision(for: app), appliedRevision: appliedRevision,
+                            enabled: enabled, controllable: app.controllable, customized: preference(app).customized,
+                            unavailable: isSelectedOutputUnavailable(for: app),
+                            blocked: controllerSleeping || needsConsent || globalError != nil || permissionNotice != nil)
+    }
+
+    func rowState(for app: AudioApp, issue: MixerRowIssue?) -> MixerRowState {
+        let pref = preference(app)
+        guard app.controllable else { return .attention }
+        if enabled && pref.customized && undoInventoryIsKnown && eligibleDevice(for: pref) == nil {
+            if case .outputUnavailable = issue { return .unavailable }
+            return .attention
+        }
+        return .resolve(issue: issue, customized: pref.customized, enabled: enabled,
+                        current: appliedRevision == revision, blocked: controllerSleeping || globalError != nil ||
+                            (permissionNotice != nil && !routes.rendering.contains(app.id)),
+                        rendering: routes.rendering.contains(app.id), muted: pref.muted,
+                        online: !app.processes.isEmpty && (app.active || routes.rendering.contains(app.id)),
+                        zeroVolume: pref.volume == 0, safetyEvidence: routeNotice(for: app)?.safetyEvidence)
     }
 
     var canRetryCurrentRowIssue: Bool {
@@ -124,7 +177,7 @@ import UniformTypeIdentifiers
     }
 
     func beginVolumeGesture(for app: AudioApp) -> UUID? {
-        guard !closed, !sceneChangePending, app.controllable else { return nil }
+        guard !closed, !sceneChangePending, canManage(app) else { return nil }
         let current = preference(app)
         return audioChangeHistory.beginVolumeGesture(for: app, volume: current.volume,
                                                      destination: undoDestination(for: current))
@@ -137,7 +190,7 @@ import UniformTypeIdentifiers
     }
 
     func setVolume(for app: AudioApp, to value: Double, gesture: UUID? = nil) {
-        guard !closed, !sceneChangePending, app.controllable, value.isFinite, (0...100).contains(value) else { return }
+        guard !closed, !sceneChangePending, canManage(app), value.isFinite, (0...100).contains(value) else { return }
         let current = preference(app)
         var history = audioChangeHistory
         guard history.recordVolume(for: app, before: current.volume, after: value,
@@ -147,7 +200,7 @@ import UniformTypeIdentifiers
     }
 
     func toggleMute(for app: AudioApp) {
-        guard !closed, !sceneChangePending, app.controllable else { return }
+        guard !closed, !sceneChangePending, canManage(app) else { return }
         let current = preference(app)
         audioChangeHistory.recordMute(for: app, before: current.muted, destination: undoDestination(for: current))
         edit(app, promptForConsent: true, preserveAudioHistory: true) { $0.muted.toggle() }
@@ -196,7 +249,7 @@ import UniformTypeIdentifiers
     }
 
     private func audioUndoCandidate() -> (AudioApp, Preference, AudioUndoEntry.Change)? {
-        guard !closed, !needsConsent, let entry = audioChangeHistory.entry else { return nil }
+        guard !closed, !needsConsent, let entry = audioChangeHistory.entry, !policy.excludes(entry.appID) else { return nil }
         let sourceOnline = discoveredApps.contains { $0.id == entry.appID && !$0.processes.isEmpty }
         // Only use saved identity here. Undo must not promote a display name or path
         // from an old row into the routing preferences.
@@ -218,7 +271,7 @@ import UniformTypeIdentifiers
     var sceneCandidates: [VolumeSceneApp] {
         var seen: Set<String> = []
         return (apps + discoveredApps).compactMap { app in
-            guard app.controllable, seen.insert(app.id).inserted else { return nil }
+            guard canManage(app), seen.insert(app.id).inserted else { return nil }
             let current = preference(app)
             return VolumeSceneApp(id: app.id, name: app.name, volume: current.volume, muted: current.muted)
         }
@@ -229,14 +282,14 @@ import UniformTypeIdentifiers
                                                      candidates: sceneCandidates, existing: volumeScenes)
         else { return false }
         volumeScenes.append(scene)
-        saveVolumeScenes()
+        store.saveScenes(volumeScenes)
         return true
     }
 
     func deleteVolumeScene(_ id: UUID) {
         guard !closed, !sceneChangePending, let index = volumeScenes.firstIndex(where: { $0.id == id }) else { return }
         volumeScenes.remove(at: index)
-        saveVolumeScenes()
+        store.saveScenes(volumeScenes)
     }
 
     func previewVolumeScene(_ id: UUID) -> VolumeScenePreview? {
@@ -262,12 +315,6 @@ import UniformTypeIdentifiers
         return .applied
     }
 
-    private func saveVolumeScenes() {
-        if let data = try? JSONEncoder().encode(volumeScenes) {
-            UserDefaults.standard.set(data, forKey: volumeScenesKey)
-        }
-    }
-
     private var sceneTopologyIsCurrent: Bool {
         !closed && !sceneChangePending && appliedRevision == revision && undoInventoryIsKnown && !needsConsent
     }
@@ -277,10 +324,10 @@ import UniformTypeIdentifiers
     private func sceneSources(for ids: Set<String>, requireRendering: Bool = true) -> [String: VolumeSceneSource] {
         var sources: [String: VolumeSceneSource] = [:]
         let canVerify = sceneTopologyIsCurrent && (!requireRendering || enabled)
-        for app in discoveredApps where ids.contains(app.id) {
+        for app in discoveredApps where ids.contains(app.id) && !policy.excludes(app.id) {
             let current = preference(app)
             let route: VolumeSceneRoute?
-            if canVerify && (!requireRendering || (app.active && activeRouteIDs.contains(app.id))) {
+            if canVerify && (!requireRendering || (app.active && routes.rendering.contains(app.id))) {
                 let decision = decideRoute(current, devices: devices, defaultID: defaultID)
                 switch decision {
                 case let .follow(id), let .explicit(id):
@@ -327,6 +374,7 @@ import UniformTypeIdentifiers
         let expected = preferences.filter { replacements[$0.key] != nil }
         let priorRevision = revision
         sceneChangePending = true
+        pendingRowEdits = nil
         revision = intent.advance()
         let nextRevision = revision
         let accepted = await controller.commitVolumeScene(
@@ -352,7 +400,7 @@ import UniformTypeIdentifiers
 
     private func edit(_ app: AudioApp, promptForConsent: Bool, preserveAudioHistory: Bool,
                       _ change: (inout Preference) -> Void) {
-        guard !closed, !sceneChangePending, app.controllable else { return }
+        guard !closed, !sceneChangePending, canManage(app) else { return }
         let previous = preference(app)
         var p = previous
         change(&p)
@@ -364,108 +412,202 @@ import UniformTypeIdentifiers
             history.invalidateEdit(for: app.id, before: previous, after: p)
             if history != audioChangeHistory { audioChangeHistory = history }
         }
+        if previous.volume != p.volume && previous.outputUID == p.outputUID && memory.enabled(app.id) {
+            memory.record(p.volume, appID: app.id, uid: memoryUID(for: p))
+        }
         if p.customized { preferences[app.id]=p } else { preferences.removeValue(forKey:app.id) }
         if previous.outputUID != p.outputUID {
-            activeRouteIDs.remove(app.id)
-            if statuses[app.id]?.display != .safetyDetail && statuses[app.id]?.safetyEvidence == nil {
-                statuses[app.id] = .init(L10n.text("Switching output · playback is not verified"), display: .transition)
-            }
+            routes.switchingOutput(for: app.id)
         }
         schedulePreferenceSave()
-        if promptForConsent && !app.processes.isEmpty && p.customized && !enabled { needsConsent=true }
-        request(scan:false)
+        if promptForConsent && !app.processes.isEmpty && p.customized && !enabled && consent == .notAsked && showIntroduction { needsConsent=true }
+        request(scan: false, editedAppID: app.id)
     }
-    func reset(_ app:AudioApp) { edit(app) { $0.volume=100; $0.muted=false; $0.outputUID=nil; $0.outputName=nil } }
-    func isPinned(_ app: AudioApp) -> Bool { pinned[app.id] != nil }
-
-    var orderedPinnedApps: [AudioApp] { apps.filter { isPinned($0) } }
-
-    func canMovePinnedApp(_ id: AudioApp.ID, by offset: Int) -> Bool {
-        !closed && pinnedOrder.canMove(id, by: offset)
+    func reset(_ app: AudioApp) {
+        guard !closed, !sceneChangePending, canManage(app) else { return }
+        if memory.enabled(app.id) { toggleMemory(for: app) }
+        edit(app) { $0.volume = 100; $0.muted = false; $0.outputUID = nil; $0.outputName = nil }
     }
 
-    func movePinnedApp(_ id: AudioApp.ID, by offset: Int) {
-        guard !closed, pinnedOrder.move(id, by: offset) else { return }
-        savePinnedOrder()
+    private func eligibleDevice(for pref: Preference) -> OutputDevice? {
+        guard undoInventoryIsKnown else { return nil }
+        return devices.first { device in
+            device.profile.allowsRouting && (pref.outputUID.map { $0 == device.uid } ?? (device.id == defaultID))
+        }
+    }
+
+    // Only sample the live default on opt-in writes, never while rendering rows.
+    private func memoryUID(for pref: Preference) -> String? {
+        guard let device = eligibleDevice(for: pref),
+              pref.outputUID != nil || device.id == currentDefault() else { return nil }
+        return device.uid
+    }
+
+    func remembersVolume(for app: AudioApp) -> Bool { memory.enabled(app.id) }
+
+    func toggleMemory(for app: AudioApp) {
+        guard !closed, !sceneChangePending, canManage(app) else { return }
+        let pref = preference(app)
+        memory.setEnabled(!memory.enabled(app.id), appID: app.id)
+        if memory.enabled(app.id), appliedRevision == revision {
+            memory.record(pref.volume, appID: app.id, uid: memoryUID(for: pref))
+        }
+        store.saveDeviceVolumes(memory)
+    }
+
+    func rememberedVolume(for app: AudioApp, on device: OutputDevice) -> Double? {
+        guard device.profile.allowsRouting else { return nil }
+        return memory.volume(app.id, uid: device.uid)
+    }
+
+    func selectOutput(_ device: OutputDevice?, for app: AudioApp) {
+        guard let device else {
+            edit(app) { $0.outputUID = nil; $0.outputName = nil }
+            return
+        }
+        guard undoInventoryIsKnown, device.profile.allowsRouting, devices.contains(device) else { return }
+        let pref = preference(app)
+        guard pref.outputUID != device.uid else { return }
+        let volume = memory.selectionVolume(app.id, uid: device.uid, current: pref.volume)
+        edit(app) { $0.outputUID = device.uid; $0.outputName = device.name; $0.volume = volume }
+    }
+
+    func recallOption(for app: AudioApp) -> (device: OutputDevice, volume: Double)? {
+        let pref = preference(app)
+        guard appliedRevision == revision, !sceneChangePending, !needsConsent,
+              let device = eligibleDevice(for: pref),
+              let value = rememberedVolume(for: app, on: device), value != pref.volume else { return nil }
+        return (device, value)
+    }
+
+    func recall(_ device: OutputDevice, volume: Double, for app: AudioApp) {
+        guard let option = recallOption(for: app), option.device == device, option.volume == volume else { return }
+        // Pin an explicitly recalled volume to the named device, even if the system changes mid-action.
+        if preference(app).outputUID == device.uid {
+            setVolume(for: app, to: volume)
+        } else {
+            edit(app) { $0.outputUID = device.uid; $0.outputName = device.name; $0.volume = volume }
+        }
+    }
+    private func canManage(_ app: AudioApp) -> Bool {
+        app.controllable && !policy.excludes(app.id)
+    }
+
+    func ignore(_ app: AudioApp) {
+        guard !closed, !sceneChangePending, app.controllable, apps.contains(where: { $0.id == app.id }) else { return }
+        ignoredApps[app.id] = app.name
+        exclusionsChanged()
+    }
+
+    func restoreIgnoredApp(_ id: String) {
+        guard !closed, !sceneChangePending, ignoredApps.removeValue(forKey: id) != nil else { return }
+        exclusionsChanged()
+    }
+
+    private func exclusionsChanged() {
+        store.ignoredApps = ignoredApps
+        policy.ignored = Set(ignoredApps.keys)
+        if let entry = audioChangeHistory.entry, policy.excludes(entry.appID) {
+            audioChangeHistory.clear()
+        } else if case let .scene(scene) = audioChangeHistory.step,
+                  scene.changes.contains(where: { policy.excludes($0.id) }) {
+            audioChangeHistory.clear()
+        }
         refreshVisibleApps()
+        request(scan: false) // Advance intent immediately. The controller rescans on policy changes.
     }
+
+    func isPinned(_ app: AudioApp) -> Bool { pinned[app.id] != nil }
 
     func togglePinned(_ app: AudioApp) {
         guard !closed, app.controllable, apps.contains(where: { $0.id == app.id }) else { return }
         if isPinned(app) { pinned.removeValue(forKey: app.id) }
         else { pinned[app.id] = PinnedApplication(app) }
-        pinSetDidChange()
-    }
-
-    func chooseApplicationToPin() {
-        guard !closed, appPicker == nil else { return }
-        let panel = NSOpenPanel()
-        panel.title = L10n.text("Add Favorite App…")
-        panel.prompt = L10n.text("Add App")
-        panel.allowedContentTypes = [.applicationBundle]
-        panel.allowsOtherFileTypes = false
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.treatsFilePackagesAsDirectories = false
-        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        appPicker = panel
-        NSApp.activate()
-        panel.begin { [weak self, weak panel] response in
-            guard let self, let panel, self.appPicker === panel else { return }
-            self.appPicker = nil
-            guard !self.closed, response == .OK else { return }
-            guard let candidate = PinCandidate(selectedURL: panel.url, excludedBundleID: Bundle.main.bundleIdentifier) else {
-                self.showPinNotice(L10n.text("This app cannot be pinned. Choose another local app with a valid bundle identifier."))
-                return
-            }
-            guard candidate.insert(into: &self.pinned) else {
-                self.showPinNotice(L10n.text("This app is already pinned."))
-                return
-            }
-            self.pinSetDidChange()
-        }
-    }
-
-    private func showPinNotice(_ message: String) {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.addButton(withTitle: L10n.text("OK"))
-        alert.runModal()
-    }
-
-    private func pinSetDidChange() {
         pinnedOrder = PinnedOrder(saved: pinnedOrder.ids, pins: pinned)
-        savePins()
-        savePinnedOrder()
+        store.savePins(pinned)
+        store.saveOrder(pinnedOrder)
         refreshVisibleApps()
-    }
-
-    private func savePinnedOrder() {
-        UserDefaults.standard.set(pinnedOrder.ids, forKey: pinnedOrderKey)
-    }
-
-    private func savePins() {
-        if let data = try? JSONEncoder().encode(pinned) {
-            UserDefaults.standard.set(data, forKey: pinsKey)
-        }
     }
 
     func resetVolume(_ app: AudioApp) { edit(app, promptForConsent: false) { $0.resetVolume() } }
 
-    func deferConsent() { consent = .declined; needsConsent = false }
+    func dismissIntroduction() {
+        showIntroduction = false
+        store.dismissIntroduction()
+    }
+
+    func deferConsent() {
+        consent = .declined
+        needsConsent = false
+        dismissIntroduction()
+    }
+
+    func toggleLiveMeters() {
+        guard !closed else { return }
+        liveMetersEnabled.toggle()
+        updateMeterSubscription()
+    }
+
+    func setMeterPanelVisible(_ visible: Bool) {
+        guard !closed, meterPanelVisible != visible else { return }
+        meterPanelVisible = visible
+        updateScanCadence()
+        if visible { request(scan: true) }
+        updateMeterSubscription()
+    }
+
+    private func updateMeterSubscription() {
+        meterGeneration &+= 1
+        let generation = meterGeneration
+        let requested = liveMetersEnabled && meterPanelVisible
+        let controller = controller
+        meterTask?.cancel()
+        meterPeaks.send([:])
+        showMeterPermissionGuidance = false
+        meterTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            await controller.setMetersRequested(requested, generation: generation)
+            guard requested else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
+                let readout = await controller.meterReadout(generation: generation)
+                guard !Task.isCancelled, let self else { return }
+                if self.meterPeaks.value != readout.peaks { self.meterPeaks.send(readout.peaks) }
+                if self.showMeterPermissionGuidance != readout.showPermissionGuidance {
+                    self.showMeterPermissionGuidance = readout.showPermissionGuidance
+                }
+            }
+        }
+    }
 
     func toggleEnabled() {
         guard !closed, !sceneChangePending else { return }
         enabled.toggle()
-        if enabled { consent = .enabled }
-        UserDefaults.standard.set(enabled, forKey: "AppMixer.ProcessingEnabled")
-        request(scan: true, retry: true)
+        if enabled { consent = .enabled; dismissIntroduction() }
+        updateScanCadence()
+        store.enabled = enabled
+        request(scan: true, retry: .all)
     }
 
-    func copyDiagnostics() {
+    func enableSoftwareOutput(uid: String) {
+        guard !closed else { return }
+        let preference = softwareVolumes[uid]
+        Task { await controller.enableSoftwareOutput(uid: uid, preference: preference) }
+    }
+
+    func disableSoftwareOutput(token: SystemOutputToken) {
+        guard !closed else { return }
+        Task { await controller.disableSoftwareOutput(token: token) }
+    }
+
+    func changeSoftwareOutput(_ change: SystemOutputChange, token: SystemOutputToken) {
+        guard !closed else { return }
+        Task { await controller.changeSoftwareOutput(change, token: token) }
+    }
+
+    func copyDiagnostics() -> Bool {
         let info = Bundle.main.infoDictionary
-        let explicit = preferences.values.filter { $0.outputUID != nil }
+        let explicit = preferences.filter { !policy.excludes($0.key) && $0.value.outputUID != nil }.values
         let waiting = explicit.filter { decideRoute($0, devices: devices, defaultID: defaultID) == .wait }
         let diagnostic = LocalDiagnostics(
             version: info?["CFBundleShortVersionString"] as? String ?? "unknown",
@@ -473,28 +615,65 @@ import UniformTypeIdentifiers
             appMixerConsent: consent,
             processingEnabled: enabled,
             visibleOutputCount: devices.count,
-            renderingRouteCount: activeRouteIDs.count,
+            renderingRouteCount: routes.rendering.count,
             explicitRouteCount: explicit.count,
             waitingExplicitRouteCount: waiting.count,
             routeStateUncertain: diagnosticRouteIsUncertain(currentRevision: revision, appliedRevision: appliedRevision,
                                                            controllerUncertain: controllerRouteUncertain)
         )
-        guard let text = diagnostic.clipboardText() else { return }
+        guard let text = diagnostic.clipboardText() else { return false }
         NSPasteboard.general.prepareForNewContents(with: .currentHostOnly)
-        NSPasteboard.general.setString(text, forType: .string)
+        return NSPasteboard.general.setString(text, forType: .string)
     }
 
     private func refreshVisibleApps() {
-        let rows = pinnedOrder.arrange(visibleAudioApps(discoveredApps, preferences: preferences, pinned: pinned))
+        // A failed scan is not evidence of exit. Retain the last display
+        // identities without passing stale processes back to the audio owner.
+        let visible: [AudioApp]
+        if discoveryKnown {
+            visible = visibility.rows(discoveredApps, pinned: pinned, policy: policy, now: .now,
+                                      needsAttention: { app in
+                switch self.rowIssue(for: app) {
+                case .safetyWarning, .routingFailed: return true
+                default: return false
+                }
+            }, isRunning: { id in
+                NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
+            })
+        } else {
+            visible = apps.filter { !policy.excludes($0.id) }.map {
+                AudioApp(id: $0.id, name: $0.name, url: $0.url, processes: [], active: false, sourceDevices: [])
+            }
+        }
+        let rows = pinnedOrder.arrange(visible)
         if apps != rows { apps = rows }
     }
-    func retry() { if !sceneChangePending { request(scan:true,retry:true) } }
-    private func request(scan:Bool,retry:Bool=false) {
+    func retryAll() {
+        guard !sceneChangePending else { return }
+        request(scan: true, retry: .all)
+    }
+
+    func retry(appID: String) {
+        guard canRetryCurrentRowIssue, let app = apps.first(where: { $0.id == appID }),
+              app.controllable, let issue = rowIssue(for: app) else { return }
+        switch issue {
+        case .routingFailed, .safetyWarning: request(scan: true, retry: .apps([appID]))
+        case .outputUnavailable, .status: break
+        }
+    }
+    private func request(scan: Bool, retry: RouteRetry = .none, editedAppID: AudioApp.ID? = nil) {
         guard !closed else { return }
         pendingWork.enqueue(scan: scan, retry: retry)
         guard !sceneChangePending else { return }
         // A routine scan must not supersede a route currently being prepared.
-        if !scan || retry || revision == 0 { revision = intent.advance() }
+        if !scan || retry != .none || revision == 0 {
+            if let editedAppID, retry == .none {
+                pendingRowEdits?.insert(editedAppID)
+            } else {
+                pendingRowEdits = nil
+            }
+            revision = intent.advance()
+        }
         guard !draining else { return }
         draining = true
         Task { [weak self] in await self?.drainRequests() }
@@ -504,7 +683,7 @@ import UniformTypeIdentifiers
         defer { draining = false }
         while !closed, !sceneChangePending, let work = pendingWork.take() {
             await controller.update(preferences: preferences, enabled: enabled,
-                                    revision: revision, scan: work.scan, retry: work.retry)
+                                    revision: revision, scan: work.scan, retry: work.retry, ignored: policy.ignored)
         }
     }
     private func updateSleepState(_ sleeping: Bool) async {
@@ -516,24 +695,43 @@ import UniformTypeIdentifiers
 
     private func apply(_ snapshot:AudioSnapshot) {
         guard !closed else { return }
+        defer { updateScanCadence() }
+        if snapshot.sequence > softwareOutputSequence {
+            softwareOutputSequence = snapshot.sequence
+            if softwareOutput != snapshot.softwareOutput {
+                // Interruptions publish an unavailable state. Only an explicit
+                // stop clears the resume hint. An unsuccessful check saves nothing.
+                if let next = snapshot.softwareOutput, let saved = SoftwareVolumePreference(next) {
+                    softwareVolumes[next.uid] = saved
+                    store.softwareVolumes = softwareVolumes
+                } else if snapshot.softwareOutput == nil, let previous = softwareOutput,
+                          softwareVolumes[previous.uid] != nil {
+                    softwareVolumes[previous.uid]?.resume = false
+                    store.softwareVolumes = softwareVolumes
+                }
+                softwareOutput = snapshot.softwareOutput
+            }
+        }
         // The process scan is independent of the routing revision. Sequence still
         // prevents an older scan from overwriting a newer observation or failure.
         activityFeed.accept(snapshot.processOutputActivity, sequence: snapshot.sequence)
         if processOutputActivity != activityFeed.latest { processOutputActivity = activityFeed.latest }
         guard snapshot.revision==revision,snapshot.sequence>appliedSequence else { return }
         appliedSequence=snapshot.sequence
+        pendingRowEdits = []
         if appliedRevision != snapshot.revision { appliedRevision = snapshot.revision }
         if controllerSleeping != snapshot.sleeping { controllerSleeping = snapshot.sleeping }
         if hasUnverifiedAudioStart != snapshot.hasUnverifiedAudioStart { hasUnverifiedAudioStart = snapshot.hasUnverifiedAudioStart }
         controllerRouteUncertain = snapshot.routeStateUncertain
-        if activeRouteIDs != snapshot.activeRouteIDs { activeRouteIDs=snapshot.activeRouteIDs }
+        if routes != snapshot.routes { routes = snapshot.routes }
+        policy = snapshot.policy
+        discoveryKnown = snapshot.discoveryKnown
         discoveredApps = snapshot.apps
-        refreshVisibleApps()
         if devices != snapshot.devices { devices=snapshot.devices }
         if outputInventoryKnown != snapshot.outputInventoryKnown { outputInventoryKnown = snapshot.outputInventoryKnown }
         if defaultID != snapshot.defaultID { defaultID=snapshot.defaultID }
-        if statuses != snapshot.statuses { statuses=snapshot.statuses }
         if globalError != snapshot.error { globalError=snapshot.error }
+        refreshVisibleApps()
     }
     private func schedulePreferenceSave() {
         saveTask?.cancel()
@@ -542,13 +740,15 @@ import UniformTypeIdentifiers
             self?.save()
         }
     }
-    private func save() { if let data=try? JSONEncoder().encode(preferences) { UserDefaults.standard.set(data,forKey:key) } }
+    private func save() {
+        store.saveRoutes(preferences)
+        store.saveDeviceVolumes(memory)
+    }
     func shutdown() async {
         guard !closed else { return }; closed=true
+        meterTask?.cancel()
+        meterPeaks.send([:])
         _ = intent.advance()
-        let picker = appPicker
-        appPicker = nil
-        picker?.cancel(nil)
         timer?.invalidate(); timer=nil; saveTask?.cancel(); save()
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }; observers.removeAll()
         await controller.shutdown()

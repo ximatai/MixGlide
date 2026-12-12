@@ -64,6 +64,101 @@ import Foundation
     static func main() async {
         await checkSelection()
         checkVolumeAndMute()
+        checkSoftwareVolume()
+        checkSoftwareOutputExit()
+        await checkConfirmedVolumeFeedback()
+    }
+
+    private static func checkConfirmedVolumeFeedback() async {
+        let a = SystemOutputDevice(objectID: 11, uid: "a")
+        let b = SystemOutputDevice(objectID: 12, uid: "b")
+        let mock = MockSystemOutput()
+        mock.reading = SystemOutputReading(device: a, name: "A", volume: 0.25, muted: false)
+        var feedbackEnabled = false
+        var played = 0
+        let model = SystemOutputModel(backend: mock, confirmationTimeout: .milliseconds(20),
+                                      volumeFeedbackEnabled: { feedbackEnabled },
+                                      playVolumeFeedback: { played += 1 })
+        model.start()
+        let token = model.state.token!
+        assert(model.setVolume(0.35, token: token) && played == 0)
+        feedbackEnabled = true
+        assert(model.setVolume(0.5, token: token) && played == 1)
+        mock.publish()
+        assert(!model.setVolume(0.5, token: token) && played == 1)
+        mock.accepted = false
+        assert(!model.setVolume(0.3, token: token) && model.state.issue == .volumeWriteFailed && played == 1)
+        mock.accepted = true
+        mock.deferReadback = true
+        assert(model.setVolume(0.35, token: token) && played == 1)
+        mock.reading?.volume = 0.4
+        mock.publish()
+        assert(model.state.issue == .volumeUnconfirmed && played == 1)
+        assert(model.setVolume(0.45, token: token))
+        mock.reading?.volume = 0.45
+        mock.publish()
+        assert(model.state.issue == nil && played == 1, "A later HAL notification carries no user request identity.")
+        assert(model.setVolume(0.55, token: token))
+        try? await Task.sleep(for: .milliseconds(80))
+        assert(model.state.issue == .volumeUnconfirmed && played == 1)
+        assert(model.setVolume(0.6, token: token))
+        mock.topologyEpoch += 1
+        mock.reading = SystemOutputReading(device: b, name: "B", volume: 0.6, muted: false)
+        mock.publish()
+        assert(!model.setVolume(0.7, token: token) && model.state.issue == nil && played == 1)
+        print("PASS: native feedback is once per confirmed user write; rejection, timeout, mismatch, and topology changes stay silent")
+    }
+
+    private static func checkSoftwareOutputExit() {
+        func outcome(_ reason: SoftwareOutputExit, released: Bool) -> (Bool, [String]) {
+            var events: [String] = []
+            let success = reason.finish(fenceApplications: { events.append("fence") }, release: {
+                events.append("release")
+                return released
+            }, restoreApplicationGains: { events.append("restore") })
+            return (success, events)
+        }
+        assert(outcome(.manual, released: true).1 == ["release", "restore"])
+        let failed = outcome(.manual, released: false)
+        assert(!failed.0 && failed.1 == ["release"], "A failed release cannot restore positive gain.")
+        assert(outcome(.deviceChanged, released: true).1 == ["release"])
+        assert(outcome(.interrupted, released: true).1 == ["fence", "release"])
+        assert(outcome(.shutdown, released: false).1 == ["fence", "release"])
+        print("PASS: software exit orders manual close, device change, sleep/inventory loss, failure, and shutdown")
+    }
+
+    private static func checkSoftwareVolume() {
+        var software = SoftwareOutputState(uid: "display")
+        assert(!software.apply(.volume(0.4), token: software.token))
+        assert(software.gain(forApplicationGain: 0.5, outputUID: "display") == 0.5)
+        software.phase = .active
+        assert(!software.apply(.volume(.nan), token: software.token))
+        assert(!software.apply(.volume(-1), token: software.token))
+        assert(!software.apply(.mute(true), token: SoftwareOutputState(uid: "display").token))
+        assert(software.apply(.volume(0.4), token: software.token))
+        assert(software.gain(forApplicationGain: 0.5, outputUID: "display") == 0.2)
+        assert(software.gain(forApplicationGain: 0.5, outputUID: "headphones") == 0.5)
+        assert(software.apply(.mute(true), token: software.token) && software.volume == 0.4)
+        assert(software.gain(forApplicationGain: 0.5, outputUID: "display") == 0)
+        assert(software.gain(forApplicationGain: 0.5, outputUID: "headphones") == 0.5)
+        let remembered = SoftwareVolumePreference(software)!
+        let next = SoftwareOutputState(uid: "display", preference: remembered)
+        assert(next.phase == .checking && next.muted && next.volume == 0.4 && next.token != software.token)
+        assert(SoftwareVolumePreference(next) == nil && next.gain(forApplicationGain: 1, outputUID: "display") == 1)
+        assert(software.apply(.mute(false), token: software.token) && software.gain == 0.4)
+        var stopped = software
+        stopped.markUnavailable("lost signal")
+        assert(stopped.interruptedAttenuation && SoftwareVolumePreference(stopped) == nil)
+        var timedOut = next
+        timedOut.markUnavailable("no signal")
+        assert(!timedOut.interruptedAttenuation)
+        software.phase = .releaseUnconfirmed("cleanup")
+        assert(software.returningToOriginalVolumeMayBeLouder)
+        software.phase = .unavailable("disconnected")
+        assert(!software.returningToOriginalVolumeMayBeLouder)
+        assert(!software.apply(.volume(0.2), token: software.token))
+        assert(software.gain(forApplicationGain: 0.5, outputUID: "display") == 0.5)
+        print("PASS: software volume combines gain only on its output, preserves mute level, and rejects stale gestures")
     }
 
     private static func checkVolumeAndMute() {

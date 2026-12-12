@@ -1,4 +1,10 @@
-# Validation — 2026-12-03
+# Validation
+
+The user confirmed that Tone A switched from DELL U2520DR to the Mac mini speakers on [0.2.0 Build 20](阶段复核.md). The user also confirmed that per-device volume memory and device disconnection and reconnection worked as expected. Sleep/wake recovery still needs hardware validation.
+
+The environment and inventory below describe the earlier run.
+
+## 2026-12-03
 
 This page records the initial engineering baseline. See [the latest stage record](阶段复核.md) for current results and remaining manual checks.
 

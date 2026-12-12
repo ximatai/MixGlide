@@ -28,6 +28,10 @@ struct SystemOutputToken: Equatable, Hashable {
     let identity: UUID
 }
 
+enum SystemOutputIssue: Equatable {
+    case selectionFailed, volumeWriteFailed, volumeUnconfirmed, muteWriteFailed
+}
+
 struct SystemOutputControlState: Equatable {
     var deviceName: String?
     var defaultUID: String?
@@ -38,12 +42,95 @@ struct SystemOutputControlState: Equatable {
     var volume: Double?
     var muted: Bool?
     var token: SystemOutputToken?
-    var writeFailed = false
+    var issue: SystemOutputIssue?
+    var writeFailed: Bool { issue != nil }
 }
 
 enum SystemOutputChange: Equatable {
     case volume(Double)
     case mute(Bool)
+}
+
+/// A saved level is a suggestion for the next explicit activation, never
+/// permission to start a tap when an output appears.
+struct SoftwareVolumePreference: Codable, Equatable, Sendable {
+    let volume: Double
+    let muted: Bool
+    var resume: Bool
+
+    init?(_ state: SoftwareOutputState) {
+        guard state.phase == .active else { return nil }
+        volume = state.volume
+        muted = state.muted
+        resume = true
+    }
+
+    var valid: Bool { volume.isFinite && (0...1).contains(volume) }
+}
+
+struct SoftwareOutputState: Equatable, Sendable {
+    enum Phase: Equatable, Sendable {
+        case checking, active, unavailable(String), releaseUnconfirmed(String)
+    }
+
+    let uid: String
+    let token = SystemOutputToken(identity: UUID())
+    var phase: Phase = .checking
+    private(set) var interruptedAttenuation = false
+
+    mutating func markUnavailable(_ message: String) {
+        interruptedAttenuation = returningToOriginalVolumeMayBeLouder
+        phase = .unavailable(message)
+    }
+    var volume = 1.0
+    var muted = false
+    init(uid: String, preference: SoftwareVolumePreference? = nil) {
+        self.uid = uid
+        if let preference, preference.valid {
+            volume = preference.volume
+            muted = preference.muted
+        }
+    }
+
+    var gain: Float { muted ? 0 : Float(volume) }
+
+    var returningToOriginalVolumeMayBeLouder: Bool {
+        guard gain < 1 else { return false }
+        switch phase {
+        case .active, .releaseUnconfirmed: return true
+        case .checking, .unavailable: return false
+        }
+    }
+
+    func gain(forApplicationGain gain: Float, outputUID: String?) -> Float {
+        phase == .active && uid == outputUID ? gain * self.gain : gain
+    }
+
+    mutating func apply(_ change: SystemOutputChange, token: SystemOutputToken) -> Bool {
+        guard self.token == token, phase == .active else { return false }
+        switch change {
+        case .volume(let value):
+            guard value.isFinite, (0...1).contains(value), value != volume else { return false }
+            volume = value
+        case .mute(let value):
+            guard value != muted else { return false }
+            muted = value
+        }
+        return true
+    }
+}
+
+enum SoftwareOutputExit {
+    case manual, interrupted, deviceChanged, shutdown
+
+    func finish(fenceApplications: () -> Void, release: () -> Bool,
+                restoreApplicationGains: () -> Void) -> Bool {
+        // These paths immediately hold or retire their application renderers.
+        if self == .interrupted || self == .shutdown { fenceApplications() }
+        guard release() else { return false }
+        if self == .manual { restoreApplicationGains() }
+        return true
+    }
 }
 
 struct SystemOutputMonitoring {
@@ -77,10 +164,26 @@ struct SystemOutputMonitoring {
     private var pendingOutput: OutputRequest?
     private var confirmationTask: Task<Void, Never>?
     private let confirmationTimeout: Duration
+    private let volumeFeedbackEnabled: () -> Bool
+    private let playVolumeFeedback: () -> Void
+    private struct VolumeRequest {
+        let id = UUID()
+        let device: SystemOutputDevice
+        let epoch: UInt64
+        let previous: Double
+        let target: Double
+    }
+    private var pendingVolume: VolumeRequest?
+    private var latestVolumeSubmission: UUID?
+    private var volumeConfirmationTask: Task<Void, Never>?
 
-    init(backend: any SystemOutputBackend, confirmationTimeout: Duration = .seconds(2)) {
+    init(backend: any SystemOutputBackend, confirmationTimeout: Duration = .seconds(2),
+         volumeFeedbackEnabled: @escaping () -> Bool = { false },
+         playVolumeFeedback: @escaping () -> Void = {}) {
         self.backend = backend
         self.confirmationTimeout = confirmationTimeout
+        self.volumeFeedbackEnabled = volumeFeedbackEnabled
+        self.playVolumeFeedback = playVolumeFeedback
     }
 
     func start() {
@@ -99,6 +202,8 @@ struct SystemOutputMonitoring {
         session = nil
         observing = false
         finishOutputRequest()
+        finishVolumeRequest()
+        latestVolumeSubmission = nil
         backend.stopObserving()
         device = nil
         epoch = nil
@@ -114,13 +219,15 @@ struct SystemOutputMonitoring {
             refresh(selectionFailed: true)
             return
         }
+        finishVolumeRequest()
+        latestVolumeSubmission = nil
         let request = OutputRequest(uid: uid, origin: device)
         pendingOutput = request
         var pendingState = state
         pendingState.switchPending = true
         pendingState.selectionToken = nil
         pendingState.token = nil
-        pendingState.writeFailed = false
+        pendingState.issue = nil
         state = pendingState
 
         let accepted = backend.switchOutput(uid: uid, from: device, epoch: epoch)
@@ -150,43 +257,74 @@ struct SystemOutputMonitoring {
     }
 
     @discardableResult func setVolume(_ value: Double, token: SystemOutputToken) -> Bool {
-        guard value.isFinite, (0...1).contains(value), state.volume != nil else { return false }
-        return perform(token: token) { live in
-            guard let current = live.volume, current != value else { return nil }
-            return .volume(value)
+        guard value.isFinite, (0...1).contains(value), state.volume != nil,
+              let (device, epoch, live) = currentReading(token: token), let previous = live.volume,
+              !volumeMatches(previous, value) else { return false }
+        finishVolumeRequest()
+        let request = VolumeRequest(device: device, epoch: epoch, previous: previous, target: value)
+        latestVolumeSubmission = request.id
+        let accepted = backend.write(.volume(value), to: device, epoch: epoch)
+        guard latestVolumeSubmission == request.id else { return false }
+        guard accepted else {
+            refresh(writeResult: (device, .volumeWriteFailed))
+            return false
         }
+        pendingVolume = request
+        refresh(writeResult: (device, nil), feedbackID: request.id)
+        if pendingVolume?.id == request.id {
+            volumeConfirmationTask = Task { [weak self, confirmationTimeout] in
+                do { try await Task.sleep(for: confirmationTimeout) } catch { return }
+                guard let self, pendingVolume?.id == request.id else { return }
+                refresh()
+                if pendingVolume?.id == request.id {
+                    finishVolumeRequest()
+                    refresh(writeResult: (device, .volumeUnconfirmed))
+                }
+            }
+        }
+        return true
+    }
+
+    private func finishVolumeRequest() {
+        pendingVolume = nil
+        volumeConfirmationTask?.cancel()
+        volumeConfirmationTask = nil
+    }
+
+    private func volumeMatches(_ value: Double, _ requested: Double) -> Bool {
+        // HAL's native scalar is Float32. Allow its conversion error, not a different reported level.
+        abs(value - requested) <= 0.000_001
     }
 
     @discardableResult func setMute(_ muted: Bool, token: SystemOutputToken) -> Bool {
-        guard state.muted != nil else { return false }
-        return perform(token: token) { live in
-            guard let current = live.muted, current != muted else { return nil }
-            return .mute(muted)
-        }
-    }
-
-    private func perform(token: SystemOutputToken,
-                         change: (SystemOutputReading) -> SystemOutputChange?) -> Bool {
-        guard observing, pendingOutput == nil, token == state.token, let device, let epoch else { return false }
-        guard backend.topologyEpoch == epoch,
-              let live = backend.read(), live.device == device,
-              backend.topologyEpoch == epoch else {
-            refresh()
-            return false
-        }
-        guard let operation = change(live) else {
-            refresh()
-            return false
-        }
-        let success = backend.write(operation, to: device, epoch: epoch)
-        // Never publish an optimistic value, and never retry against a new default device.
-        refresh(writeResult: (device, success))
+        guard state.muted != nil, let (device, epoch, live) = currentReading(token: token),
+              let current = live.muted, current != muted else { return false }
+        let success = backend.write(.mute(muted), to: device, epoch: epoch)
+        refresh(writeResult: (device, success ? nil : .muteWriteFailed))
         return success
     }
 
-    private func refresh(writeResult: (device: SystemOutputDevice, succeeded: Bool)? = nil,
-                         selectionFailed: Bool = false) {
-        guard session != nil else { return }
+    private func currentReading(token: SystemOutputToken) -> (SystemOutputDevice, UInt64, SystemOutputReading)? {
+        guard observing, pendingOutput == nil, token == state.token, let device, let epoch else { return nil }
+        guard backend.topologyEpoch == epoch,
+              let live = backend.read(), live.device == device, backend.topologyEpoch == epoch else {
+            refresh()
+            return nil
+        }
+        // Preserve the real value if it changed externally between UI actions.
+        if live.volume != state.volume || live.muted != state.muted {
+            refresh()
+            guard token == state.token, backend.topologyEpoch == epoch,
+                  let latest = backend.read(), latest.device == device,
+                  token == state.token, backend.topologyEpoch == epoch else { return nil }
+            return (device, epoch, latest)
+        }
+        return (device, epoch, live)
+    }
+
+    private func refresh(writeResult: (device: SystemOutputDevice, issue: SystemOutputIssue?)? = nil,
+                         selectionFailed: Bool = false, feedbackID: UUID? = nil) {
+        guard let session else { return }
         let before = backend.topologyEpoch
         var inventory = backend.outputInventory()
         var reading = backend.read()
@@ -220,8 +358,26 @@ struct SystemOutputMonitoring {
         let interactive = observing && pendingOutput == nil && (reading?.volume != nil || reading?.muted != nil)
         let token = interactive ? (sameTarget && sameControls ? state.token : nil)
             ?? SystemOutputToken(identity: UUID()) : nil
-        let failed = switchFailed || (writeResult.map { $0.device == reading?.device && !$0.succeeded }
-            ?? (sameTarget && state.writeFailed))
+        var issue = sameTarget ? state.issue : nil
+        if let writeResult, writeResult.device == reading?.device { issue = writeResult.issue }
+        if switchFailed { issue = .selectionFailed }
+        var feedbackRequest: VolumeRequest?
+        if let request = pendingVolume {
+            if reading?.device != request.device || request.epoch != after || token == nil {
+                finishVolumeRequest()
+            } else if let volume = reading?.volume {
+                if volumeMatches(volume, request.target) {
+                    if feedbackID == request.id { feedbackRequest = request }
+                    finishVolumeRequest()
+                    if issue == .volumeUnconfirmed { issue = nil }
+                } else if !volumeMatches(volume, request.previous) {
+                    issue = .volumeUnconfirmed
+                    finishVolumeRequest()
+                }
+            } else {
+                finishVolumeRequest()
+            }
+        }
         let options = inventory?.options ?? []
         let canSelect = observing && pendingOutput == nil && reading != nil
             && inventory?.canSetDefault == true && !options.isEmpty
@@ -231,10 +387,19 @@ struct SystemOutputMonitoring {
             deviceName: reading?.name, defaultUID: reading?.device.uid, outputDevices: options,
             selectionToken: selectionToken,
             switchPending: pendingOutput != nil, volume: reading?.volume, muted: reading?.muted, token: token,
-            writeFailed: failed
+            issue: issue
         )
         device = reading?.device
         epoch = after
         if next != state { state = next }
+        if let request = feedbackRequest, latestVolumeSubmission == request.id,
+           self.session == session, state.token == token, pendingOutput == nil, volumeFeedbackEnabled(),
+           backend.topologyEpoch == request.epoch,
+           let live = backend.read(), live.device == request.device,
+           live.volume.map({ volumeMatches($0, request.target) }) == true,
+           backend.topologyEpoch == request.epoch, latestVolumeSubmission == request.id,
+           self.session == session, state.token == token, pendingOutput == nil {
+            playVolumeFeedback()
+        }
     }
 }

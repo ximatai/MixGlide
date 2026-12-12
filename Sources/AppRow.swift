@@ -1,0 +1,874 @@
+import SwiftUI
+import Accessibility
+import AppKit
+
+@MainActor private struct AppLevelMeter: View {
+    let model: MixerModel
+    let appID: String
+    let muted: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var peak: Float?
+
+    init(model: MixerModel, appID: String, muted: Bool) {
+        self.model = model
+        self.appID = appID
+        self.muted = muted
+        _peak = State(initialValue: model.meterPeaks.value[appID])
+    }
+
+    var body: some View {
+        let level = peak.map { min(1, max(0, 1 + log10(max($0, 0.001)) / 3)) } ?? 0
+        GeometryReader { geometry in
+            Capsule().fill(.primary.opacity(0.13))
+                .overlay(alignment: .bottom) {
+                    Capsule().fill(Color.teal.opacity(muted ? 0.48 : 0.9))
+                        .frame(height: geometry.size.height * CGFloat(level))
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: level)
+        }
+        .opacity(peak == nil ? 0 : 1)
+        .onReceive(model.meterPeaks.map { $0[appID] }.removeDuplicates()) { peak = $0 }
+    }
+}
+
+// Anchor a native menu to the button even when invoked from the keyboard.
+private struct RowMenuAnchor: NSViewRepresentable {
+    final class Reference { weak var view: NSView? }
+    let reference: Reference
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        reference.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+@MainActor struct AppRow: View {
+    @State private var menuAnchor = RowMenuAnchor.Reference()
+    @ObservedObject var model: MixerModel
+    let app: AudioApp
+    let compact: Bool
+    let audioStreamActive: Bool
+    let keyboardSelected: Bool
+    let focusedControl: FocusState<MixerPanelFocus?>.Binding
+    @Binding var volumeDraft: MixerVolumeDraft?
+    let dragRowsFrozen: Bool
+    let onTogglePin: () -> Void
+    let onEditingVolume: (Bool) -> Void
+    @State private var sliderGesture: UUID?
+    @State private var sliderEditing = false
+    @State private var restoreVolumeValueFocus = false
+    private enum ResetRequest {
+        case forget, restore, ignore
+
+        func title(_ name: String) -> String {
+            switch self {
+            case .forget: L10n.text("Forget saved volumes for %@?", name)
+            case .restore: L10n.text("Restore defaults for %@?", name)
+            case .ignore: L10n.text("Ignore %@?", name)
+            }
+        }
+
+        var action: String {
+            switch self {
+            case .forget: L10n.text("Forget Volumes")
+            case .restore: L10n.text("Restore defaults")
+            case .ignore: L10n.text("Ignore")
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .forget: L10n.text("Device memory will turn off. Current volume and output will stay the same.")
+            case .restore: L10n.text("This app will follow the system output, unmute at 100%, and forget its saved device volumes.")
+            case .ignore: L10n.text("Original playback may resume at full volume. Your settings are kept. Restore this app in Settings → Ignored Apps.")
+            }
+        }
+    }
+    @State private var resetRequest: ResetRequest?
+    @State private var issuePresented = false
+    @State private var issueOpenedFromKeyboardFocus = false
+
+    private var issueFocus: MixerPanelFocus { .row(app.id, .issue) }
+    private var preference: Preference { model.preference(app) }
+
+    @State private var pointerInside = false
+    @State private var menuHovered = false
+    private var hovered: Bool { pointerInside }
+    private var revealActions: Bool { hovered || rowFocused }
+    @State private var suppressRowClick = false
+    @State private var verticalDrag = false
+    @State private var trackWidth: CGFloat = 0
+    @State private var adjustment: CapsuleAdjustment?
+    @GestureState private var dragging = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var capsule: Bool { model.appearance.layout == .capsule }
+    // Keep the controls in the focus chain and reserve their hit regions when
+    // visually quiet. Tab and pointer entry reveal them without resizing a row.
+    private var rowFocused: Bool {
+        if case let .row(id, _) = focusedControl.wrappedValue { return id == app.id }
+        return false
+    }
+
+    var body: some View {
+        let percent = L10n.percent(preference.volume)
+        let issue = model.rowIssue(for: app)
+        let state = model.rowState(for: app, issue: issue)
+        let showValue = model.appearance.showPercent || revealActions || sliderEditing ||
+            volumeDraft?.appID == app.id
+
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                if capsule { capsuleTrack(percent) }
+                HStack(spacing: capsule ? 8 : 6) {
+                    if model.liveMetersEnabled {
+                        Color.clear
+                            .frame(width: 4, height: capsule ? 22 : 26)
+                            .overlay {
+                                if app.controllable {
+                                    AppLevelMeter(model: model, appID: app.id, muted: preference.muted)
+                                }
+                            }
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                    if capsule { muteButton(percent) } else { appIcon }
+                    identity(state, issue: issue)
+                    if !capsule { classicSlider(percent) }
+                    if issue != nil { issueSlot(issue) }
+                    volumeValue(percent)
+                        .opacity(showValue ? 1 : 0.001)
+                        .allowsHitTesting(showValue)
+                    if !capsule { muteButton(percent) }
+                }
+                .padding(.horizontal, capsule ? 10 : 8)
+            }
+            .frame(height: model.appearance.layout.controlHeight)
+            .background {
+                if !capsule && (hovered || keyboardSelected) {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(keyboardSelected ? Color.accentColor.opacity(0.09) : Color.primary.opacity(0.05))
+                }
+            }
+            .contentShape(Rectangle())
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { trackWidth = $0 }
+            .highPriorityGesture(capsuleDrag, isEnabled: capsule && app.controllable && volumeDraft?.appID != app.id)
+            .onHover { pointerInside = $0 }
+            if volumeDraft?.appID == app.id, volumeDraft?.invalid == true {
+                Text(L10n.text("Enter a whole number from 0 to 100."))
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .padding(.leading, 46).frame(height: 20)
+            }
+        }
+        .padding(.horizontal, 5)
+        .padding(.vertical, (model.appearance.layout.rowHeight - model.appearance.layout.controlHeight) / 2)
+        .onChange(of: dragging) { _, active in if !active { endDrag() } }
+        .onChange(of: capsule) { _, _ in endDrag() }
+        .onDisappear { endDrag() }
+        .onChange(of: dragRowsFrozen) { _, frozen in
+            if !frozen { endDrag() }
+        }
+        .onChange(of: model.needsConsent) { _, presenting in
+            if presenting { endDrag() }
+        }
+        .onChange(of: issue != nil) { _, hasIssue in
+            guard !hasIssue else { return }
+            dismissIssue(issueStillExists: false)
+        }
+        .onChange(of: focusedControl.wrappedValue) { oldFocus, focus in
+            // SwiftUI can clear focus when the button leaves its reserved slot.
+            if oldFocus == issueFocus, focus == nil, model.rowIssue(for: app) == nil, !model.needsConsent {
+                focusedControl.wrappedValue = issueFallbackFocus
+            }
+        }
+        .contextMenu {
+            if app.controllable { appActions }
+        }
+        .alert(resetRequest?.title(app.name) ?? "",
+               isPresented: Binding(get: { resetRequest != nil }, set: { if !$0 { resetRequest = nil } }),
+               presenting: resetRequest) { request in
+            Button(request.action, role: .destructive) {
+                guard !model.sceneChangePending, let current = model.apps.first(where: { $0.id == app.id && $0.controllable }) else { return }
+                switch request {
+                case .ignore: model.ignore(current)
+                case .forget:
+                    if model.remembersVolume(for: current) { model.toggleMemory(for: current) }
+                case .restore:
+                    model.reset(current)
+                }
+            }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: { request in
+            Text(request.message)
+        }
+    }
+
+    private func identity(_ state: MixerRowState, issue: MixerRowIssue?) -> some View {
+        let warning = state == .attention || state == .paused || state == .unavailable
+        return HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(app.name)
+                    .font(.system(size: capsule ? 16 : 17, weight: capsule ? .medium : .semibold))
+                    .foregroundStyle(preference.muted ? Color.secondary : .primary)
+                    .allowsTightening(true).minimumScaleFactor(0.9)
+                if warning {
+                    Text(state.title).font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.orange).minimumScaleFactor(0.85)
+                }
+            }
+            .lineLimit(1)
+            .help(app.name + " · " + state.title)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(audioStreamActive ? L10n.text("%@, audio stream active", app.name) : app.name)
+            .accessibilityValue([state.title, model.isPinned(app) ? L10n.text("Pinned") : nil].compactMap { $0 }.joined(separator: ", "))
+            .allowsHitTesting(!capsule)
+
+            // Reserve the trailing controls even at rest so revealing them never
+            // moves the name, track, or percentage.
+            Spacer(minLength: 0)
+            outputMenu(issue: issue)
+                .fixedSize()
+                .layoutPriority(1)
+        }
+        .frame(width: capsule ? nil : (compact ? 196 : 224) - (model.liveMetersEnabled ? 10 : 0), alignment: .leading)
+        .frame(maxWidth: capsule ? .infinity : nil, alignment: .leading)
+    }
+
+    private func muteButton(_ percent: String) -> some View {
+        Button { if !suppressRowClick { model.toggleMute(for: app) } } label: {
+            if capsule {
+                appIcon.opacity(preference.muted ? 0.5 : 1)
+                    .overlay(alignment: .bottomTrailing) {
+                        if preference.muted && (revealActions || !model.appearance.showPercent || sliderEditing) {
+                            Image(systemName: "speaker.slash.fill")
+                                .font(.system(size: 9)).padding(3)
+                                .background(.regularMaterial, in: Circle())
+                        }
+                    }
+                    .frame(width: 32, height: 38).contentShape(Rectangle())
+            } else {
+                Image(systemName: preference.muted ? "speaker.slash.fill" :
+                      (preference.volume == 0 ? "speaker.fill" : "speaker.wave.2.fill"))
+                    .font(.system(size: 16)).foregroundStyle(hovered ? Color.primary : Color.secondary).frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .focused(focusedControl, equals: .row(app.id, .mute))
+        .disabled(!app.controllable)
+        .accessibilityLabel(preference.muted ? L10n.text("Unmute %@", app.name) : L10n.text("Mute %@", app.name))
+        .help(preference.muted ? L10n.text("Unmute and restore %@", percent) : L10n.text("Mute"))
+    }
+
+    private func classicSlider(_ percent: String) -> some View {
+        let focus = MixerPanelFocus.row(app.id, .volume)
+        return Slider(value: Binding(get: { preference.volume }, set: updateSliderVolume),
+                      in: 0...100, step: 1, onEditingChanged: sliderEditingChanged)
+            .frame(minWidth: 106, maxWidth: .infinity, minHeight: 28)
+            .focused(focusedControl, equals: focus)
+            .opacity(0.001)
+            .overlay {
+                ClassicRail(fraction: CGFloat(preference.volume / 100), muted: preference.muted,
+                            focused: focusedControl.wrappedValue == focus)
+            }
+            .accessibilityLabel(L10n.text("Volume for %@", app.name))
+            .accessibilityValue(preference.muted ? L10n.text("%@ when unmuted", percent) : percent)
+            .disabled(!app.controllable)
+    }
+
+    // Let a click reach its button, but claim a horizontal drag anywhere in the row.
+    private var capsuleDrag: some Gesture {
+        DragGesture(minimumDistance: 3)
+            .updating($dragging) { _, active, _ in active = true }
+            .onChanged { event in
+                suppressRowClick = true
+                guard !verticalDrag, trackWidth > 0, app.controllable, !model.needsConsent, !model.sceneChangePending else { return }
+                if adjustment == nil {
+                    guard abs(event.translation.width) >= abs(event.translation.height) else {
+                        verticalDrag = true
+                        return
+                    }
+                    sliderEditingChanged(true)
+                    guard sliderGesture != nil else { endDrag(); return }
+                    adjustment = CapsuleAdjustment(volume: preference.volume)
+                }
+                if let value = adjustment?.move(to: event.translation.width, width: trackWidth) {
+                    updateSliderVolume(value)
+                }
+            }
+            .onEnded { _ in endDrag() }
+    }
+
+    private func capsuleTrack(_ percent: String) -> some View {
+        let focus = MixerPanelFocus.row(app.id, .volume)
+        return CapsuleRail(fraction: CGFloat(preference.volume / 100), muted: preference.muted,
+                           hovered: hovered, selected: focusedControl.wrappedValue == focus || keyboardSelected)
+            .contentShape(Capsule())
+            .focusable(app.controllable)
+            .focused(focusedControl, equals: focus)
+            .focusEffectDisabled()
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { key in
+                stepVolume(key.key == .rightArrow ? 1 : -1)
+                return .handled
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L10n.text("Volume for %@", app.name))
+            .accessibilityValue(preference.muted ? L10n.text("%@ when unmuted", percent) : percent)
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: stepVolume(1)
+                case .decrement: stepVolume(-1)
+                @unknown default: break
+                }
+            }
+            .disabled(!app.controllable)
+    }
+
+    private func stepVolume(_ delta: Double) {
+        guard !sliderEditing else { return }
+        updateSliderVolume(max(0, min(100, preference.volume + delta)))
+    }
+
+    private func endDrag() {
+        // A borderless button may fire on the same mouse-up that ends a drag.
+        if suppressRowClick { DispatchQueue.main.async { suppressRowClick = false } }
+        verticalDrag = false
+        adjustment = nil
+        sliderEditingChanged(false)
+    }
+
+    private func sliderEditingChanged(_ editing: Bool) {
+        guard editing != sliderEditing else { return }
+        guard !editing || !model.needsConsent else { return }
+        sliderEditing = editing
+        if editing {
+            onEditingVolume(true)
+            sliderGesture = model.beginVolumeGesture(for: app)
+        } else {
+            if let gesture = sliderGesture { model.endVolumeGesture(gesture) }
+            sliderGesture = nil
+            onEditingVolume(false)
+        }
+    }
+
+    private func updateSliderVolume(_ value: Double) {
+        guard !model.needsConsent else { return }
+        if sliderEditing {
+            guard let gesture = sliderGesture else { return }
+            model.setVolume(for: app, to: value, gesture: gesture)
+        } else {
+            model.setVolume(for: app, to: value)
+        }
+    }
+
+    private var appIcon: some View {
+        Group {
+            if let url = app.url {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
+            } else {
+                Image(systemName: "app").resizable()
+            }
+        }
+        .frame(width: capsule ? 32 : 38, height: capsule ? 32 : 38)
+        .overlay(alignment: .topLeading) {
+            if model.isPinned(app) {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 13, height: 13)
+                    .background(.regularMaterial, in: Circle())
+                    .overlay(Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5))
+                    .offset(x: -2, y: -2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if audioStreamActive && !preference.muted && !model.liveMetersEnabled {
+                Image(systemName: "waveform")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 13, height: 13)
+                    .background(Color(nsColor: .windowBackgroundColor), in: Circle())
+                    .overlay(Circle().strokeBorder(.primary.opacity(0.25), lineWidth: 1))
+                    .help(L10n.text("Audio stream active: the app’s audio process reports output activity."))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var volumeValueFocus: MixerPanelFocus { .row(app.id, .volumeValue) }
+    private var volumeFieldFocus: MixerPanelFocus { .row(app.id, .volumeField) }
+    private var volumeEntryHint: String { L10n.text("Enter a whole number from 0 to 100, then press Return to apply or Escape to cancel.") }
+
+    @ViewBuilder private func volumeValue(_ percent: String) -> some View {
+        Group {
+            if !app.controllable {
+                Text(percent)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(L10n.text("Volume for %@", app.name))
+                    .accessibilityValue(percent)
+            } else if volumeDraft?.appID == app.id {
+                TextField("", text: Binding(get: { volumeDraft?.text ?? "" }, set: { text in
+                    guard volumeDraft?.appID == app.id else { return }
+                    volumeDraft?.text = text
+                    volumeDraft?.invalid = false
+                }))
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .focused(focusedControl, equals: volumeFieldFocus)
+                .onAppear {
+                    guard let draft = volumeDraft, draft.appID == app.id else { return }
+                    let focus = focusedControl.wrappedValue
+                    if focus == nil || focus == draft.openingFocus || focus == volumeValueFocus {
+                        focusedControl.wrappedValue = volumeFieldFocus
+                    } else if focus != volumeFieldFocus {
+                        volumeDraft = nil
+                    }
+                }
+                .onSubmit { commitVolumeDraft() }
+                .onExitCommand { discardVolumeDraft() }
+                .accessibilityLabel(L10n.text("Volume percentage for %@", app.name))
+                .accessibilityHint(volumeEntryHint)
+                .help(volumeEntryHint)
+            } else {
+                Button {
+                    guard !suppressRowClick else { return }
+                    let current = Int(preference.volume.rounded())
+                    volumeDraft = MixerVolumeDraft(appID: app.id, openingFocus: focusedControl.wrappedValue,
+                                                   text: current.formatted(.number.grouping(.never)))
+                } label: {
+                    Group {
+                        if capsule && preference.muted && !revealActions && !sliderEditing {
+                            Image(systemName: "speaker.slash.fill").font(.system(size: 17))
+                        } else { Text(percent) }
+                    }
+                        .foregroundStyle(capsule || hovered ? Color.primary : Color.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 26, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .focused(focusedControl, equals: volumeValueFocus)
+                .onAppear {
+                    guard restoreVolumeValueFocus else { return }
+                    restoreVolumeValueFocus = false
+                    if !model.needsConsent, focusedControl.wrappedValue == nil || focusedControl.wrappedValue == volumeFieldFocus {
+                        focusedControl.wrappedValue = volumeValueFocus
+                    }
+                }
+                .accessibilityLabel(L10n.text("Edit volume for %@", app.name))
+                .accessibilityValue(preference.muted ? L10n.text("%@ when unmuted", percent) : percent)
+                .help(L10n.text("Edit volume for %@", app.name))
+            }
+        }
+        .font(.system(size: capsule ? 16 : 15, weight: .regular))
+        .monospacedDigit()
+        .lineLimit(1)
+        .frame(width: capsule ? 52 : 47, height: 30, alignment: .trailing)
+    }
+
+    private func commitVolumeDraft() {
+        guard let draft = volumeDraft, draft.appID == app.id,
+              focusedControl.wrappedValue == volumeFieldFocus else { return }
+        guard let value = parseVolumePercent(draft.text, locale: .current) else {
+            volumeDraft?.invalid = true
+            AccessibilityNotification.Announcement(L10n.text("Enter a whole number from 0 to 100.")).post()
+            return
+        }
+        discardVolumeDraft()
+        model.setVolume(for: app, to: Double(value))
+    }
+
+    private func discardVolumeDraft() {
+        guard volumeDraft?.appID == app.id, focusedControl.wrappedValue == volumeFieldFocus else { return }
+        restoreVolumeValueFocus = true
+        volumeDraft = nil
+    }
+
+    private var pinMenuItem: some View {
+        Button(model.isPinned(app) ? L10n.text("Unpin App") : L10n.text("Pin App"), action: onTogglePin)
+            .accessibilityLabel(model.isPinned(app) ? L10n.text("Unpin %@", app.name) : L10n.text("Pin %@", app.name))
+            .disabled(!app.controllable)
+    }
+
+    @ViewBuilder private func issueSlot(_ issue: MixerRowIssue?) -> some View {
+        ZStack {
+            if let issue {
+                let summary = issueSummary(issue)
+                let informational = isInformational(issue)
+                Button {
+                    issueOpenedFromKeyboardFocus = focusedControl.wrappedValue == issueFocus
+                    issuePresented = true
+                } label: {
+                    Image(systemName: informational ? "info.circle" : "exclamationmark.circle")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(informational ? Color.secondary : Color.orange)
+                        .frame(width: 24, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .focused(focusedControl, equals: issueFocus)
+                .accessibilityLabel(L10n.text("Show details for %1$@: %2$@", app.name, summary))
+                .help(summary)
+            } else {
+                Color.clear
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(width: 24, height: 26)
+        .popover(isPresented: issuePresentation, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
+            if let issue {
+                MixerIssuePopover(title: issueSummary(issue), context: app.name + " · " + outputLabel, detail: issueDetail(issue),
+                                  guidance: issueGuidance(issue), summary: warningSummary(issue),
+                                  recovery: recoveryMenu(issue), retry: retryAction(for: issue)) {
+                    dismissIssue(issueStillExists: model.rowIssue(for: app) != nil)
+                }
+            }
+        }
+    }
+
+    private var issuePresentation: Binding<Bool> {
+        Binding(get: { issuePresented }, set: { presented in
+            if presented {
+                issuePresented = true
+            } else if issuePresented {
+                dismissIssue(issueStillExists: model.rowIssue(for: app) != nil)
+            }
+        })
+    }
+
+    private var issueFallbackFocus: MixerPanelFocus {
+        model.apps.contains(where: { $0.id == app.id && $0.controllable }) ? .row(app.id, .output) : .actions
+    }
+
+    private func dismissIssue(issueStillExists: Bool) {
+        let focus = focusedControl.wrappedValue
+        let hadIssueFocus = focus == issueFocus || (issuePresented && focus == nil && issueOpenedFromKeyboardFocus)
+        issuePresented = false
+        issueOpenedFromKeyboardFocus = false
+        if hadIssueFocus, !model.needsConsent {
+            let rowStillExists = model.apps.contains { $0.id == app.id }
+            focusedControl.wrappedValue = issueStillExists && rowStillExists ? issueFocus : issueFallbackFocus
+        }
+    }
+
+    private func issueSummary(_ issue: MixerRowIssue) -> String {
+        switch issue {
+        case .outputUnavailable: L10n.text("Output unavailable")
+        case .routingFailed: L10n.text("Audio routing failed")
+        case .safetyWarning: L10n.text("Audio safety warning")
+        case .status: L10n.text("Audio routing status")
+        }
+    }
+
+    private func isInformational(_ issue: MixerRowIssue) -> Bool {
+        if case .status = issue { return true }
+        return false
+    }
+
+    private func warningSummary(_ issue: MixerRowIssue) -> String? {
+        // Never collapse a safety detail unless its evidence provides an equally
+        // explicit warning about possible original playback or requested mute.
+        guard case .safetyWarning = issue, let notice = model.routeNotice(for: app),
+              case .failure = notice.display else { return nil }
+        switch notice.safetyEvidence {
+        case .sourceMuteRequested:
+            return L10n.text("Processing paused. Original audio was requested to mute, but silence is not confirmed.")
+        case .originalPlaybackMayContinue:
+            return L10n.text("Changes were not applied. Original audio may still play at full volume.")
+        case nil: return nil
+        }
+    }
+
+    private func issueGuidance(_ issue: MixerRowIssue) -> String? {
+        guard case .outputUnavailable = issue else { return nil }
+        return L10n.text("Check the device or choose an output from this app’s output menu.")
+    }
+
+    private func canRetryIssue(_ issue: MixerRowIssue) -> Bool {
+        switch issue {
+        case .routingFailed, .safetyWarning:
+            app.controllable && model.canRetryCurrentRowIssue
+        case .outputUnavailable, .status:
+            false
+        }
+    }
+
+    private func retryAction(for issue: MixerRowIssue) -> (() -> Void)? {
+        guard canRetryIssue(issue) else { return nil }
+        return {
+            guard model.apps.contains(where: { $0.id == app.id && $0.controllable }),
+                  model.rowIssue(for: app) == issue, canRetryIssue(issue) else { return }
+            model.retry(appID: app.id)
+            dismissIssue(issueStillExists: model.rowIssue(for: app) != nil)
+        }
+    }
+
+    private func issueDetail(_ issue: MixerRowIssue) -> String {
+        switch issue {
+        case .outputUnavailable:
+            if model.routeNotice(for: app)?.display == .missingOutputHeld {
+                return L10n.text("%@ is not in AppMixer’s current output list. AppMixer requested source mute.", outputLabel)
+            }
+            return L10n.text("%@ is not in AppMixer’s current output list.", outputLabel)
+        case let .routingFailed(detail), let .safetyWarning(detail), let .status(detail):
+            return detail
+        }
+    }
+
+    @ViewBuilder private func outputChoices(_ select: @escaping (OutputDevice?) -> Void) -> some View {
+        let systemName = model.devices.first { $0.id == model.defaultID }?.menuName(in: model.devices)
+        let followTitle = L10n.text("Follow System")
+        Button { select(nil) } label: {
+            if preference.outputUID == nil {
+                Label(followTitle, systemImage: "checkmark")
+            } else {
+                Text(followTitle)
+            }
+        }
+        .accessibilityValue(systemName ?? "")
+        .accessibilityAddTraits(preference.outputUID == nil ? .isSelected : [])
+        ForEach(model.devices) { device in
+            let name = device.menuName(in: model.devices)
+            let title = device.profile.reason.map { L10n.text("%1$@ · %2$@", name, $0) } ?? name
+            Button { select(device) } label: {
+                if preference.outputUID == device.uid {
+                    Label(title, systemImage: "checkmark")
+                } else {
+                    if let saved = model.rememberedVolume(for: app, on: device), saved < preference.volume {
+                        Text(L10n.text("%1$@ · %2$@", name, L10n.percent(saved)))
+                    } else { Text(title) }
+                }
+            }
+            .accessibilityAddTraits(preference.outputUID == device.uid ? .isSelected : [])
+            .disabled(!device.profile.allowsRouting)
+            .help(title)
+        }
+    }
+
+    private func recoveryMenu(_ issue: MixerRowIssue) -> AnyView? {
+        guard app.controllable, issue == .outputUnavailable || model.isSelectedOutputUnavailable(for: app) else { return nil }
+        return AnyView(Menu(L10n.text("Choose Another Output")) {
+            outputChoices { device in
+                guard model.apps.contains(where: { $0.id == app.id && $0.controllable }),
+                      model.rowIssue(for: app) == issue else { return }
+                model.selectOutput(device, for: app)
+                dismissIssue(issueStillExists: model.rowIssue(for: app) != nil)
+            }
+        }.disabled(model.sceneChangePending))
+    }
+
+    // Both entry points use the same actions, availability and confirmation rules.
+    @ViewBuilder private var appActions: some View {
+        pinMenuItem
+        Button(L10n.text("Ignore This App…")) { resetRequest = .ignore }
+            .disabled(model.sceneChangePending)
+        Divider()
+        if model.isSelectedOutputUnavailable(for: app) {
+            Text(L10n.text("%@ · unavailable", outputLabel))
+        }
+        outputChoices { model.selectOutput($0, for: app) }
+            .disabled(model.sceneChangePending)
+        Divider()
+        if let option = model.recallOption(for: app) {
+            Button(L10n.text("Use %1$@ on %2$@", L10n.percent(option.volume), option.device.menuName(in: model.devices))) {
+                model.recall(option.device, volume: option.volume, for: app)
+            }
+        }
+        Toggle(L10n.text("Remember Volume by Device"), isOn: Binding(
+            get: { model.remembersVolume(for: app) },
+            set: { enabled in
+                guard enabled != model.remembersVolume(for: app) else { return }
+                if enabled { model.toggleMemory(for: app) } else { resetRequest = .forget }
+            }
+        ))
+        .disabled(model.sceneChangePending)
+        Divider()
+        Button(L10n.text("Reset Volume")) { model.resetVolume(app) }
+            .disabled(model.sceneChangePending || (preference.volume == 100 && !preference.muted))
+        // Without a route or memory the full reset is identical to a volume reset.
+        if preference.outputUID != nil || model.remembersVolume(for: app) {
+            Button(L10n.text("Restore App Defaults…")) { resetRequest = .restore }
+                .disabled(model.sceneChangePending)
+        }
+    }
+
+    private func outputMenu(issue: MixerRowIssue?) -> some View {
+        let output = outputLabel
+        // An unmanaged app may be playing through a different device of its own.
+        let independentSource = !preference.customized && app.sourceDevices.count == 1 &&
+            !app.sourceDevices.contains(model.defaultID) && model.devices.contains { app.sourceDevices.contains($0.id) }
+        let followsSystem = preference.outputUID == nil && !independentSource
+        let systemName = model.devices.first { $0.id == model.defaultID }?.menuName(in: model.devices)
+        let missing = model.isSelectedOutputUnavailable(for: app)
+        // Keep the trailing menu aligned and let longer device names grow to the left.
+        let maxBadgeWidth: CGFloat = capsule ? 124 : 110
+        let title = followsSystem ? "" : (missing ? L10n.text("Unavailable") : shortOutputTitle(output, width: maxBadgeWidth - 16))
+        let font = NSFont.systemFont(ofSize: capsule ? 11 : 12, weight: .medium)
+        let labelWidth = followsSystem ? 0 : ceil((title as NSString).size(withAttributes: [.font: font]).width)
+        let badgeWidth = min(maxBadgeWidth, max(64, labelWidth + 18))
+        let width: CGFloat = followsSystem ? 24 : badgeWidth + 26
+        let accessibilityOutput = missing ? L10n.text("%@ · unavailable", output) : output
+        let notice = model.routeNotice(for: app)
+        let safetyMessage = notice?.safetyMessage
+        let status = safetyMessage ?? issue.map(issueSummary) ?? notice?.message ?? L10n.text("Checking…")
+        let explanation: String
+        if followsSystem && systemName != nil {
+            explanation = L10n.text("Following System: %1$@\n%2$@", systemName ?? output, status)
+        } else if !preference.customized {
+            explanation = L10n.text("Output: %1$@\n%2$@", accessibilityOutput, status)
+        } else if preference.outputUID == nil {
+            explanation = L10n.text("Following System: %1$@\n%2$@", accessibilityOutput, status)
+        } else if case .outputUnavailable = issue, safetyMessage == nil {
+            explanation = L10n.text("Selected Output: %@", accessibilityOutput)
+        } else {
+            explanation = L10n.text("Selected Output: %1$@\n%2$@", accessibilityOutput, status)
+        }
+
+        // A Menu can start tracking on mouse-down, before the row knows
+        // whether the pointer is about to drag. Wait for a completed click.
+        return Button {
+            guard !suppressRowClick, let anchor = menuAnchor.view, anchor.window != nil else { return }
+            let menu = NSHostingMenu(rootView: appActions)
+            let bottom = anchor.isFlipped ? anchor.bounds.maxY : anchor.bounds.minY
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bottom), in: anchor)
+        } label: {
+            // The badge and ellipsis open the same menu with one keyboard stop.
+            Image(systemName: "ellipsis")
+                .frame(width: 24, height: 24)
+                .opacity(revealActions ? (menuHovered ? 1 : 0.72) : 0)
+                .frame(width: width, alignment: .trailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .allowsWindowActivationEvents(true)
+        .focused(focusedControl, equals: .row(app.id, .output))
+        .frame(width: width, height: 24)
+        .background { RowMenuAnchor(reference: menuAnchor).allowsHitTesting(false) }
+        .overlay(alignment: .leading) {
+            if !followsSystem {
+                Text(title)
+                    .font(.system(size: capsule ? 11 : 12, weight: .medium)).lineLimit(1)
+                    .foregroundStyle(missing ? Color.orange : scheme == .dark ? .white : .accentColor)
+                    .frame(width: badgeWidth, height: capsule ? 20 : 24)
+                    .background(Capsule().fill((missing ? Color.orange : scheme == .dark ? Color.white : Color.accentColor).opacity(0.12)))
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(capsule ? 0.05 : 0.12), lineWidth: 0.6))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .disabled(!app.controllable)
+        // The row already supplies hover feedback. Keep the device pill as the only surface here.
+        .onHover { menuHovered = $0 }
+        .accessibilityLabel(L10n.text("Actions and output for %@", app.name))
+        .accessibilityValue(explanation)
+        .help(explanation)
+    }
+
+    private var outputLabel: String {
+        if let uid = preference.outputUID {
+            return model.devices.first(where: { $0.uid == uid })?.name ?? preference.outputName ?? L10n.text("Selected device")
+        }
+        if !preference.customized, app.sourceDevices.count == 1,
+           let source = model.devices.first(where: { app.sourceDevices.contains($0.id) }) {
+            return source.name
+        }
+        return model.devices.first(where: { $0.id == model.defaultID })?.name ?? L10n.text("Follow System")
+    }
+
+    private func shortOutputTitle(_ name: String, width: CGFloat) -> String {
+        // The macOS menu renderer can size its title independently of the label frame.
+        let suffix = [" 扬声器", "扬声器", " Speakers"].first { name.hasSuffix($0) && name.count > $0.count }
+        let name = suffix.map { String(name.dropLast($0.count)) } ?? name
+        let font = [NSAttributedString.Key.font: NSFont.systemFont(ofSize: capsule ? 11 : 12, weight: .medium)]
+        guard (name as NSString).size(withAttributes: font).width > width else { return name }
+        var prefix = ""
+        for character in name {
+            let candidate = prefix + String(character)
+            if ((candidate + "…") as NSString).size(withAttributes: font).width > width { break }
+            prefix = candidate
+        }
+        return prefix.trimmingCharacters(in: .whitespaces) + "…"
+    }
+}
+
+private struct MixerIssuePopover: View {
+    let title: String
+    let context: String?
+    let detail: String
+    let guidance: String?
+    let summary: String?
+    let recovery: AnyView?
+    let retry: (() -> Void)?
+    let close: () -> Void
+    @State private var expanded = false
+    @FocusState private var closeFocused: Bool
+
+    init(title: String, context: String? = nil, detail: String, guidance: String? = nil,
+         summary: String? = nil, recovery: AnyView? = nil, retry: (() -> Void)? = nil,
+         close: @escaping () -> Void) {
+        self.title = title
+        self.context = context
+        self.detail = detail
+        self.guidance = guidance
+        self.summary = summary
+        self.recovery = recovery
+        self.retry = retry
+        self.close = close
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                if let context {
+                    Text(context).font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(2).truncationMode(.middle).help(context)
+                }
+            }
+            ViewThatFits(in: .vertical) {
+                message.fixedSize(horizontal: false, vertical: true)
+                ScrollView { message }
+            }
+            .font(.callout)
+            .frame(maxHeight: 180)
+            HStack {
+                Spacer()
+                Button(L10n.text("Close"), action: close)
+                    .keyboardShortcut(.cancelAction)
+                    .mixerHover()
+                    .focused($closeFocused)
+                if let retry {
+                    Button(L10n.text("Retry This App"), action: retry)
+                        .mixerHover()
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 300)
+        .defaultFocus($closeFocused, true)
+    }
+
+    private var message: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let summary { Text(summary).textSelection(.enabled) }
+            else { Text(detail).textSelection(.enabled) }
+            if let guidance { Text(guidance) }
+            if let recovery { recovery }
+            if summary != nil {
+                DisclosureGroup(L10n.text("Technical Details"), isExpanded: $expanded) {
+                    Text(detail).font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private extension RouteNotice {
+    var safetyMessage: String? {
+        if safetyEvidence != nil { return message }
+        if case .safetyDetail = display { return message }
+        return nil
+    }
+}

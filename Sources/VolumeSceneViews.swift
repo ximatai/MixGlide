@@ -4,6 +4,7 @@ let volumeScenesWindowID = "volume-scenes"
 
 @MainActor struct VolumeScenesView: View {
     @ObservedObject var model: MixerModel
+    var closeAction: (() -> Void)?
     @Environment(\.dismissWindow) private var dismissWindow
     @FocusState private var nameFocused: Bool
     @State private var page: Page = .library
@@ -315,7 +316,8 @@ let volumeScenesWindowID = "volume-scenes"
     }
 
     private func closeWindow() {
-        dismissWindow(id: volumeScenesWindowID)
+        if let closeAction { closeAction() }
+        else { dismissWindow(id: volumeScenesWindowID) }
     }
 
     private func refreshPreview(for id: UUID) {

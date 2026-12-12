@@ -1,6 +1,7 @@
 #ifndef APPMIXER_DSP_H
 #define APPMIXER_DSP_H
 #include <CoreAudio/CoreAudio.h>
+#include <stdbool.h>
 #include <stdint.h>
 typedef struct AMRenderState AMRenderState;
 AMRenderState *AMCreate(float sampleRate, uint32_t inputOffset);
@@ -11,9 +12,12 @@ uint32_t AMInFlight(AMRenderState *state);
 uint64_t AMCallbacks(AMRenderState *state);
 uint64_t AMRenderedFrames(AMRenderState *state);
 uint64_t AMNonzeroFrames(AMRenderState *state);
+void AMSetMetering(AMRenderState *state, bool enabled);
+float AMTakeInputPeak(AMRenderState *state);
 OSStatus AMIOProc(AudioDeviceID device, const AudioTimeStamp *now, const AudioBufferList *input,
  const AudioTimeStamp *inputTime, AudioBufferList *output, const AudioTimeStamp *outputTime, void *context);
 OSStatus AMRegister(AudioDeviceID device, AMRenderState *state, AudioDeviceIOProcID *proc);
+OSStatus AMRegisterMonitor(AudioDeviceID device, AMRenderState *state, AudioDeviceIOProcID *proc);
 OSStatus AMEnableTapInputOnly(AudioDeviceID device, AudioDeviceIOProcID proc, uint32_t tapStreamIndex);
 int AMSelfTest(void);
 #endif

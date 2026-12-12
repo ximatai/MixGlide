@@ -98,3 +98,79 @@ func classifyMixerPermissionNotice(
     if appDeclined { return .appDeclined }
     return systemUnverified ? .systemUnverified : nil
 }
+
+/// One publication boundary for the notice and render evidence of every app.
+/// A saved preference or an old rendered frame cannot establish current playback.
+struct RouteObservations: Equatable, Sendable {
+    var notices: [String: RouteNotice] = [:]
+    var rendering: Set<String> = []
+
+    mutating func inventoryUnavailable(for ids: some Sequence<String>) {
+        rendering.removeAll()
+        for id in ids {
+            // Discovery failure is not evidence that a previous mute or cleanup failure cleared.
+            if let previous = notices[id],
+               previous.display == .safetyDetail || previous.safetyEvidence != nil {
+                notices[id] = RouteNotice(previous.message, display: .safetyDetail,
+                                          safetyEvidence: previous.safetyEvidence)
+            } else {
+                notices[id] = RouteNotice(L10n.text("Device state unknown · playback not verified"),
+                                          display: .inventoryUnknown)
+            }
+        }
+    }
+
+    mutating func switchingOutput(for id: String) {
+        rendering.remove(id)
+        guard notices[id]?.display != .safetyDetail, notices[id]?.safetyEvidence == nil else { return }
+        notices[id] = RouteNotice(L10n.text("Switching output · playback is not verified"), display: .transition)
+    }
+
+    func issue(for id: String, revision: UInt64, appliedRevision: UInt64?, enabled: Bool,
+               controllable: Bool, customized: Bool, unavailable: Bool, blocked: Bool) -> MixerRowIssue? {
+        let notice = currentRouteNotice(notices[id], revision: revision, appliedRevision: appliedRevision)
+        let safety = notice?.display == .safetyDetail || notice?.safetyEvidence != nil
+        guard appliedRevision == revision || safety else { return nil }
+        return classifyMixerRowIssue(outputUnavailable: unavailable,
+                                     currentNotice: enabled || !controllable || safety ? notice : nil,
+                                     rendering: rendering.contains(id), globallyBlocked: blocked,
+                                     showUnrenderedDetail: !controllable || customized)
+    }
+}
+
+enum MixerRowState: Equatable {
+    case original, saved, waiting, updating, processing, muted, zeroVolume, paused, attention, unavailable
+
+    static func resolve(issue: MixerRowIssue?, customized: Bool, enabled: Bool, current: Bool,
+                        blocked: Bool, rendering: Bool, muted: Bool, online: Bool, zeroVolume: Bool = false,
+                        safetyEvidence: RouteNotice.SafetyEvidence? = nil) -> Self {
+        if case .outputUnavailable = issue { return .unavailable }
+        if case .safetyWarning = issue { return safetyEvidence == .sourceMuteRequested ? .paused : .attention }
+        if case .routingFailed = issue { return .attention }
+        guard customized else { return .original }
+        guard enabled else { return .saved }
+        guard online else { return .waiting }
+        if blocked { return .attention }
+        guard current else { return .updating }
+        if rendering {
+            if muted { return .muted }
+            return zeroVolume ? .zeroVolume : .processing
+        }
+        return issue == nil ? .updating : .waiting
+    }
+
+    var title: String {
+        switch self {
+        case .original: L10n.text("Original")
+        case .saved: L10n.text("Saved")
+        case .waiting: L10n.text("Waiting")
+        case .updating: L10n.text("Updating")
+        case .processing: L10n.text("Processing")
+        case .zeroVolume: L10n.text("Zero volume")
+        case .paused: L10n.text("Processing paused")
+        case .muted: L10n.text("Muted")
+        case .attention: L10n.text("Check audio")
+        case .unavailable: L10n.text("Output unavailable")
+        }
+    }
+}

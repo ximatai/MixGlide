@@ -8,13 +8,47 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer adjusts the audio of the apps you choose in memory and sends it to the selected output. It doesn’t use the microphone, save recordings, or upload audio."
+            "value": "AppMixer uses app audio in memory to display live levels when you enable them or to adjust playback for apps you choose. It doesn’t use the microphone, save recordings, or upload audio."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer 在内存中调节所选应用的音频，并将音频送往所选输出。AppMixer 不使用麦克风，不保存录音，也不会上传音频。"
+            "value": "AppMixer 在内存中读取应用音频，用于按需显示实时电平，或调节你选择的应用的播放。它不使用麦克风，不保存录音，也不会上传音频。"
+          }
+        }
+      }
+    },
+    "CFBundleDisplayName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AppMixer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AppMixer"
+          }
+        }
+      }
+    },
+    "CFBundleName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AppMixer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AppMixer"
           }
         }
       }

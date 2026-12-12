@@ -11,11 +11,17 @@ private func require(_ condition: @autoclosure () -> Bool, _ description: String
 
 @main
 enum RouteAndDSPChecks {
-    static func main() throws {
+    static func main() async throws {
+        await checkControllerRecovery()
+        await checkDeviceRecovery()
+        await checkRouteActivation()
+        checkMixerStore()
+        await checkMixerExperience()
+        checkScanCadenceAndObservations()
         try checkIssuePresentation()
         try checkVolumePercentInput()
-        try checkPanelSearch()
         try checkProcessOutputActivity()
+        try checkMeterPermissionFeedback()
         try checkAudioChangeHistory()
         try checkUndoOutputSafety()
         try checkVolumeSceneStorage()
@@ -23,7 +29,7 @@ enum RouteAndDSPChecks {
         try checkSceneExecutionIdentity()
         try checkExplicitOutput()
         try checkSupersededPreparation()
-        try checkExplicitTapRetention()
+        try checkUnresolvedTapRetention()
         try checkHoldCleanupAfterMuteFailure()
         try checkDisconnectionPreference()
         try checkOutputFence()
@@ -31,19 +37,37 @@ enum RouteAndDSPChecks {
         try checkMuteAndReset()
         try checkPinnedApplicationVisibility()
         try checkPinnedOrder()
-        try checkSelectedAppPin()
         try checkLegacyPreferenceIdentity()
         try checkResetVolumePreservesOutput()
         try checkLocalDiagnosticPrivacy()
         try checkFloatFormatContract()
         try checkFirstBufferAndSingleChannelInput()
         print("PASS: pinned application persistence and visibility, legacy app identity, volume reset preserves explicit output")
-        print("PASS: superseded B preparation cleanup, sticky scan/retry, explicit source tap retention, hard output fence")
+        print("PASS: superseded B preparation cleanup, sticky scan/retry, unresolved source tap retention, hard output fence")
         print("PASS: explicit UID disconnect/reconnect, system default changes, persisted mute/gain, customization release predicate, Float32 format, first-buffer gain, single-channel signal and IO counters")
     }
 
     private static let speaker = OutputDevice(id: 10, uid: "speaker", name: "Built-in Output")
     private static let headset = OutputDevice(id: 20, uid: "headset", name: "Headphones")
+
+    private static func checkMeterPermissionFeedback() throws {
+        let now = ContinuousClock.now
+        var feedback = MeterPermissionFeedback()
+        try require(!feedback.needsGuidance(hasMonitoringStream: false, startFailed: false,
+                                            hasSignal: false, at: now), "Idle apps must not trigger guidance.")
+        try require(!feedback.needsGuidance(hasMonitoringStream: true, startFailed: false,
+                                            hasSignal: false, at: now), "Allow time for the first signal.")
+        try require(feedback.needsGuidance(hasMonitoringStream: true, startFailed: false,
+                                           hasSignal: false, at: now.advanced(by: .seconds(2))), "An active tap without signal needs guidance.")
+        try require(!feedback.needsGuidance(hasMonitoringStream: true, startFailed: false,
+                                            hasSignal: true, at: now.advanced(by: .seconds(3))), "Signal clears the guidance.")
+        try require(!feedback.needsGuidance(hasMonitoringStream: true, startFailed: false,
+                                            hasSignal: false, at: now.advanced(by: .seconds(6))), "Quiet passages after verified signal must not trigger guidance.")
+        feedback = MeterPermissionFeedback()
+        try require(feedback.needsGuidance(hasMonitoringStream: false, startFailed: true,
+                                           hasSignal: false, at: now), "A failed audio start needs immediate guidance.")
+        print("PASS: live-meter permission guidance distinguishes idle, startup, signal, and quiet playback")
+    }
 
     private static func checkVolumePercentInput() throws {
         let english = Locale(identifier: "en_US")
@@ -68,24 +92,6 @@ enum RouteAndDSPChecks {
             try require(parseVolumePercent(text, locale: english) == nil, "Invalid input must not parse: \(text).")
         }
         print("PASS: strict localized percentage parsing and invalid pasted input")
-    }
-
-    private static func checkPanelSearch() throws {
-        let rows = [
-            (name: "Café", id: "com.example.chat"),
-            (name: "音乐", id: "com.example.music"),
-            (name: "Café", id: "com.other.chat")
-        ]
-        func matches(_ query: String) -> [String] {
-            rows.filter { MixerPanelSearch.matches(query: query, name: $0.name, bundleID: $0.id) }.map(\.id)
-        }
-        try require(matches(" \n ") == rows.map(\.id), "A blank filter keeps every row in its original order.")
-        try require(matches("  CAFÉ  ") == [rows[0].id, rows[2].id], "Matching names preserve original order and distinct IDs.")
-        try require(matches("ＣＡＦＥ") == [rows[0].id, rows[2].id], "Name matching tolerates accents and full-width forms.")
-        try require(matches("音") == [rows[1].id], "A Chinese display name can be matched directly.")
-        try require(matches("EXAMPLE.CHAT") == [rows[0].id], "An ID substring disambiguates identical display names.")
-        try require(matches("other-music").isEmpty, "An unrelated query must not produce a result.")
-        print("PASS: panel search matches visible names and IDs without sorting or collapsing rows")
     }
 
     private static func checkProcessOutputActivity() throws {
@@ -248,7 +254,7 @@ enum RouteAndDSPChecks {
                     "A missing explicit device never permits a gain increase.")
         try require(explicitRaise.restoredPreference(explicit, output: output(explicit, current: false, enabled: false, online: false)) == nil,
                     "An explicit target still requires confirmation with processing off and the app offline.")
-        let duplex = OutputDevice(id: headset.id, uid: headset.uid, name: headset.name, hasPhysicalInput: true)
+        let duplex = OutputDevice(id: headset.id, uid: headset.uid, name: headset.name, profile: .inputStreams)
         try require(raise.restoredPreference(follow, output: output(follow, devices: [speaker, duplex],
                                                                    defaultID: duplex.id, online: false)) == nil,
                     "A known system default change still blocks undo when the new default is unsupported.")
@@ -550,11 +556,11 @@ enum RouteAndDSPChecks {
                                              discard: { events.append("discard A") }), "A starts")
         let b = intent.advance()
         var pending = PendingRouteWork()
-        pending.enqueue(scan: true, retry: true)
+        pending.enqueue(scan: true, retry: .all)
         let c = intent.advance()  // Arrives while fake B is still inside HAL start.
-        pending.enqueue(scan: false, retry: false)
+        pending.enqueue(scan: false, retry: .none)
         let work = pending.take()
-        try require(work?.scan == true && work?.retry == true && pending.take() == nil, "coalescing keeps scan and retry")
+        try require(work?.scan == true && work?.retry == .all && pending.take() == nil, "coalescing keeps scan and retry")
         let acceptedB = intent.finishPreparation(b, activate: { events.append("activate B") },
                                                    discard: { events.append("discard B output") })
         do {
@@ -571,13 +577,16 @@ enum RouteAndDSPChecks {
         try require(events == ["activate A", "discard B output", "activate C"], "only current preparations activate")
     }
 
-    private static func checkExplicitTapRetention() throws {
+    private static func checkUnresolvedTapRetention() throws {
         let preset = Preference(outputUID: headset.uid, name: "Test Source")
         try require(decideRoute(preset, devices: [speaker], defaultID: speaker.id) == .wait, "missing output waits")
-        try require(retainExplicitTap(enabled: true, preference: preset, tracked: [7], live: nil), "failed inventory retains source")
-        try require(retainExplicitTap(enabled: true, preference: preset, tracked: [7], live: [7]), "unclassified live process retains source")
-        try require(!retainExplicitTap(enabled: true, preference: preset, tracked: [7], live: [8]), "confirmed exit releases source")
-        try require(!retainExplicitTap(enabled: false, preference: preset, tracked: [7], live: [7]), "user pause releases source")
+        let following = Preference(volume: 40, name: "Test Source")
+        try require(retainUnresolvedTap(enabled: true, preference: following, tracked: [7], live: [7]), "attenuated follow retains a live source")
+        try require(!retainUnresolvedTap(enabled: true, preference: Preference(name: "Test Source"), tracked: [7], live: [7]), "reset releases a live source")
+        try require(retainUnresolvedTap(enabled: true, preference: preset, tracked: [7], live: nil), "failed inventory retains source")
+        try require(retainUnresolvedTap(enabled: true, preference: preset, tracked: [7], live: [7]), "unclassified live process retains source")
+        try require(!retainUnresolvedTap(enabled: true, preference: preset, tracked: [7], live: [8]), "confirmed exit releases source")
+        try require(!retainUnresolvedTap(enabled: false, preference: preset, tracked: [7], live: [7]), "user pause releases source")
     }
 
     private static func checkOutputFence() throws {
@@ -628,7 +637,7 @@ enum RouteAndDSPChecks {
         choice.outputName = "A long remembered headset name"
         let saved = try JSONDecoder().decode(Preference.self, from: JSONEncoder().encode(choice))
         try require(saved.outputName == choice.outputName && saved.outputUID == headset.uid, "remember label and UID")
-        let duplex = OutputDevice(id: headset.id, uid: headset.uid, name: headset.name, hasPhysicalInput: true)
+        let duplex = OutputDevice(id: headset.id, uid: headset.uid, name: headset.name, profile: .inputStreams)
         try require(decideRoute(saved, devices: [speaker, duplex], defaultID: speaker.id) == .wait, "changed profile cannot fall back")
         try require(decideRoute(Preference(name: "Probe"), devices: [speaker, duplex], defaultID: duplex.id) == .wait, "unsupported system device waits")
         let reconnected = OutputDevice(id: 30, uid: headset.uid, name: "New headset label")
@@ -725,29 +734,34 @@ enum RouteAndDSPChecks {
         let restored = try JSONDecoder().decode([String: PinnedApplication].self, from: stored)
         try require(restored == pins, "Pinned identities must survive a dictionary persistence round trip.")
 
-        let unpinned = visibleAudioApps([idle], preferences: [:], pinned: [:])
-        try require(unpinned.isEmpty, "An idle app without a pin or customization stays out of the list.")
-
-        let routedRows = visibleAudioApps([idle], preferences: [:], pinned: [:])
-        let snapshotRows = includeInactiveDiscovery(routedRows, discovered: [idle])
-        let idleRows = visibleAudioApps(snapshotRows, preferences: [:], pinned: restored)
-        try require(idleRows.filter { $0.id == idle.id } == [idle], "A pinned live app stays visible when idle and retains its live identity.")
-        try require(!shouldManageRoute(idle, preference: nil), "A pin alone must not open a route for a live application.")
-
-        let exitedRows = visibleAudioApps([], preferences: [:], pinned: restored)
-        try require(idleRows.map(\.id) == exitedRows.map(\.id), "Idle pins keep their order when the underlying process exits.")
-        try require(Set(exitedRows.map(\.id)) == Set(pins.keys), "All pinned applications remain visible after exit.")
-        guard let exited = exitedRows.first(where: { $0.id == idle.id }) else {
-            throw CheckFailure(description: "The pinned application disappeared after exit.")
+        let now = ContinuousClock.now
+        var visibility = PanelAppVisibility()
+        func shown(_ apps: [AudioApp], _ seconds: Int, pins: [String: PinnedApplication] = [:],
+                   running: Set<String> = [], warning: Bool = false) -> [AudioApp] {
+            visibility.rows(apps, pinned: pins, policy: .init(), now: now.advanced(by: .seconds(seconds)),
+                            needsAttention: { _ in warning }, isRunning: { running.contains($0) })
         }
-        try require(exited.name == idle.name && exited.url == nil, "An exited pin retains its display name without a local path.")
-        try require(!exited.active && exited.processes.isEmpty && exited.sourceDevices.isEmpty, "An exited pin must not invent live audio state.")
-
+        let routedRows = routingApps([idle], preferences: [:])
+        let snapshotRows = includeInactiveDiscovery(routedRows, discovered: [idle])
+        try require(shown(snapshotRows, 0).isEmpty, "Never active idle clients stay hidden.")
+        try require(shown(snapshotRows, 0, pins: restored) == [idle], "Only a live pin is visible.")
+        try require(shown([], 0, pins: restored, running: [idle.id]).map(\.id) == [idle.id],
+                    "A running pin can close its audio stream.")
+        try require(shown([], 0, pins: restored).isEmpty, "Exited pins disappear.")
+        try require(!shouldManageRoute(idle, preference: nil), "Pinning must not start processing.")
+        var active = idle
+        active.active = true
+        try require(shown([active], 1) == [active] && shown([idle], 8) == [idle], "Brief pauses keep the row.")
+        try require(shown([idle], 9).isEmpty && shown([idle], 9, warning: true) == [idle],
+                    "Idle rows expire without suppressing safety failures.")
+        try require(shown([active], 10) == [active] && shown([], 11).isEmpty, "Exit bypasses grace.")
+        try require(shown([idle], 12, pins: restored) == [idle], "Pin returns on relaunch.")
+        let exited = other
         try require(!shouldHoldInactiveSource(idle, preference: nil), "A pin alone must not prepare a mute tap.")
         try require(!shouldHoldInactiveSource(idle, preference: Preference(volume: 50, name: idle.name)),
                     "Ordinary idle volume adjustment needs no mute tap.")
         let explicit = Preference(outputUID: headset.uid, name: idle.name)
-        let editedRows = visibleAudioApps(snapshotRows, preferences: [idle.id: explicit], pinned: [:])
+        let editedRows = routingApps(snapshotRows, preferences: [idle.id: explicit])
         try require(editedRows == [idle], "Editing a known idle pin routes the live row before another HAL scan.")
         try require(shouldHoldInactiveSource(editedRows[0], preference: explicit)
                     && !shouldManageRoute(idle, preference: explicit)
@@ -783,135 +797,17 @@ enum RouteAndDSPChecks {
         try require(migrated.ids == [c, a, b], "Legacy pins sort by saved name and then Bundle ID.")
         var order = PinnedOrder(saved: [b, "local.tests.ghost", b], pins: pins)
         try require(order.ids == [b, c, a], "Repair preserves the first valid occurrence and appends missing pins.")
-        try require(!order.canMove(b, by: -1) && !order.canMove(a, by: 1), "First and last moves stop at their boundaries.")
-        try require(!order.canMove("local.tests.ordinary", by: 1) && !order.move(a, by: 0)
-                    && !order.move(a, by: 2) && !order.move(a, by: .min), "Unknown rows and invalid offsets never move.")
-        try require(order.ids == [b, c, a], "Moves that cannot succeed leave the stored order unchanged.")
-        try require(order.canMove(a, by: -1) && order.move(a, by: -1) && order.ids == [b, a, c],
-                    "A valid move swaps the pin with its immediate neighbor.")
-        var single = PinnedOrder(pins: [a: PinnedApplication(name: "Player")])
-        try require(!single.move(a, by: -1) && !single.move(a, by: 1) && single.ids == [a],
-                    "Neither direction moves a single pin.")
-
-        let stored = try PropertyListEncoder().encode(order.ids)
-        let reopened = try PropertyListDecoder().decode([String].self, from: stored)
-        pins[b] = PinnedApplication(name: "Zebra")
-        pins[c] = PinnedApplication(name: "Aardvark")
-        order = PinnedOrder(saved: reopened, pins: pins)
-        try require(order.ids == [b, a, c], "Restart from the persisted IDs does not sort pins by changed names.")
-
-        pins[d] = PinnedApplication(name: "Added first alphabetically")
+        let first = AudioApp(id: a, name: "Player", processes: [1], active: true, sourceDevices: [])
+        let second = AudioApp(id: b, name: "Player", processes: [2], active: false, sourceDevices: [])
+        let ordinary = AudioApp(id: d, name: "Other", processes: [3], active: true, sourceDevices: [])
+        try require(order.arrange([ordinary, first, second]) == [second, first, ordinary],
+                    "Use existing pin order even with identical names and missing pins.")
+        pins.removeValue(forKey: b)
         order = PinnedOrder(saved: order.ids, pins: pins)
-        try require(order.ids == [b, a, c, d], "A new pin is appended regardless of its name.")
-        let removed = pins.removeValue(forKey: a)
-        order = PinnedOrder(saved: order.ids, pins: pins)
-        try require(order.ids == [b, c, d], "Unpinning removes the ID without moving other pins around.")
-        pins[a] = removed
-        order = PinnedOrder(saved: order.ids, pins: pins)
-        try require(order.ids == [b, c, d, a], "Adding the same pin again appends it to the block.")
-
-        func row(_ id: String, active: Bool) -> AudioApp {
-            AudioApp(id: id, name: id, url: nil, processes: [81], active: active, sourceDevices: [])
-        }
-
-        let ordinary1 = row("local.tests.normal.z", active: true)
-        let ordinary2 = row("local.tests.normal.a", active: true)
-        let liveB = row(b, active: true)
-        let idleC = row(c, active: false)
-        let saved = Preference(volume: 36, muted: true, outputUID: headset.uid, name: "Saved player", outputName: headset.name)
-        let preferences = [a: saved]
-        let discovery = [liveB, ordinary1, idleC, ordinary2]
-        let visible = order.arrange(visibleAudioApps(discovery, preferences: preferences, pinned: pins))
-        try require(visible.map(\.id) == [ordinary1.id, ordinary2.id, b, c, d, a],
-                    "Pins form a trailing block and ordinary rows retain their original relative order.")
-        try require(visible.first(where: { $0.id == b }) == liveB, "A live pin retains its real row details.")
-        try require(visible.first(where: { $0.id == a })?.processes.isEmpty == true,
-                    "An undiscovered pin remains visible without inventing live audio state.")
-
-        let flipped = [row(c, active: true), ordinary1, ordinary2, row(b, active: false)]
-        let afterActivityChange = order.arrange(visibleAudioApps(flipped, preferences: preferences, pinned: pins))
-        try require(afterActivityChange.map(\.id) == visible.map(\.id), "Activity changes cannot reorder pinned rows.")
-        try require(order.move(a, by: -1), "A saved offline row can be moved.")
-        let afterMove = order.arrange(visibleAudioApps(flipped, preferences: preferences, pinned: pins))
-        try require(afterMove.map(\.id) == [ordinary1.id, ordinary2.id, b, c, a, d]
-                    && afterMove.first(where: { $0.id == a }) == visible.first(where: { $0.id == a })
-                    && preferences[a] == saved, "Moving an offline pin keeps its visibility and independent audio setting.")
-        print("PASS: pin order migration, repair, restart, reorder bounds, and stable display projection")
-    }
-
-    private static func checkSelectedAppPin() throws {
-        let files = FileManager.default
-        let temp = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? files.removeItem(at: temp) }
-
-        func fixture(_ name: String, id: String?, packageType: String = "APPL", executable: Bool = true) throws -> URL {
-            let app = temp.appendingPathComponent(name + ".app", isDirectory: true)
-            let contents = app.appendingPathComponent("Contents", isDirectory: true)
-            let binaries = contents.appendingPathComponent("MacOS", isDirectory: true)
-            try files.createDirectory(at: binaries, withIntermediateDirectories: true)
-            var plist = ["CFBundlePackageType": packageType, "CFBundleExecutable": "Probe",
-                         "CFBundleDisplayName": "Same Display Name"]
-            plist["CFBundleIdentifier"] = id
-            try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-                .write(to: contents.appendingPathComponent("Info.plist"))
-            if executable {
-                let file = binaries.appendingPathComponent("Probe")
-                try Data("fixture; never executed".utf8).write(to: file)
-                try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
-            }
-            return app
-        }
-
-        let oneURL = try fixture("Local First", id: "local.fixture.first")
-        let otherURL = try fixture("Local Other", id: "local.fixture.other")
-        let duplicateURL = try fixture("Local Duplicate", id: "local.fixture.first")
-        let directoryExecutable = try fixture("Directory Executable", id: "local.fixture.directory", executable: false)
-        try files.createDirectory(at: directoryExecutable.appendingPathComponent("Contents/MacOS/Probe"),
-                                  withIntermediateDirectories: false)
-        let badURLs = try [
-            fixture("Missing Identifier", id: nil), fixture("Bad Identifier", id: "bad/identifier"),
-            fixture("Wrong Type", id: "local.fixture.plugin", packageType: "BNDL"),
-            fixture("Missing Executable", id: "local.fixture.broken", executable: false), directoryExecutable
-        ]
-        guard let one = PinCandidate(selectedURL: oneURL, excludedBundleID: nil),
-              let other = PinCandidate(selectedURL: otherURL, excludedBundleID: nil),
-              let duplicate = PinCandidate(selectedURL: duplicateURL, excludedBundleID: nil) else {
-            throw CheckFailure(description: "A valid local app package did not produce a pin candidate.")
-        }
-        try require(PinCandidate(selectedURL: nil, excludedBundleID: nil) == nil, "Cancel has no candidate.")
-        try require(PinCandidate(selectedURL: oneURL, excludedBundleID: one.bundleID) == nil, "AppMixer cannot pin itself.")
-        for url in badURLs {
-            try require(PinCandidate(selectedURL: url, excludedBundleID: nil) == nil, "Malformed app package must be rejected.")
-        }
-
-        var pins: [String: PinnedApplication] = [:]
-        try require(one.insert(into: &pins), "First pin is added.")
-        try require(!duplicate.insert(into: &pins) && pins.count == 1, "Another package with the same identifier is a no-op.")
-        try require(other.insert(into: &pins) && pins.count == 2, "Same display name and different ID are distinct.")
-        let legacy = Data(#"{"local.fixture.first":{"name":"Same Display Name","appPath":"/old/Local First.app"}}"#.utf8)
-        let migrated = try JSONDecoder().decode([String: PinnedApplication].self, from: legacy)
-        let stored = try JSONEncoder().encode(migrated)
-        try require(migrated[one.bundleID] == one.pin && !String(decoding: stored, as: UTF8.self).contains("appPath"),
-                    "Re-encoding a legacy pin removes stored path data.")
-
-        let preferences = [one.bundleID: Preference(volume: 43, name: "Old Name")]
-        let savedPins = try JSONDecoder().decode([String: PinnedApplication].self, from: JSONEncoder().encode(pins))
-        let rows = visibleAudioApps([], preferences: preferences, pinned: savedPins)
-        try require(rows.map(\.id) == [one.bundleID, other.bundleID], "Same-name pins have deterministic ID ordering.")
-        try require(rows.allSatisfy { $0.url == nil && $0.processes.isEmpty && !$0.active },
-                    "Unseen pins show without inventing live processes or locations.")
-        try require(!shouldManageRoute(rows[0], preference: preferences[one.bundleID])
-                    && !shouldHoldInactiveSource(rows[0], preference: Preference(muted: true, name: "Old Name")),
-                    "An unseen, adjusted or muted pin cannot create audio I/O or a source tap.")
-        let live = AudioApp(id: one.bundleID, name: "Live Name", url: oneURL,
-                            processes: [83], active: true, sourceDevices: [speaker.id])
-        let liveRows = visibleAudioApps([live], preferences: preferences, pinned: savedPins)
-        try require(liveRows.filter { $0.id == one.bundleID } == [live], "A matching live row takes precedence without duplication.")
-        pins.removeValue(forKey: one.bundleID)
-        let unpinned = visibleAudioApps([], preferences: preferences, pinned: pins)
-        try require(unpinned.contains { $0.id == one.bundleID } && preferences[one.bundleID]?.volume == 43,
-                    "Unpin leaves customized preferences visible and unchanged.")
-        print("PASS: local app pin metadata, cancellation input, duplicates, same-name IDs, path-free migration and offline presets")
+        try require(order.arrange([ordinary, first, second]) == [first, ordinary, second],
+                    "Unpin preserves ordinary row order.")
+        pins[b] = PinnedApplication(second)
+        try require(PinnedOrder(saved: order.ids, pins: pins).ids == [c, a, b], "New pins append.")
     }
 
     private static func checkLegacyPreferenceIdentity() throws {
@@ -929,12 +825,7 @@ enum RouteAndDSPChecks {
         let roundTrip = try JSONDecoder().decode([String: Preference].self, from: encoded)
         try require(roundTrip == preferences, "Writing previously stored preferences must preserve their decoded meaning.")
 
-        let visible = visibleAudioApps([], preferences: preferences, pinned: [:])
-        guard let exited = visible.first(where: { $0.id == "local.tests.adjusted" }) else {
-            throw CheckFailure(description: "An exited, customized app from legacy preferences must remain editable without a pin.")
-        }
-        try require(exited.name == adjusted.name && exited.url?.path == adjusted.appPath && !exited.active && exited.processes.isEmpty,
-                    "Legacy preferences provide identity for an exited row without creating a live process.")
+        try require(routingApps([], preferences: preferences).isEmpty, "Legacy settings cannot create processes.")
         let identityOnly = AudioApp(
             id: "local.tests.identity", name: identity.name, url: identity.appPath.map { URL(fileURLWithPath: $0) },
             processes: [82], active: true, sourceDevices: [speaker.id]
@@ -997,6 +888,46 @@ enum RouteAndDSPChecks {
         planar.mBytesPerPacket = 4
         planar.mBytesPerFrame = 4
         try require(HAL.isFloat(planar), "Packed native Float32 planar stereo must be accepted.")
+
+        func tapOffset(_ format: AudioStreamBasicDescription, start: UInt32,
+                       channels: UInt32 = 2, verified: Bool = false) -> UInt32? {
+            try? HAL.tapInputOffset(format: format, start: start, channels: channels, verifiedSingleTap: verified)
+        }
+        try require(tapOffset(stereo, start: 1) == 0 && tapOffset(planar, start: 3, verified: true) == 0,
+                    "A sole verified stereo tap begins at zero in the callback buffer list.")
+        var invalidTap = stereo
+        invalidTap.mBitsPerChannel = 16
+        try require(tapOffset(stereo, start: 3) == nil && tapOffset(stereo, start: 0, verified: true) == nil
+                    && tapOffset(stereo, start: 3, channels: 4, verified: true) == nil
+                    && tapOffset(invalidTap, start: 3, verified: true) == nil,
+                    "Never infer a stereo tap from ambiguous numbering, extra channels or invalid samples.")
+        print("PASS: sole tap buffer offset, device numbering and format guards")
+
+        func profile(_ streams: [(UInt32, AudioStreamBasicDescription)], channels: UInt32? = 2,
+                     inputs: Int? = 0) -> OutputProfile {
+            .classify(inputCount: inputs, configuredChannels: channels, streams: streams)
+        }
+        try require(profile([(1, stereo)]) == .stereo && profile([(1, planar)]) == .stereo, "Stereo preflight")
+        var mono = planar
+        mono.mChannelsPerFrame = 1
+        try require(profile([(1, mono), (2, mono)]) == .splitStereo, "Two contiguous mono streams")
+        try require(profile([(1, mono), (3, mono)]) == .channelLayout, "Gaps must fail")
+        try require(profile([(1, stereo)], channels: 6) == .channelLayout, "Reject surround")
+        try require(profile([(1, stereo)], inputs: nil) == .unverified, "Unknown input metadata")
+        try require(profile([(1, stereo)], inputs: 1) == .inputStreams, "Duplex is still gated")
+        var other = mono
+        other.mSampleRate = 44100
+        try require(profile([(1, mono), (2, other)]) == .mixedRates, "Reject inconsistent sample rates")
+        other.mSampleRate = .infinity
+        try require(profile([(1, mono), (2, other)]) == .sampleFormat, "Reject invalid rates")
+        for reason in [OutputProfile.inputStreams, .unverified, .channelLayout, .sampleFormat, .mixedRates] {
+            let blocked = OutputDevice(id: 23, uid: "test", name: "Test", profile: reason)
+            try require(decideRoute(Preference(name: "App"), devices: [blocked], defaultID: 23) == .wait &&
+                        decideRoute(Preference(outputUID: "test", name: "App"), devices: [speaker, blocked],
+                                    defaultID: speaker.id) == .wait && blocked.menuTitle != blocked.name,
+                        "Disabled devices must explain the restriction without falling back")
+        }
+        print("PASS: stereo, planar, split mono, channels, rates, unverified and duplex device eligibility")
 
         var invalid = stereo
         invalid.mFormatFlags |= kAudioFormatFlagIsBigEndian

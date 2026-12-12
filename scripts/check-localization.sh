@@ -3,23 +3,37 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 python3 - <<'PY'
-import json,re,subprocess,pathlib
+import json,re,subprocess,pathlib,plistlib
 root=pathlib.Path.cwd(); catalog=json.loads((root/'Resources/Localizable.xcstrings').read_text())['strings']
 used=set()
 for file in (root/'Sources').glob('*.swift'):
     for match in re.finditer(r'L10n\.text\(("(?:[^"\\]|\\.)*")',file.read_text()):used.add(json.loads(match[1]))
 assert used==set(catalog),('catalog mismatch',used-set(catalog),set(catalog)-used)
-for key,item in catalog.items():
-    values=[item['localizations'][lang]['stringUnit']['value'] for lang in ('en','zh-Hans')]
-    assert all(values),key
-    signature=lambda s: sorted(re.findall(r'%(?:\d+\$)?(?:lld|ld|d|@)',s))
-    assert signature(values[0])==signature(values[1]),key
+info=json.loads((root/'Resources/InfoPlist.xcstrings').read_text())['strings']
+bundle=plistlib.loads((root/'Info.plist').read_bytes())
+for table,entries in [('Localizable',catalog),('InfoPlist',info)]:
+    # L10n.text keys are managed here, not discovered by Xcode extraction.
+    for key,item in entries.items():
+        assert item.get('extractionState')=='manual',(table,key,'check Xcode sync')
+    for lang in ('en','zh-Hans'):
+        path=root/'build/AppMixer.app/Contents/Resources'/f'{lang}.lproj'/f'{table}.strings'
+        compiled=plistlib.loads(subprocess.check_output(['plutil','-convert','xml1','-o','-',str(path)]))
+        for key,item in entries.items():
+            unit=item['localizations'][lang]['stringUnit']
+            assert unit['state']=='translated' and unit['value'].strip(),(lang,key)
+            assert compiled.get(key)==unit['value'],(table,lang,key,'compiled translation mismatch')
+            if table=='InfoPlist' and (lang=='en' or key in ('CFBundleName','CFBundleDisplayName')):
+                assert unit['value']==bundle[key],(lang,key,'bundle mismatch')
+    for key,item in entries.items():
+        en,zh=[item['localizations'][lang]['stringUnit']['value'] for lang in ('en','zh-Hans')]
+        signature=lambda s: sorted(re.findall(r'%(?:\d+\$)?(?:lld|ld|d|@)',s))
+        assert signature(en)==signature(zh),key
 binary=str(root/'build/AppMixer.app/Contents/MacOS/AppMixer')
 for lang,expected in [('en','en'),('zh-Hans','zh-Hans'),('ja','en')]:
     r=json.loads(subprocess.check_output([binary,'--localization-check','-AppleLanguages',f'({lang})'],text=True))
     assert r['menu']==catalog['Follow System']['localizations'][expected]['stringUnit']['value'],(lang,r)
     assert 'TestApp' in r['voiceover'] and '%@' not in r['voiceover'],r
-    assert r['permission'] and ('AppMixer' in r['permission']),r
+    assert r['permission']==info['NSAudioCaptureUsageDescription']['localizations'][expected]['stringUnit']['value'],r
     assert '-6' in r['error'] and '%2$' not in r['error'],r
     print(lang, json.dumps(r,ensure_ascii=False))
 r=json.loads(subprocess.check_output([binary,'--localization-check','-AppleLanguages','(en)','-AppleLocale','fr_FR'],text=True))

@@ -5,61 +5,255 @@ import SwiftUI
     @ObservedObject var model: SystemOutputModel
     @Binding var cancellationRevision: UInt
     let controlsEnabled: Bool
+    var slim = false
+    var softwareOutput: SoftwareOutputState? = nil
+    var savedVolumes: [String: SoftwareVolumePreference] = [:]
+    var canOfferSoftware: (String) -> Bool = { _ in false }
+    var enableSoftware: (String) -> Void = { _ in }
+    var disableSoftware: (SystemOutputToken) -> Void = { _ in }
+    var changeSoftware: (SystemOutputChange, SystemOutputToken) -> Void = { _, _ in }
+    @State private var offerHovered = false
+    @State private var promptUID: String?
+    @State private var showingOutputIssue = false
+    @State private var confirmDisable: SystemOutputToken?
+    @State private var showingDisableConfirmation = false
 
     var body: some View {
         let state = model.state
-        let canAdjustOutput = controlsEnabled && !state.switchPending
+        let software = softwareOutput.flatMap { $0.uid == state.defaultUID ? $0 : nil }
+        let failedRelease: String? = {
+            if case let .releaseUnconfirmed(message) = softwareOutput?.phase { return message }
+            return nil
+        }()
+        let eligible = state.defaultUID.flatMap { uid in
+            failedRelease == nil && state.volume == nil && canOfferSoftware(uid) ? uid : nil
+        }
+        VStack(alignment: .leading, spacing: 4) {
+            outputControls(state, software: software, enabled: controlsEnabled && !state.switchPending,
+                           eligible: eligible)
+            if let warning = failedRelease ?? (software?.interruptedAttenuation == true
+                ? L10n.text("Software volume stopped. The original output level may resume.") : nil) {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 2)
+        .onChange(of: state.defaultUID) { _, _ in
+            promptUID = nil
+            confirmDisable = nil
+            showingDisableConfirmation = false
+        }
+        .popover(isPresented: Binding(get: { promptUID != nil }, set: { if !$0 { promptUID = nil } }),
+                 arrowEdge: .bottom) {
+            if let uid = promptUID, uid == state.defaultUID {
+                enablePrompt(uid: uid, name: state.deviceName ?? uid, software: software, eligible: eligible == uid)
+            }
+        }
+        .alert(L10n.text("Turn off software volume?"), isPresented: $showingDisableConfirmation,
+               presenting: confirmDisable) { token in
+            Button(L10n.text("Turn Off Software Volume"), role: .destructive) {
+                disableSoftware(token)
+                confirmDisable = nil
+            }
+            Button(L10n.text("Cancel"), role: .cancel) { confirmDisable = nil }
+        } message: { _ in
+            Text(L10n.text("Audio may return to its original volume on this device."))
+        }
+    }
 
-        HStack(spacing: 8) {
-            Text(L10n.text("System Output"))
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.secondary)
-                .fixedSize()
-                .accessibilityAddTraits(.isHeader)
-
-            outputMenu(state)
+    private func outputControls(_ state: SystemOutputControlState, software: SoftwareOutputState?, enabled: Bool, eligible: String?) -> some View {
+        let active = software?.phase == .active ? software : nil
+        return HStack(spacing: 8) {
+            outputMenu(state, software: software, eligible: eligible)
 
             Spacer(minLength: 4)
 
-            Group {
-                if let volume = state.volume {
-                    SystemVolumeSlider(volume: volume, token: state.token, deviceName: state.deviceName,
-                                       cancellationRevision: $cancellationRevision, enabled: canAdjustOutput) {
-                        let accepted = model.setVolume($0, token: $1)
-                        let state = model.state
-                        return (accepted, state.token == $1 ? state.volume : nil)
+            if let software, software.phase == .checking {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(L10n.text("Waiting for audio")).font(.caption).lineLimit(1).minimumScaleFactor(0.85)
+                    Button(L10n.text("Cancel")) { disableSoftware(software.token) }
+                        .buttonStyle(.plain).font(.caption).foregroundStyle(Color.accentColor)
+                        .fixedSize().frame(height: 24).accessibilityLabel(L10n.text("Cancel volume verification"))
+                }
+                .foregroundStyle(.secondary)
+                .frame(width: controlWidth, height: 26, alignment: .trailing)
+                .help(L10n.text("Play audio through this output to verify software volume."))
+            } else if let software, case .unavailable(let message) = software.phase, state.volume == nil {
+                Button { promptUID = software.uid } label: {
+                    Label(L10n.text("Retry"), systemImage: "exclamationmark.circle")
+                        .font(.callout).foregroundStyle(.orange)
+                        .frame(width: controlWidth, height: 26, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).allowsWindowActivationEvents(true).help(message).accessibilityHint(message)
+                .disabled(!enabled)
+            } else if let uid = eligible, active == nil, state.muted == nil {
+                volumeOffer(uid: uid, enabled: enabled)
+            } else {
+                let software = active
+                Group {
+                    if let volume = software?.volume ?? state.volume {
+                        let token = software?.token ?? state.token
+                        SystemVolumeSlider(volume: volume, token: token, deviceName: state.deviceName, software: software != nil,
+                                           cancellationRevision: $cancellationRevision, enabled: enabled) {
+                            if software != nil {
+                                changeSoftware(.volume($0), $1)
+                                return (true, nil)
+                            }
+                            let accepted = model.setVolume($0, token: $1)
+                            let state = model.state
+                            return (accepted, state.token == $1 ? state.volume : nil)
+                        }
+                        .id(token)
+                    } else {
+                        Text(verbatim: "—")
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(L10n.text("System volume unavailable"))
+                            .help(L10n.text("System volume unavailable"))
                     }
-                    .id(state.token)
-                } else {
-                    Text("—")
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel(L10n.text("System volume unavailable"))
-                        .help(L10n.text("System volume unavailable"))
+                }
+                .frame(width: slim ? 104 : 124, height: 24)
+
+                muteButton(muted: software?.muted ?? state.muted, token: software?.token ?? state.token, enabled: enabled) { muted, token in
+                    if software != nil { changeSoftware(.mute(muted), token) }
+                    else { _ = model.setMute(muted, token: token) }
+                }
+                .id(software?.token ?? state.token)
+                .overlay(alignment: .bottomTrailing) {
+                    if software != nil {
+                        Circle().fill(Color.accentColor).frame(width: 4, height: 4).padding(3)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
                 }
             }
-            .frame(width: 124, height: 24)
-
-            muteButton(muted: state.muted, token: state.token, enabled: canAdjustOutput)
-                .id(state.token)
 
             ZStack {
                 if state.switchPending {
                     ProgressView()
                         .controlSize(.mini)
                         .accessibilityLabel(L10n.text("Switching system output"))
-                } else if state.writeFailed {
-                    Image(systemName: "exclamationmark.circle")
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel(L10n.text("Could not change system output."))
-                        .help(L10n.text("Could not change system output."))
+                } else if let issue = state.issue {
+                    let detail = outputIssueDetail(issue)
+                    Button { showingOutputIssue = true } label: {
+                        Image(systemName: "exclamationmark.circle")
+                            .frame(width: 18, height: 24)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(detail)
+                    .help(detail)
+                    .popover(isPresented: $showingOutputIssue, arrowEdge: .bottom) {
+                        Text(detail).fixedSize(horizontal: false, vertical: true)
+                            .frame(width: 220, alignment: .leading).padding(12)
+                    }
                 }
             }
-            .frame(width: 14, height: 24)
+            .frame(width: state.switchPending || state.issue != nil ? 18 : 0, height: 24)
+            .onChange(of: state.issue) { _, _ in showingOutputIssue = false }
+            .onChange(of: state.defaultUID) { _, _ in showingOutputIssue = false }
         }
-        .padding(.horizontal, 12)
     }
 
-    private func outputMenu(_ state: SystemOutputControlState) -> some View {
+    private func outputIssueDetail(_ issue: SystemOutputIssue) -> String {
+        switch issue {
+        case .selectionFailed: L10n.text("Could not change system output.")
+        case .volumeWriteFailed: L10n.text("The output device rejected the volume change.")
+        case .volumeUnconfirmed: L10n.text("The device reported a different volume from the one requested.")
+        case .muteWriteFailed: L10n.text("The output device rejected the mute change.")
+        }
+    }
+
+    private var controlWidth: CGFloat { slim ? 138 : 158 }
+
+    private func requestEnable(_ uid: String) {
+        guard controlsEnabled, model.state.defaultUID == uid, !model.state.switchPending,
+              model.state.volume == nil, canOfferSoftware(uid) else { return }
+        if savedVolumes[uid] == nil { promptUID = uid }
+        else { enableSoftware(uid) }
+    }
+
+    private func volumeOffer(uid: String, enabled: Bool) -> some View {
+        let saved = savedVolumes[uid]
+        let label = saved?.resume == true ? L10n.text("Resume volume control") : L10n.text("Enable Software Volume")
+        let hint = saved.map { $0.muted ? L10n.text("Resume muted") : L10n.text("Resume at %@", L10n.percent($0.volume * 100)) }
+            ?? L10n.text("This output has no native volume control.")
+        return Button { requestEnable(uid) } label: {
+            HStack(spacing: 8) {
+                if saved?.resume == true {
+                    Text(hint).font(.caption).lineLimit(1).minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    Capsule().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        .frame(height: 5).opacity(offerHovered ? 0.85 : 0.5)
+                }
+                Image(systemName: "speaker.wave.2.fill")
+                    .font(.system(size: 12))
+                    .overlay(alignment: .topTrailing) {
+                        Image(systemName: "plus.circle.fill").font(.system(size: 10, weight: .bold))
+                            .background(.background, in: Circle()).offset(x: 6, y: -6)
+                    }
+                    .frame(width: 26, height: 26)
+            }
+            .frame(width: controlWidth, height: 26)
+            .foregroundStyle(offerHovered ? Color.primary : Color.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).allowsWindowActivationEvents(true)
+        .disabled(!enabled)
+        .help(label + " · " + hint).accessibilityLabel(label).accessibilityHint(hint)
+        .onHover { offerHovered = $0 }.onDisappear { offerHovered = false }
+    }
+
+    private func enablePrompt(uid: String, name: String, software: SoftwareOutputState?, eligible: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(name).font(.headline).lineLimit(2)
+            if case let .unavailable(message) = software?.phase {
+                Text(message)
+            } else {
+                Text(L10n.text("This device has no system volume slider. AppMixer can adjust playback using System Audio Recording permission."))
+            }
+            Text(L10n.text("Play audio on this output to verify it. Turning this off may restore full volume."))
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button(L10n.text("Cancel")) { promptUID = nil }
+                Button(software == nil ? L10n.text("Enable Software Volume") : L10n.text("Retry")) {
+                    guard model.state.defaultUID == uid, !model.state.switchPending, canOfferSoftware(uid) else { return }
+                    promptUID = nil
+                    enableSoftware(uid)
+                }
+                .disabled(!eligible || model.state.switchPending || !controlsEnabled)
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
+        .frame(width: 270).padding(14)
+    }
+
+    @ViewBuilder private func softwareMenu(_ software: SoftwareOutputState?, eligible: String?) -> some View {
+        if let software, software.phase == .active {
+            Button {
+                if software.returningToOriginalVolumeMayBeLouder {
+                    confirmDisable = software.token
+                    showingDisableConfirmation = true
+                } else { disableSoftware(software.token) }
+            } label: {
+                Label(L10n.text("Software Volume"), systemImage: "checkmark")
+            }
+            .accessibilityLabel(L10n.text("Turn Off Software Volume"))
+        } else if let software, software.phase == .checking {
+            Button(L10n.text("Cancel volume verification")) { disableSoftware(software.token) }
+        } else if let uid = eligible {
+            Button(L10n.text("Enable Software Volume")) {
+                if software != nil { promptUID = uid } else { requestEnable(uid) }
+            }
+        }
+    }
+
+    private func outputMenu(_ state: SystemOutputControlState, software: SoftwareOutputState?, eligible: String?) -> some View {
+        let hasSoftwareAction = eligible != nil || software?.phase == .active || software?.phase == .checking
+        let menuEnabled = controlsEnabled && !state.switchPending && (state.canSelectOutput || hasSoftwareAction)
         let deviceName = state.deviceName ?? L10n.text("Default output unknown")
 
         var devices = state.outputDevices
@@ -85,24 +279,38 @@ import SwiftUI
                     }
                 }
                 .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                .disabled(!state.canSelectOutput)
+            }
+            if hasSoftwareAction {
+                Divider()
+                softwareMenu(software, eligible: eligible)
             }
         } label: {
             Text(deviceName)
-                .font(.callout)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 174, alignment: .leading)
+                .font(.system(size: slim ? 15 : 17, weight: slim ? .medium : .semibold))
+                .lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: slim ? 138 : 176, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.trailing, 22)
+                .frame(minHeight: 28)
         }
-        .menuStyle(.borderlessButton)
-        .controlSize(.small)
-        .mixerHover(enabled: controlsEnabled && state.canSelectOutput && !state.switchPending)
-        .disabled(!controlsEnabled || !state.canSelectOutput || state.switchPending)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .allowsWindowActivationEvents(true)
+        .overlay(alignment: .trailing) {
+            Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
+                .padding(.trailing, 2).allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .mixerHover(enabled: menuEnabled)
+        .disabled(!menuEnabled)
         .accessibilityLabel(L10n.text("Choose system output"))
         .accessibilityValue(deviceName)
         .help(deviceName)
     }
 
-    private func muteButton(muted: Bool?, token: SystemOutputToken?, enabled: Bool) -> some View {
+    private func muteButton(muted: Bool?, token: SystemOutputToken?, enabled: Bool,
+                            change: @escaping (Bool, SystemOutputToken) -> Void) -> some View {
         let label = if let muted {
             muted ? L10n.text("Unmute system output") : L10n.text("Mute system output")
         } else {
@@ -112,7 +320,7 @@ import SwiftUI
         let renderedRevision = cancellationRevision
         return Button {
             guard enabled, renderedRevision == cancellationRevision, let muted, let token else { return }
-            _ = model.setMute(!muted, token: token)
+            change(!muted, token)
         } label: {
             Image(systemName: muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
                 .font(.system(size: 11))
@@ -133,6 +341,7 @@ private struct SystemVolumeSlider: NSViewRepresentable {
     let volume: Double
     let token: SystemOutputToken?
     let deviceName: String?
+    var software = false
     let cancellationRevision: Binding<UInt>
     let enabled: Bool
     let submit: SystemVolumeSubmit
@@ -151,7 +360,9 @@ private struct SystemVolumeSlider: NSViewRepresentable {
 
     func updateNSView(_ slider: SystemVolumeControl, context: Context) {
         let label = deviceName.map { L10n.text("System volume for %@", $0) } ?? L10n.text("System volume")
-        slider.setAccessibilityLabel(label)
+        let description = software ? label + " · " + L10n.text("Software Volume") : label
+        slider.setAccessibilityLabel(description)
+        slider.toolTip = description
         slider.update(volume: volume, token: token, cancellationRevision: cancellationRevision,
                       enabled: enabled, submit: submit)
     }

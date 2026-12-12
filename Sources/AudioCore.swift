@@ -3,6 +3,7 @@ import AppKit
 import CoreAudio
 import Darwin
 import Synchronization
+import OSLog
 
 struct HALFailure: LocalizedError {
     let operation: String; let code: OSStatus
@@ -23,6 +24,16 @@ struct CachedProcessOwner {
     let owner:(String,String,URL?)
 }
 enum HAL {
+    private typealias ResponsiblePIDLookup = @convention(c) (pid_t) -> pid_t
+
+    // This macOS symbol is private and may be absent on a future system.
+    private static let responsiblePIDLookup: ResponsiblePIDLookup? = {
+        guard let handle = dlopen(nil, RTLD_LAZY) else { return nil }
+        defer { dlclose(handle) }
+        guard let symbol = dlsym(handle, "responsibility_get_pid_responsible_for_pid") else { return nil }
+        return unsafeBitCast(symbol, to: ResponsiblePIDLookup.self)
+    }()
+
     static func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
         .init(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     }
@@ -45,19 +56,41 @@ enum HAL {
         return result?.takeRetainedValue() as String? ?? ""
     }
     static func defaultOutput() -> AudioObjectID { (try? value(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0))) ?? 0 }
-    static func streamFormat(_ stream: AudioObjectID) throws -> AudioStreamBasicDescription { try value(stream, kAudioStreamPropertyVirtualFormat, AudioStreamBasicDescription()) }
-    static func isFloat(_ f: AudioStreamBasicDescription) -> Bool {
-        f.mFormatID == kAudioFormatLinearPCM && (f.mFormatFlags & kAudioFormatFlagIsFloat) != 0 &&
-        (f.mFormatFlags & kAudioFormatFlagIsBigEndian) == 0 && (f.mFormatFlags & kAudioFormatFlagIsPacked) != 0 &&
-        f.mBitsPerChannel == 32 && f.mSampleRate > 0 && f.mChannelsPerFrame > 0 && f.mFramesPerPacket == 1 &&
-        f.mBytesPerFrame == 4 * ((f.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0 ? 1:f.mChannelsPerFrame) &&
-        f.mBytesPerPacket == f.mBytesPerFrame
+    static func ownAudioProcess() -> AudioObjectID? {
+        var pid = getpid()
+        var object = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = address(kAudioHardwarePropertyTranslatePIDToProcessObject)
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
+                                                UInt32(MemoryLayout<pid_t>.size), &pid, &size, &object)
+        return status == noErr && object != kAudioObjectUnknown ? object : nil
     }
+    static func streamFormat(_ stream: AudioObjectID) throws -> AudioStreamBasicDescription { try value(stream, kAudioStreamPropertyVirtualFormat, AudioStreamBasicDescription()) }
+    static func isFloat(_ f: AudioStreamBasicDescription) -> Bool { OutputProfile.isFloat(f) }
     static func sameFormat(_ a:AudioStreamBasicDescription,_ b:AudioStreamBasicDescription)->Bool {
         a.mSampleRate==b.mSampleRate && a.mFormatID==b.mFormatID && a.mFormatFlags==b.mFormatFlags &&
         a.mBytesPerPacket==b.mBytesPerPacket && a.mFramesPerPacket==b.mFramesPerPacket &&
         a.mBytesPerFrame==b.mBytesPerFrame && a.mChannelsPerFrame==b.mChannelsPerFrame && a.mBitsPerChannel==b.mBitsPerChannel
     }
+    // The IOProc receives a packed list of enabled streams. A device element
+    // number is not an offset into that list. Only accept nonstandard numbering
+    // for one verified application tap with no other source of input.
+    static func tapInputOffset(format: AudioStreamBasicDescription, start: UInt32,
+                               channels: UInt32, verifiedSingleTap: Bool) throws -> UInt32 {
+        guard isFloat(format), format.mChannelsPerFrame == 2, channels == 2,
+              start == 1 || (start > 1 && start < UInt32.max && verifiedSingleTap) else {
+            let details = "start=\(start) in=\(channels) tap=\(format.mChannelsPerFrame) Hz=\(format.mSampleRate) id=\(format.mFormatID) flags=\(format.mFormatFlags) bits=\(format.mBitsPerChannel) B/f=\(format.mBytesPerFrame) B/p=\(format.mBytesPerPacket) f/p=\(format.mFramesPerPacket) verified=\(verifiedSingleTap)"
+            layoutLog.error("Rejected tap layout: \(details, privacy: .public)")
+            throw HALFailure(operation: L10n.text("Unsupported tap buffer layout") + " (\(details))", code: -2)
+        }
+        if start != 1 {
+            layoutLog.notice("Single stereo tap at device element \(start, privacy: .public), buffer offset 0")
+        }
+        return 0
+    }
+
+    private static let layoutLog = Logger(subsystem: "local.appmixer.prototype", category: "TapLayout")
+
     static func configuredChannels(_ id:AudioObjectID,scope:AudioObjectPropertyScope) throws -> UInt32 {
         var a=address(kAudioDevicePropertyStreamConfiguration,scope); var size:UInt32=0
         try checked(AudioObjectGetPropertyDataSize(id,&a,0,nil,&size),L10n.text("Read stream configuration size"))
@@ -67,17 +100,34 @@ enum HAL {
         try checked(AudioObjectGetPropertyData(id,&a,0,nil,&size,memory),L10n.text("Read stream configuration"))
         return UnsafeMutableAudioBufferListPointer(memory.assumingMemoryBound(to:AudioBufferList.self)).reduce(0) { $0+$1.mNumberChannels }
     }
+    // Only inspect output metadata. Never request samples to determine eligibility.
+    static func outputLayout(_ id: AudioObjectID, streams: [AudioObjectID]) throws
+        -> (profile: OutputProfile, fingerprint: [UInt64]) {
+        let inputs = try ids(id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput)
+        guard inputs.isEmpty else { return (.inputStreams, []) }
+        let channels = try configuredChannels(id, scope: kAudioDevicePropertyScopeOutput)
+        var fingerprint: [UInt64] = [UInt64(inputs.count), UInt64(channels)]
+        let formats = try streams.map { stream -> (UInt32, AudioStreamBasicDescription) in
+            let start = try value(stream, kAudioStreamPropertyStartingChannel, UInt32(0))
+            let f = try streamFormat(stream)
+            fingerprint += [UInt64(stream), UInt64(start), f.mSampleRate.bitPattern, UInt64(f.mFormatID),
+                            UInt64(f.mFormatFlags), UInt64(f.mBytesPerFrame), UInt64(f.mFramesPerPacket),
+                            UInt64(f.mBytesPerPacket), UInt64(f.mChannelsPerFrame), UInt64(f.mBitsPerChannel)]
+            return (start, f)
+        }
+        return (.classify(inputCount: inputs.count, configuredChannels: channels, streams: formats), fingerprint)
+    }
+
     static func devices() throws -> [OutputDevice] {
         try ids(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices).compactMap { id in
             guard let streams = try? ids(id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput), !streams.isEmpty,
-                  let uid = try? string(id, kAudioDevicePropertyDeviceUID), !uid.hasPrefix("local.appmixer."),
+                  let uid = try? string(id, kAudioDevicePropertyDeviceUID), !uid.isEmpty, !uid.hasPrefix("local.appmixer."),
                   let transport = try? value(id, kAudioDevicePropertyTransportType, UInt32(0)), transport != kAudioDeviceTransportTypeAirPlay,
                   transport != kAudioDeviceTransportTypeAggregate,
                   (try? value(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0))) == 1 else { return nil }
-            let inputs = try? ids(id,kAudioDevicePropertyStreams,scope:kAudioDevicePropertyScopeInput)
-            // Treat an unverified input layout as unavailable until a later scan.
-            return OutputDevice(id:id,uid:uid,name:(try? string(id,kAudioObjectPropertyName)) ?? uid,
-                                hasPhysicalInput: inputs?.isEmpty != true)
+            let profile = (try? outputLayout(id, streams: streams).profile) ?? .unverified
+            return OutputDevice(id: id, uid: uid, name: (try? string(id, kAudioObjectPropertyName)) ?? uid,
+                                profile: profile)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     static func owner(pid: pid_t, fallback: String) -> (String, String, URL?) {
@@ -103,7 +153,16 @@ enum HAL {
             guard bytes > 0, info.pbi_ppid > 1, pid_t(info.pbi_ppid) != current else { break }
             current = pid_t(info.pbi_ppid)
         }
-        if fallback.hasPrefix("com.apple.WebKit.") { return (fallback + ".unresolved.\(pid)", L10n.text("WebKit audio process (owner unknown)"), nil) }
+        if fallback.hasPrefix("com.apple.WebKit.") {
+            // WebKit XPC services can be parented by launchd and live outside their host's app bundle.
+            if let hostPID = responsiblePIDLookup?(pid), hostPID > 1, hostPID != pid, hostPID != getpid(),
+               let app = NSRunningApplication(processIdentifier: hostPID), !app.isTerminated,
+               let url = app.bundleURL, url.pathExtension == "app",
+               let bundleID = app.bundleIdentifier, !bundleID.isEmpty, !bundleID.hasPrefix("com.apple.WebKit.") {
+                return (bundleID, app.localizedName ?? bundleID, url)
+            }
+            return (fallback + ".unresolved.\(pid)", L10n.text("WebKit audio process (owner unknown)"), nil)
+        }
         return (fallback, fallback, nil)
     }
     static func apps() throws -> [AudioApp] {
@@ -120,8 +179,15 @@ enum HAL {
             guard let pid = try? value(object, kAudioProcessPropertyPID, pid_t(0)), pid != getpid(),
                   let bundle = try? string(object, kAudioProcessPropertyBundleID), !bundle.isEmpty, bundle != "local.appmixer.prototype" else { continue }
             let resolved:(String,String,URL?)
-            if let old=cache[object],old.pid==pid,old.rawBundle==bundle { resolved=old.owner }
-            else { resolved=owner(pid:pid,fallback:bundle); cache[object]=CachedProcessOwner(pid:pid,rawBundle:bundle,owner:resolved) }
+            if bundle.hasPrefix("com.apple.WebKit.") {
+                // Recheck the host while the helper is registered, including when an earlier lookup failed.
+                resolved = owner(pid: pid, fallback: bundle)
+            } else if let old = cache[object], old.pid == pid, old.rawBundle == bundle {
+                resolved = old.owner
+            } else {
+                resolved = owner(pid: pid, fallback: bundle)
+                cache[object] = CachedProcessOwner(pid: pid, rawBundle: bundle, owner: resolved)
+            }
             let (bid,name,url)=resolved
             let active = (try? value(object, kAudioProcessPropertyIsRunningOutput, UInt32(0))) == 1
             let processDevices = (try? ids(object, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput)) ?? []
@@ -133,10 +199,9 @@ enum HAL {
         return Array(groups.values)
     }
 }
-struct OutputDevice: Identifiable, Equatable, Sendable { let id: AudioObjectID; let uid: String; let name: String; var hasPhysicalInput:Bool=false }
 struct AudioApp: Identifiable, Equatable, Sendable {
     let id: String; var name: String; var url: URL?; var processes: [AudioObjectID]; var active: Bool; var sourceDevices: Set<AudioObjectID>
-    var controllable: Bool { !id.contains(".unresolved.") }
+    var controllable: Bool { !AudioManagementPolicy.isProtectedApp(id) && !id.contains(".unresolved.") }
 }
 struct Preference: Codable, Equatable, Sendable {
     var volume: Double = 100; var muted = false; var outputUID: String?; var name: String; var appPath: String?
@@ -167,76 +232,10 @@ struct PinnedApplication: Codable, Equatable {
     init(_ app: AudioApp) { self.init(name: app.name) }
 }
 
-// Read metadata only for the single package chosen by the user. No path crosses
-// this boundary into the pin or into the routing preferences.
-struct PinCandidate: Equatable {
-    let bundleID: String
-    let pin: PinnedApplication
-
-    init?(selectedURL: URL?, excludedBundleID: String?) {
-        guard let selectedURL, selectedURL.isFileURL else { return nil }
-        let package = selectedURL.resolvingSymlinksInPath()
-        guard package.pathExtension.lowercased() == "app",
-              let values = try? package.resourceValues(forKeys: [.isDirectoryKey, .volumeIsLocalKey]),
-              values.isDirectory == true, values.volumeIsLocal == true,
-              let bundle = Bundle(url: package),
-              bundle.object(forInfoDictionaryKey: "CFBundlePackageType") as? String == "APPL",
-              let id = bundle.bundleIdentifier, Self.isStableIdentifier(id),
-              id != excludedBundleID,
-              let executable = bundle.executableURL?.resolvingSymlinksInPath(),
-              executable.path.hasPrefix(package.path + "/"),
-              (try? executable.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-              FileManager.default.isExecutableFile(atPath: executable.path) else { return nil }
-
-        let name = [bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
-                    bundle.object(forInfoDictionaryKey: "CFBundleName") as? String,
-                    package.deletingPathExtension().lastPathComponent]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first(where: { !$0.isEmpty }) ?? id
-        bundleID = id
-        pin = PinnedApplication(name: name)
-    }
-
-    private static func isStableIdentifier(_ id: String) -> Bool {
-        guard !id.isEmpty, !id.contains(".unresolved.") else { return false }
-        return id.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { segment in
-            !segment.isEmpty && segment.utf8.allSatisfy {
-                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45
-            }
-        }
-    }
-
-    @discardableResult
-    func insert(into pins: inout [String: PinnedApplication]) -> Bool {
-        guard pins[bundleID] == nil else { return false }
-        pins[bundleID] = pin
-        return true
-    }
-}
-
-func visibleAudioApps(_ discovered: [AudioApp], preferences: [String: Preference],
-                      pinned: [String: PinnedApplication]) -> [AudioApp] {
-    var rows = discovered.filter { $0.active || preferences[$0.id]?.customized == true || pinned[$0.id] != nil }
-    let visible = Set(rows.map(\.id))
-    let missing = Set(pinned.keys).union(preferences.keys.filter { preferences[$0]?.customized == true }).subtracting(visible)
-    let savedRows = missing.compactMap { id -> AudioApp? in
-        guard let name = pinned[id]?.name ?? preferences[id]?.name else { return nil }
-        let path = preferences[id]?.appPath
-        return AudioApp(id: id, name: name, url: path.map { URL(fileURLWithPath: $0) },
-                        processes: [], active: false, sourceDevices: [])
-    }.sorted {
-        let comparison = $0.name.localizedStandardCompare($1.name)
-        return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
-    }
-    rows.append(contentsOf: savedRows)
-    // The transition from an idle process to a saved placeholder must not reorder pins.
-    let idlePins = rows.filter { !$0.active && pinned[$0.id] != nil }.sorted {
-        let left = pinned[$0.id]?.name ?? $0.name
-        let right = pinned[$1.id]?.name ?? $1.name
-        let comparison = left.localizedStandardCompare(right)
-        return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
-    }
-    return rows.filter { $0.active || pinned[$0.id] == nil } + idlePins
+// Keep idle customized sources eligible for first-frame protection even
+// when the panel no longer shows them. A saved preference is not a process.
+func routingApps(_ discovered: [AudioApp], preferences: [String: Preference]) -> [AudioApp] {
+    discovered.filter { $0.active || preferences[$0.id]?.customized == true }
 }
 
 func includeInactiveDiscovery(_ routedRows: [AudioApp], discovered: [AudioApp]) -> [AudioApp] {
@@ -285,9 +284,9 @@ struct LocalDiagnostics: Encodable {
 enum RouteDecision: Equatable, Sendable { case follow(AudioObjectID), explicit(AudioObjectID), wait }
 func decideRoute(_ pref: Preference, devices: [OutputDevice], defaultID: AudioObjectID) -> RouteDecision {
     if let uid = pref.outputUID {
-        return devices.first(where: { $0.uid == uid && !$0.hasPhysicalInput }).map { .explicit($0.id) } ?? .wait
+        return devices.first(where: { $0.uid == uid && $0.profile.allowsRouting }).map { .explicit($0.id) } ?? .wait
     }
-    return devices.contains(where: { $0.id == defaultID && !$0.hasPhysicalInput }) ? .follow(defaultID) : .wait
+    return devices.contains(where: { $0.id == defaultID && $0.profile.allowsRouting }) ? .follow(defaultID) : .wait
 }
 
 // Attempt source suppression and output cleanup independently. Cleanup failure
@@ -334,29 +333,11 @@ final class RouteRevision: Sendable {
     }
 }
 
-struct PendingRouteWork {
-    var scan = false
-    var retry = false
-    private(set) var pending = false
-
-    mutating func enqueue(scan: Bool, retry: Bool) {
-        self.scan = self.scan || scan
-        self.retry = self.retry || retry
-        pending = true
-    }
-
-    mutating func take() -> Self? {
-        guard pending else { return nil }
-        let result = self
-        self = Self()
-        return result
-    }
-}
-
-func retainExplicitTap(enabled: Bool, preference: Preference?,
-                       tracked: [AudioObjectID]? = nil, live: Set<AudioObjectID>? = nil) -> Bool {
-    guard enabled, preference?.outputUID != nil else { return false }
-    guard let tracked, let live else { return true }
+// HAL can enumerate a process before its PID or bundle ID is readable.
+func retainUnresolvedTap(enabled: Bool, preference: Preference?,
+                         tracked: [AudioObjectID], live: Set<AudioObjectID>?) -> Bool {
+    guard enabled, preference?.customized == true else { return false }
+    guard let live else { return true }
     return tracked.contains { live.contains($0) }
 }
 
@@ -369,6 +350,7 @@ final class TapSession {
     private var uncertainStop = false
     private var render: OpaquePointer?
     private var description: CATapDescription
+    private let scopedOutputUID: String?
     private(set) var outputID: AudioObjectID = 0
     private(set) var outputUID: String?
     private(set) var sourceMuteRequested = false
@@ -376,30 +358,109 @@ final class TapSession {
     var callbacks: UInt64 { render.map { AMCallbacks($0) } ?? 0 }
     var renderedFrames: UInt64 { render.map { AMRenderedFrames($0) } ?? 0 }
     var nonzeroFrames: UInt64 { render.map { AMNonzeroFrames($0) } ?? 0 }
-    init(processes: [AudioObjectID]) throws {
-        self.processes=processes.sorted()
-        description=CATapDescription(stereoMixdownOfProcesses:self.processes)
+    convenience init(processes: [AudioObjectID], monitoringOnly: Bool = false) throws {
+        let description = CATapDescription(stereoMixdownOfProcesses: processes.sorted())
+        description.muteBehavior = monitoringOnly ? .unmuted : .mutedWhenTapped
+        try self.init(processes: processes, description: description, scopedOutputUID: nil)
+    }
+    convenience init(excluding processes: [AudioObjectID], outputUID: String) throws {
+        let description = CATapDescription()
+        description.processes = processes.sorted()
+        description.isExclusive = true
+        description.deviceUID = outputUID
+        description.stream = 0
+        description.muteBehavior = .unmuted
+        try self.init(processes: processes, description: description, scopedOutputUID: outputUID)
+    }
+    private init(processes: [AudioObjectID], description: CATapDescription, scopedOutputUID: String?) throws {
+        self.processes = processes.sorted()
+        self.description = description
+        self.scopedOutputUID = scopedOutputUID
         description.name="AppMixer private process tap"; description.isPrivate=true
-        description.muteBehavior = .mutedWhenTapped
         try checked(AudioHardwareCreateProcessTap(description,&tap),L10n.text("Create process tap"))
+    }
+    func activateSoftwareOutput() throws {
+        precondition(scopedOutputUID != nil && outputID != 0)
+        try verifySoftwareScope(processes: processes, muteBehavior: .unmuted)
+        description.muteBehavior = .mutedWhenTapped
+        try setDescription()
+        try verifySoftwareScope(processes: processes, muteBehavior: .mutedWhenTapped)
+    }
+    func startMonitoring() throws {
+        precondition(description.muteBehavior == .unmuted && aggregate == 0)
+        let uid = try HAL.string(tap, kAudioTapPropertyUID)
+        let dictionary: [String: Any] = [
+            kAudioAggregateDeviceUIDKey: "local.appmixer.\(UUID().uuidString)",
+            kAudioAggregateDeviceNameKey: "AppMixer level meter",
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: uid]],
+            kAudioAggregateDeviceTapAutoStartKey: true
+        ]
+        try checked(AudioHardwareCreateAggregateDevice(dictionary as CFDictionary, &aggregate),
+                    L10n.text("Create private aggregate device"))
+
+        // This aggregate contains only the tap. There is no hardware input or output in it.
+        let streams = try HAL.ids(aggregate, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput)
+        let tapFormat = try HAL.value(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription())
+        guard streams.count == 1, HAL.isFloat(tapFormat), tapFormat.mChannelsPerFrame == 2,
+              try HAL.sameFormat(HAL.streamFormat(streams[0]), tapFormat),
+              try HAL.value(streams[0], kAudioStreamPropertyStartingChannel, UInt32(0)) == 1,
+              try HAL.configuredChannels(aggregate, scope: kAudioDevicePropertyScopeInput) == 2,
+              try HAL.ids(aggregate, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput).isEmpty,
+              try HAL.ids(aggregate, kAudioAggregateDevicePropertyActiveSubDeviceList).isEmpty else {
+            throw HALFailure(operation: L10n.text("Unsupported tap buffer layout"), code: -2)
+        }
+        guard let state = AMCreate(Float(tapFormat.mSampleRate), 0) else {
+            throw HALFailure(operation: L10n.text("Cannot create lock-free render state"), code: -5)
+        }
+        render = state
+        try checked(AMRegisterMonitor(aggregate, state, &io), L10n.text("Register audio IO callback"))
+        guard let io else { throw HALFailure(operation: L10n.text("Audio IO callback is unavailable"), code: -6) }
+        startAttempted = true
+        let status = AudioDeviceStart(aggregate, io)
+        guard status == noErr else { throw audioStartFailure(status) }
+    }
+    func setMetering(_ enabled: Bool) {
+        if let render { AMSetMetering(render, enabled) }
+    }
+    func takeInputPeak() -> Float? {
+        guard let render else { return nil }
+        let peak = AMTakeInputPeak(render)
+        return peak >= 0 ? min(peak, 1) : nil
     }
     private func setDescription() throws {
         var a=HAL.address(kAudioTapPropertyDescription)
         var object=Unmanaged.passUnretained(description).toOpaque()
         try checked(AudioObjectSetPropertyData(tap,&a,0,nil,UInt32(MemoryLayout.size(ofValue:object)),&object),L10n.text("Update process tap"))
     }
+    private func verifySoftwareScope(processes: [AudioObjectID], muteBehavior: CATapMuteBehavior) throws {
+        guard let scopedOutputUID else { return }
+        var address = HAL.address(kAudioTapPropertyDescription)
+        var value: Unmanaged<CATapDescription>?
+        var size = UInt32(MemoryLayout.size(ofValue: value))
+        try checked(AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &value), L10n.text("Read Core Audio property"))
+        guard let actual = value?.takeRetainedValue(), actual.deviceUID == scopedOutputUID, actual.stream == 0,
+              actual.isPrivate, actual.isExclusive, actual.processes.sorted() == processes,
+              actual.muteBehavior == muteBehavior else {
+            throw HALFailure(operation: L10n.text("Could not verify the software volume capture scope"), code: -34)
+        }
+    }
     func updateProcesses(_ ids:[AudioObjectID]) throws {
         let next=ids.sorted(); guard next != processes else { return }
         description.processes=next
-        try setDescription(); processes=next
+        try setDescription()
+        try verifySoftwareScope(processes: next, muteBehavior: description.muteBehavior)
+        processes=next
     }
     func requestSourceMute() throws {
         description.muteBehavior = .muted
         try setDescription(); sourceMuteRequested=true
     }
     func start(output:OutputDevice) throws {
+        precondition(scopedOutputUID == nil || scopedOutputUID == output.uid)
         guard stopOutput() else { throw cleanupError! }
         do {
+            try verifySoftwareScope(processes: processes, muteBehavior: .unmuted)
             try validateOutput(output)
             let uid=try HAL.string(tap,kAudioTapPropertyUID)
             let dictionary:[String:Any]=[
@@ -424,11 +485,17 @@ final class TapSession {
             }
             let tapFormat=formats[index]
             let start:UInt32=try HAL.value(inputs[index],kAudioStreamPropertyStartingChannel,UInt32(0))
-            let offset=formats.prefix(index).reduce(UInt32(0)) { $0+$1.mChannelsPerFrame }
-            let inputChannels=try HAL.configuredChannels(aggregate,scope:kAudioDevicePropertyScopeInput)
-            guard start>0,start==offset+1,inputChannels==formats.reduce(0,{$0+$1.mChannelsPerFrame}),HAL.isFloat(tapFormat),tapFormat.mChannelsPerFrame==2 else {
-                throw HALFailure(operation:L10n.text("Unsupported tap buffer layout"),code:-2)
+            let inputChannels = try HAL.configuredChannels(aggregate, scope: kAudioDevicePropertyScopeInput)
+            var verifiedSingleTap = false
+            if start != 1 && scopedOutputUID == nil {
+                // The private aggregate was created with exactly our own tap.
+                // Require its active sub-tap and the sole output-only device.
+                let taps = try HAL.ids(aggregate, kAudioAggregateDevicePropertySubTapList)
+                let active = try HAL.ids(aggregate, kAudioAggregateDevicePropertyActiveSubDeviceList)
+                verifiedSingleTap = taps.count == 1 && taps.first != kAudioObjectUnknown && active == [output.id]
             }
+            let offset = try HAL.tapInputOffset(format: tapFormat, start: start,
+                                                channels: inputChannels, verifiedSingleTap: verifiedSingleTap)
             var outputChannels:UInt32=0
             for stream in outputs {
                 let f=try HAL.streamFormat(stream)
@@ -454,7 +521,7 @@ final class TapSession {
             startAttempted = true
             let startStatus = AudioDeviceStart(aggregate,io)
             guard startStatus == noErr else { throw audioStartFailure(startStatus) }
-            try requestSourceMute()
+            if scopedOutputUID == nil { try requestSourceMute() }
             outputID=output.id
             outputUID=output.uid
         } catch {
@@ -522,6 +589,13 @@ final class TapSession {
         outputID=0; outputUID=nil; return true
     }
     @discardableResult func close()->Bool {
+        if scopedOutputUID != nil, tap != 0, description.muteBehavior != .unmuted {
+            silenceOutput()
+            let previous = description.muteBehavior
+            description.muteBehavior = .unmuted
+            do { try setDescription() }
+            catch { description.muteBehavior = previous }
+        }
         guard stopOutput() else { return false }
         if tap != 0 {
             let result=AudioHardwareDestroyProcessTap(tap)

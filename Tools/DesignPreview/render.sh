@@ -43,7 +43,7 @@ if [[ "${1:-}" == --ui-review ]]; then
   exit 0
 fi
 
-if [[ "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --search || "${1:-}" == --activity || "${1:-}" == --review-capture || "${1:-}" == --system-output-capture || "${1:-}" == --issue-review ]]; then
+if [[ "${1:-}" == --meters || "${1:-}" == --volume || "${1:-}" == --first-click || "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --activity || "${1:-}" == --review-capture || "${1:-}" == --system-output-capture || "${1:-}" == --issue-review || "${1:-}" == --settings || "${1:-}" == --experience ]]; then
   version="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$host/Info.plist"
   ref="${3:-}"
@@ -60,15 +60,22 @@ def production(path):
 source = production("Sources/AppMixer.swift")
 panel, marker, _ = source.partition("@MainActor final class AppDelegate")
 assert marker, "Cannot locate the production panel boundary"
-# Seed isolated draft, query or system output state into the production views.
+if "struct MixerPanel:" not in panel:
+    panel = production("Sources/MixerPanel.swift") + "\n" + production("Sources/AppRow.swift")
+# Feed only the pointer state into the extracted production row.
+panel = panel.replace("private var panelWidth: CGFloat { model.appearance.layout.panelWidth }",
+                      "private var panelWidth: CGFloat = 440")
+panel = panel.replace("private var hovered: Bool { pointerInside }",
+                      "private var hovered: Bool { model.previewHoveredID.map { $0 == app.id } ?? pointerInside }")
+panel = panel.replace("menuHovered ? 1 : 0.72", "(menuHovered || model.previewHoveredID == app.id) ? 1 : 0.72")
+# Seed isolated draft or system output state into the production views.
 output_fixture = "_systemOutput = StateObject(wrappedValue: previewSystemOutput)" if "@StateObject private var systemOutput" in panel else ""
 panel += """
 extension MixerPanel {
-    init(previewModel: MixerModel, width: CGFloat, draft: MixerVolumeDraft?, search: String?, previewSystemOutput: SystemOutputModel) {
+    init(previewModel: MixerModel, width: CGFloat, draft: MixerVolumeDraft?, previewSystemOutput: SystemOutputModel) {
         _model = ObservedObject(wrappedValue: previewModel)
         panelWidth = width
         _volumeDraft = State(initialValue: draft)
-        _searchQuery = State(initialValue: search)
         INJECT_SYSTEM_OUTPUT
     }
 }
@@ -81,6 +88,29 @@ extension MixerPanel {
     }
 }
 """.replace(" RETRY", popup_args)
+if "let context: String?" in panel:
+    panel = panel.replace('title: L10n.text("Audio safety warning"), detail: detail', 'title: L10n.text("Audio safety warning"), context: (Bundle.main.preferredLocalizations.first == "zh-Hans" ? "音乐 · Mac mini 扬声器" : "Music · Mac mini Speakers"), detail: detail')
+if "let summary: String?" in panel:
+    panel = panel.replace("detail: detail, retry: {}", 'detail: detail, summary: L10n.text("Processing paused. Original audio was requested to mute, but silence is not confirmed."), retry: {}')
+if "private var appActions:" in panel:
+    panel += """
+extension MixerPanel {
+    func previewMenu(for app: AudioApp?) -> NSMenu {
+        if let app {
+            let row = AppRow(model: model, app: app, compact: true, audioStreamActive: false,
+                             keyboardSelected: false, focusedControl: $focusedControl, volumeDraft: .constant(nil),
+                             dragRowsFrozen: false, onTogglePin: {}, onEditingVolume: { _ in })
+            return row.previewMenu()
+        }
+        return NSHostingMenu(rootView: headerActions)
+    }
+}
+extension AppRow {
+    func previewMenu() -> NSMenu { NSHostingMenu(rootView: appActions) }
+}
+"""
+else:
+    panel += "extension MixerPanel { func previewMenu(for app: AudioApp?) -> NSMenu { NSMenu() } }"
 scratch = Path(sys.argv[1])
 (scratch / "ProductionPanel.swift").write_text(panel)
 # The earlier baseline may not yet contain a system row. Its panel won't use the fallback view.
@@ -170,11 +200,67 @@ EXTRACT
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
-    Sources/Localization.swift Sources/VolumePercent.swift Sources/MixerPanelSearch.swift Sources/ProcessOutputActivity.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
+    Sources/Localization.swift Sources/OutputProfile.swift Sources/StartupOptions.swift Sources/MixerSettingsView.swift -framework Carbon -framework ServiceManagement Sources/VolumePercent.swift Sources/ProcessOutputActivity.swift Sources/MixerAppearance.swift Sources/CapsuleWheel.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
+  if [[ "$1" == --meters ]]; then
+    for layout in classic capsule; do
+      for style in dark light; do
+        "$preview" "system-fixed-comparison-reference-meters-$layout-$style" "$out/meters-$layout-$style.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+      done
+    done
+    "$preview" verify-capsule meters
+    exit 0
+  fi
+  if [[ "$1" == --volume ]]; then
+    for mode in offer checking active error resume; do
+      "$preview" "system-fixed-comparison-reference-volume-$mode-dark" "$out/volume-$mode-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+      "$preview" "system-fixed-comparison-reference-volume-$mode-light" "$out/volume-$mode-en.png" -AppleLanguages '(en)' -AppleLocale en_US
+    done
+    sizes="$(sips -g pixelWidth -g pixelHeight "$out"/volume-*.png | grep pixel | sort -u)"
+    [[ "$(echo "$sizes" | wc -l)" -eq 2 ]] || { echo "$sizes"; exit 1; }
+    echo "PASS: constant panel size for five software volume states in English and Chinese"
+    exit 0
+  fi
+  if [[ "$1" == --first-click ]]; then
+    result=0
+    for target in row classic header output; do
+      "$preview" verify-first-click "$target" || result=1
+    done
+    exit "$result"
+  fi
+  if [[ "$1" == --experience ]]; then
+    "$preview" settings-light "$out/settings-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" settings-dark "$out/settings-en.png" -AppleLanguages '(en)' -AppleLocale en_US
+    for variant in "" "-hover" "-devicehover" "-pinhover"; do
+      "$preview" "system-fixed-comparison-reference-classic${variant}-light" "$out/reference-classic${variant}.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+      "$preview" "system-fixed-comparison-reference${variant}-dark" "$out/reference-capsule${variant}.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    done
+    "$preview" verify-hover-pairs "$out"
+    "$preview" verify-menus - -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" verify-menus - -AppleLanguages '(en)' -AppleLocale en_US
+    "$preview" system-fixed-comparison-reference-classic-longdevice-devicehover-dark "$out/classic-device-hover-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" system-fixed-comparison-classic-light "$out/classic-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" system-fixed-comparison-classic-dark "$out/classic-en.png" -AppleLanguages '(en)' -AppleLocale en_US
+    "$preview" system-ready-minimal-light "$out/minimal-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" system-fixed-comparison-dark "$out/routing-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" system-fixed-comparison-light "$out/routing-en.png" -AppleLanguages '(en)' -AppleLocale en_US
+    "$preview" system-welcome-light "$out/welcome-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" system-ready-light "$out/ready-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" system-welcome-dark "$out/welcome-en.png" -AppleLanguages '(en)' -AppleLocale en_US
+    "$preview" system-ready-dark "$out/ready-en.png" -AppleLanguages '(en)' -AppleLocale en_US
+    exit 0
+  fi
+  if [[ "$1" == --settings ]]; then
+    "$preview" settings-light "$out/settings-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" settings-dark "$out/settings-en.png" -AppleLanguages '(en)' -AppleLocale en_US
+    "$preview" settings-ignored "$out/settings-ignored.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    printf '%s\n' "$out/settings-zh.png" "$out/settings-en.png" "$out/settings-ignored.png"
+    exit 0
+  fi
   if [[ "$1" == --issue-review ]]; then
     "$preview" verify-issue-layout - -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" verify-issue-layout - -AppleLanguages '(en)' -AppleLocale en_US
     "$preview" verify-native-hover -
+    "$preview" verify-capsule -
     "$preview" issue-panel-light "$scratch/issue-panel-light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" issue-detail-light "$scratch/issue-detail-light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" issue-panel-dark "$scratch/issue-panel-dark.png" -AppleLanguages '(en)' -AppleLocale en_US
@@ -201,7 +287,7 @@ EXTRACT
   if [[ "$1" == --review-capture ]]; then
     capture="$2"
     mkdir -p "$capture"
-    for state in normal activity query empty scene-create scene-plan; do
+    for state in normal activity scene-create scene-plan; do
       for theme in light dark; do
         "$preview" "review-$state-$theme" "$capture/$state-en-$theme.png" -AppleLanguages '(en)' -AppleLocale en_US
         "$preview" "review-$state-$theme" "$capture/$state-zh-$theme.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
@@ -222,14 +308,6 @@ EXTRACT
     printf '%s\n' "$board"
     exit 0
   fi
-  if [[ "$1" == --search ]]; then
-    "$preview" search-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-    "$preview" search-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
-    board="$out/AppMixer-$version-查找离屏预览.png"
-    "$preview" compose-search "$board" "$scratch/light.png" "$scratch/dark.png"
-    printf '%s\n' "$board"
-    exit 0
-  fi
   if [[ "$1" == --activity ]]; then
     "$preview" activity-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" activity-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
@@ -246,7 +324,7 @@ EXTRACT
   exit 0
 fi
 if (( $# != 0 )); then
-  printf 'Usage: %s [--production|--scenes|--search|--activity|--ui-review <baseline-commit>|--system-output-review <baseline-commit>|--issue-review]\n' "$0" >&2
+  printf 'Usage: %s [--production|--scenes|--activity|--ui-review <baseline-commit>|--system-output-review <baseline-commit>|--issue-review]\n' "$0" >&2
   exit 2
 fi
 
@@ -400,7 +478,7 @@ PY
 
 xcrun xcstringstool compile "$scratch/Localizable.xcstrings" --output-directory "$host/Resources"
 xcrun swiftc -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/PriorPanel.swift" "$scratch/LeadingPinPanel.swift" \
-  Sources/Localization.swift Tools/DesignPreview/DesignPreview.swift -o "$host/MacOS/DesignPreview"
+  Sources/Localization.swift Sources/OutputProfile.swift Tools/DesignPreview/DesignPreview.swift -o "$host/MacOS/DesignPreview"
 
 preview="$host/MacOS/DesignPreview"
 "$preview" prior-light "$scratch/prior-light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN

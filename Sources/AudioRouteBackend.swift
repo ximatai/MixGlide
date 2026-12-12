@@ -1,0 +1,57 @@
+import CoreAudio
+
+/// Synchronous on the control actor. Never used by the realtime callback.
+protocol AudioRouteBackend: Sendable {
+    func devices() throws -> [OutputDevice]
+    func defaultOutput() -> AudioObjectID
+    func apps(cache: inout [AudioObjectID: CachedProcessOwner], liveObjects: inout Set<AudioObjectID>) throws -> [AudioApp]
+    func fingerprint(_ output: OutputDevice) throws -> [UInt64]
+    func openApplicationTap(processes: [AudioObjectID]) throws -> any ApplicationAudioSession
+}
+
+struct CoreAudioRouteBackend: AudioRouteBackend {
+    func devices() throws -> [OutputDevice] { try HAL.devices() }
+    func defaultOutput() -> AudioObjectID { HAL.defaultOutput() }
+    func apps(cache: inout [AudioObjectID: CachedProcessOwner], liveObjects: inout Set<AudioObjectID>) throws -> [AudioApp] {
+        try HAL.apps(cache: &cache, liveObjects: &liveObjects)
+    }
+
+    func openApplicationTap(processes: [AudioObjectID]) throws -> any ApplicationAudioSession {
+        try TapSession(processes: processes)
+    }
+
+    func fingerprint(_ output:OutputDevice) throws->[UInt64] {
+        guard try HAL.string(output.id, kAudioDevicePropertyDeviceUID) == output.uid,
+              try HAL.value(output.id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) == 1 else {
+            throw HALFailure(operation:L10n.text("Output identity changed before audio start"),code:-32)
+        }
+        let streams = try HAL.ids(output.id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput)
+        let layout = try HAL.outputLayout(output.id, streams: streams)
+        guard layout.profile.allowsRouting, layout.profile == output.profile else {
+            throw HALFailure(operation: layout.profile.reason ?? L10n.text("Invalid stream configuration"), code: -30)
+        }
+        return layout.fingerprint
+    }
+}
+
+/// Application sessions stay on AudioController. Monitoring and software master
+/// taps have different lifecycles and are deliberately outside this interface.
+protocol ApplicationAudioSession: AnyObject {
+    var processes: [AudioObjectID] { get }
+    var sourceMuteRequested: Bool { get }
+    var outputID: AudioObjectID { get }
+    var outputUID: String? { get }
+    var renderedFrames: UInt64 { get }
+    var cleanupError: HALFailure? { get }
+    func updateProcesses(_ ids: [AudioObjectID]) throws
+    func requestSourceMute() throws
+    func start(output: OutputDevice) throws
+    func setGain(_ gain: Float)
+    func hold() throws
+    func silenceOutput()
+    func close() -> Bool
+    func setMetering(_ enabled: Bool)
+    func takeInputPeak() -> Float?
+}
+
+extension TapSession: ApplicationAudioSession {}

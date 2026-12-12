@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Combine
 
 struct AudioApp: Identifiable {
     let id: String
@@ -9,13 +10,6 @@ struct AudioApp: Identifiable {
     var processes: [UInt32] { active ? [1] : [] }
     var sourceDevices: Set<UInt32> = []
     var controllable = true
-}
-
-struct OutputDevice: Identifiable {
-    let id: UInt32
-    let uid: String
-    let name: String
-    var hasPhysicalInput = false
 }
 
 struct Preference {
@@ -28,16 +22,47 @@ struct Preference {
 
 // This target has no audio controller, UserDefaults, clipboard, or app picker.
 @MainActor final class MixerModel: ObservableObject {
-    let apps: [AudioApp]
+    var apps: [AudioApp]
     let devices: [OutputDevice]
     #if PRODUCTION_PANEL
-    let activeRouteIDs: Set<String> = ["safari"]
+    let activeRouteIDs: Set<String> = ["safari", "music"]
     #else
     let activeRouteIDs: Set<String> = ["safari", "quicktime"]
     #endif
     let globalError: String? = nil
     let defaultID: UInt32 = 1
-    let enabled = false
+    var enabled = false
+    #if PRODUCTION_PANEL
+    @Published var appearance = MixerAppearance()
+    var showIntroduction = false
+    func dismissIntroduction() {}
+    func rowState(for app: AudioApp, issue: MixerRowIssue?) -> MixerRowState {
+        let pref = preference(app)
+        return .resolve(issue: issue, customized: pref.customized, enabled: enabled, current: true,
+                        blocked: false, rendering: activeRouteIDs.contains(app.id), muted: pref.muted,
+                        online: app.active,
+                        zeroVolume: pref.volume == 0, safetyEvidence: routeNotice(for: app)?.safetyEvidence)
+    }
+    var previewMemoryIDs: Set<String> = []
+    func remembersVolume(for app: AudioApp) -> Bool { previewMemoryIDs.contains(app.id) }
+    func rememberedVolume(for app: AudioApp, on device: OutputDevice) -> Double? { nil }
+    func recallOption(for app: AudioApp) -> (device: OutputDevice, volume: Double)? { nil }
+    func selectOutput(_ device: OutputDevice?, for app: AudioApp) {}
+    func recall(_ device: OutputDevice, volume: Double, for app: AudioApp) {}
+    func toggleMemory(for app: AudioApp) {}
+    #endif
+    #if PRODUCTION_PANEL
+    var softwareVolumes: [String: SoftwareVolumePreference] = [:]
+    var softwareOutput: SoftwareOutputState?
+    func enableSoftwareOutput(uid: String) {}
+    func disableSoftwareOutput(token: SystemOutputToken) {}
+    func changeSoftwareOutput(_ change: SystemOutputChange, token: SystemOutputToken) {}
+    #endif
+    @Published private(set) var liveMetersEnabled = false
+    var showMeterPermissionGuidance = false
+    let meterPeaks = CurrentValueSubject<[String: Float], Never>([:])
+    func setMeterPanelVisible(_ visible: Bool) {}
+    func toggleLiveMeters() { liveMetersEnabled.toggle() }
     @Published var needsConsent = false
     #if PRODUCTION_PANEL
     @Published private var pinnedAppIDs: Set<String> = ["quicktime", "archive"]
@@ -45,10 +70,10 @@ struct Preference {
     @Published private var pinnedAppIDs: Set<String> = ["archive"]
     #endif
 
-    init(previewOutputName: String? = nil) {
+    init(previewOutputName: String? = nil, reference: Bool = false, longDevice: Bool = false) {
         #if PRODUCTION_PANEL
         let chinese = Bundle.main.preferredLocalizations.first == "zh-Hans"
-        let music = chinese ? "音乐" : "Music"
+        let music = longDevice ? "无线麦" : (chinese ? "音乐" : "Music")
         let archive = chinese ? "媒体归档工作台与很长的应用名" : "Archive Workspace with a Very Long Name"
         let speakers = chinese ? "Mac mini 扬声器" : "Mac mini Speakers"
         #else
@@ -56,18 +81,32 @@ struct Preference {
         let archive = L10n.text("Preview Long Application Name")
         let speakers = L10n.text("Preview Built-in Speakers")
         #endif
-        apps = [
+        let fixtures = [
             AudioApp(id: "safari", name: "Safari", url: URL(fileURLWithPath: "/Applications/Safari.app")),
             AudioApp(id: "music", name: music, url: URL(fileURLWithPath: "/System/Applications/Music.app")),
             AudioApp(id: "quicktime", name: "QuickTime Player", url: URL(fileURLWithPath: "/System/Applications/QuickTime Player.app")),
             AudioApp(id: "archive", name: archive, active: false)
         ]
-        devices = [OutputDevice(id: 1, uid: "speaker", name: previewOutputName ?? speakers)]
+        #if PRODUCTION_PANEL
+        if reference {
+            apps = [fixtures[0], fixtures[1],
+                    AudioApp(id: "chat", name: chinese ? "微信" : "WeChat", url: URL(fileURLWithPath: "/Applications/WeChat.app")),
+                    AudioApp(id: "player", name: "QuickTime", url: fixtures[2].url)]
+            pinnedAppIDs = ["safari"]
+        } else { apps = [fixtures[2], fixtures[3], fixtures[0], fixtures[1]] }
+        #else
+        apps = fixtures
+        #endif
+        devices = [OutputDevice(id: 1, uid: previewOutputName == nil ? "speaker" : "preview-display",
+                                name: previewOutputName ?? speakers)]
+                  + (previewOutputName == "DELL U2520DR" ? [OutputDevice(id: 2, uid: "speaker", name: longDevice ? "MiRemoteV 2ch" : speakers)] : [])
     }
 
     #if PRODUCTION_PANEL
     var processOutputActivity: ProcessOutputActivity?
     var showRouteIssues = true
+    var previewHoveredID: String?
+    var showOutputComparison = false
     var testRowIssue: RouteNotice?
     let outputInventoryKnown = true
 
@@ -113,6 +152,20 @@ struct Preference {
     #endif
 
     func preference(_ app: AudioApp) -> Preference {
+        #if PRODUCTION_PANEL
+        if showOutputComparison && apps.first?.id == "safari" {
+            switch app.id {
+            case "safari": return Preference(volume: 65)
+            case "music": return Preference(volume: 38, outputUID: "speaker")
+            case "chat": return Preference(volume: 0, muted: true)
+            default: return Preference(volume: 82)
+            }
+        }
+        if showOutputComparison {
+            if app.id == "safari" { return Preference(volume: 0) }
+            if app.id == "music" { return Preference(volume: 35, outputUID: "speaker") }
+        }
+        #endif
         switch app.id {
         case "safari": return Preference(volume: 62)
         case "music":
@@ -124,7 +177,7 @@ struct Preference {
             return Preference(volume: 35, muted: true)
         case "archive": return Preference(volume: 48)
         #if PRODUCTION_PANEL
-        case "quicktime": return Preference(outputUID: "speaker")
+        case "quicktime": return showRouteIssues ? Preference(outputUID: "speaker") : Preference()
         #endif
         default: return Preference()
         }
@@ -137,6 +190,9 @@ struct Preference {
     #if PRODUCTION_PANEL
     let canUndoAudioChange = false
     let isSceneUndoPending = false
+    let ignoredApps = ["com.example.Player": "Music Player", "org.example.Stream": "Stream"]
+    func restoreIgnoredApp(_ id: String) {}
+    func ignore(_ app: AudioApp) {}
     let sceneChangePending = false
     let canRetryCurrentRowIssue = false
 
@@ -176,20 +232,17 @@ struct Preference {
     func deleteVolumeScene(_ id: UUID) {}
     func applyVolumeScene(_ preview: VolumeScenePreview) async -> VolumeSceneApplyResult { .unavailable }
 
-    var orderedPinnedApps: [AudioApp] { apps.filter { pinnedAppIDs.contains($0.id) } }
-
-    func canMovePinnedApp(_ id: AudioApp.ID, by offset: Int) -> Bool {
-        let pins = orderedPinnedApps
-        guard let index = pins.firstIndex(where: { $0.id == id }) else { return false }
-        return pins.indices.contains(index + offset)
+    var edits: [Double] = []
+    var editedIDs: [String] = []
+    var ended = 0
+    var mutes: [String] = []
+    func beginVolumeGesture(for app: AudioApp) -> UUID? { UUID() }
+    func endVolumeGesture(_ gesture: UUID) { ended += 1 }
+    func setVolume(for app: AudioApp, to value: Double, gesture: UUID? = nil) {
+        editedIDs.append(app.id)
+        edits.append(value)
     }
-
-    func movePinnedApp(_ id: AudioApp.ID, by offset: Int) {}
-
-    func beginVolumeGesture(for app: AudioApp) -> UUID? { nil }
-    func endVolumeGesture(_ gesture: UUID) {}
-    func setVolume(for app: AudioApp, to value: Double, gesture: UUID? = nil) {}
-    func toggleMute(for app: AudioApp) {}
+    func toggleMute(for app: AudioApp) { mutes.append(app.id) }
     func undoAudioChange(onSceneRejected: @escaping @MainActor () -> Void = {}) {}
     #endif
     func togglePinned(_ app: AudioApp) {
@@ -199,8 +252,9 @@ struct Preference {
     }
     func toggleEnabled() {}
     func deferConsent() {}
-    func chooseApplicationToPin() {}
     func retry() {}
+    func retryAll() {}
+    func retry(appID: String) {}
     func copyDiagnostics() {}
 }
 
@@ -296,11 +350,311 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
 }
 
 @main @MainActor struct DesignPreview {
+    #if PRODUCTION_PANEL
+    // Each target gets a fresh host and exactly one click, without a mouseMoved
+    // event or a warm-up click. Cancel native tracking before any item can run.
+    private static func verifyFirstMenuClick(_ target: String) throws {
+        let model = MixerModel()
+        model.enabled = true
+        model.showRouteIssues = false
+        if target == "classic" { model.appearance.layout = .classic }
+        let reading = SystemOutputReading(device: SystemOutputDevice(objectID: 1, uid: "speaker"),
+                                          name: "Speakers", volume: 0.42, muted: false)
+        let output = SystemOutputModel(backend: PreviewSystemOutputBackend(reading: reading, options: [
+            SystemOutputOption(uid: "speaker", name: "Speakers"), SystemOutputOption(uid: "other", name: "Other")
+        ]))
+        output.start()
+        defer { output.stop() }
+        let panel = MixerPanel(previewModel: model, width: model.appearance.layout.panelWidth,
+                               draft: nil, previewSystemOutput: output)
+        let host = NSHostingView(rootView: panel)
+        let size = host.fittingSize
+        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6000, y: -6000), size: size),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let point: CGPoint
+        switch target {
+        case "row", "classic": point = CGPoint(x: target == "classic" ? 253 : size.width - 94, y: model.appearance.layout.verticalInset + 1.5 * model.appearance.layout.rowHeight)
+        case "output": point = CGPoint(x: 86, y: size.height - 26)
+        default: point = CGPoint(x: size.width - 30, y: size.height - 26)
+        }
+        @MainActor final class Tracker: NSObject {
+            var opened = false
+            @objc func started(_ note: Notification) {
+                guard let menu = note.object as? NSMenu else { return }
+                opened = true
+                DispatchQueue.main.async { menu.cancelTracking() }
+            }
+        }
+        let tracker = Tracker()
+        NotificationCenter.default.addObserver(tracker, selector: #selector(Tracker.started(_:)),
+                                               name: NSMenu.didBeginTrackingNotification, object: nil)
+        defer { NotificationCenter.default.removeObserver(tracker) }
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        let down = event(.leftMouseDown)
+        let hit = host.hitTest(host.superview?.convert(point, from: nil) ?? point)
+        let accepts = hit?.acceptsFirstMouse(for: down) == true
+        print("First click", target, point, "key", window.isKeyWindow, "accepts", accepts)
+        NSApp.postEvent(event(.leftMouseUp), atStart: true)
+        window.sendEvent(down)
+        // A row's drag recognizer defers the click until mouse-up. Unlike
+        // NSApp.run(), this isolated harness has no outer event pump.
+        if let up = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
+            window.sendEvent(up)
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+        guard accepts, tracker.opened, model.edits.isEmpty, model.mutes.isEmpty else {
+            print("FAIL: first click", target)
+            exit(1)
+        }
+        print("PASS: first click opened", target)
+    }
+
+    private static func verifyRowInput(classic: Bool, meters: Bool) throws {
+        let model = MixerModel()
+        if meters {
+            model.toggleLiveMeters()
+            model.meterPeaks.send(["safari": 0.5])
+        }
+        if classic { model.appearance.layout = .classic }
+        model.enabled = true
+        model.showRouteIssues = false
+        let root = MixerPanel(previewModel: model, width: model.appearance.layout.panelWidth, draft: nil,
+                              previewSystemOutput: SystemOutputModel(backend: PreviewSystemOutputBackend(reading: nil, options: [])))
+        let host = NSHostingView(rootView: root)
+        let size = host.fittingSize
+        final class InputWindow: NSWindow {
+            override var isKeyWindow: Bool { true }
+            override var canBecomeKey: Bool { false }
+        }
+        let window = InputWindow(contentRect: CGRect(origin: CGPoint(x: -6000, y: -6000), size: size),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        host.frame = CGRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        window.displayIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+        let y = model.appearance.layout.verticalInset + model.appearance.layout.rowHeight * 1.5 // Third row from the top.
+        func send(_ type: NSEvent.EventType, _ x: CGFloat, dy: CGFloat = 0) throws {
+            guard let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: y + dy), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { throw NSError(domain: "Pointer", code: 1) }
+            window.sendEvent(event)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.025))
+        }
+        if classic {
+            try send(.leftMouseDown, 335)
+            try send(.leftMouseDragged, 290)
+            try send(.leftMouseUp, 290)
+            print("Classic drag: \(model.edits), completed gestures: \(model.ended)")
+            guard let value = model.edits.last, value < 62, value > 0, model.ended == 1 else {
+                throw NSError(domain: "ClassicDrag", code: 4)
+            }
+            print("PASS: classic slider receives pointer drag through its decorative overlay")
+            return
+        }
+        try send(.leftMouseDown, 270)
+        try send(.leftMouseUp, 270)
+        guard model.edits.isEmpty else { throw NSError(domain: "CapsuleClick", code: 3) }
+        try send(.leftMouseDown, 320)
+        try send(.leftMouseDragged, 300)
+        try send(.leftMouseDragged, 278)
+        try send(.leftMouseUp, 278)
+        print("Capsule drag: \(model.edits), completed gestures: \(model.ended)")
+        guard model.edits.last == 52, model.ended == 1 else { throw NSError(domain: "CapsuleDrag", code: 1) }
+        for x: CGFloat in [meters ? 24 : 100, 50, 346, 390] {
+            let before = model.ended
+            try send(.leftMouseDown, x)
+            try send(.leftMouseDragged, x - 10)
+            try send(.leftMouseUp, x - 10)
+            print("Drag from x=\(x), edits=\(model.edits), ended=\(model.ended), mutes=\(model.mutes)")
+            guard model.ended == before + 1, model.edits.last == 60, model.mutes.isEmpty else {
+                throw NSError(domain: "WholeRowDrag", code: Int(x))
+            }
+        }
+        let count = model.edits.count
+        try send(.leftMouseDown, 50)
+        try send(.leftMouseUp, 50)
+        guard model.mutes == ["safari"], model.edits.count == count else { throw NSError(domain: "CapsuleMute", code: 2) }
+        try send(.leftMouseDown, 320)
+        try send(.leftMouseDragged, 321, dy: 12)
+        try send(.leftMouseDragged, 360, dy: 18)
+        try send(.leftMouseUp, 360, dy: 18)
+        guard model.edits.count == count, Set(model.editedIDs) == ["safari"] else {
+            throw NSError(domain: "VerticalDrag", code: 5)
+        }
+        let nextRow = -model.appearance.layout.rowHeight
+        try send(.leftMouseDown, 320, dy: nextRow)
+        try send(.leftMouseDragged, 337, dy: nextRow)
+        try send(.leftMouseDragged, 369)
+        try send(.leftMouseUp, 369)
+        guard model.edits.count > count, model.editedIDs.dropFirst(count).allSatisfy({ $0 == "music" }),
+              model.ended == 6 else { throw NSError(domain: "RowTarget", code: 6) }
+        print("PASS: whole-row drag, icon click, vertical guard and stable target across rows")
+        func findWheel(_ view: NSView) -> CapsuleWheel.WheelView? {
+            if let wheel = view as? CapsuleWheel.WheelView { return wheel }
+            return view.subviews.lazy.compactMap(findWheel).first
+        }
+        guard let wheel = findWheel(host) else { throw NSError(domain: "MissingWheel", code: 1) }
+        func scroll(_ lines: Int32, _ dy: CGFloat = 0, momentum: Bool = false) throws -> Bool {
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                   wheel1: lines, wheel2: 0, wheel3: 0) else { throw NSError(domain: "Wheel", code: 1) }
+            if momentum { cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 1) }
+            guard let event = NSEvent(cgEvent: cg) else { throw NSError(domain: "Wheel", code: 2) }
+            let point = wheel.convert(CGPoint(x: 320, y: y + dy), from: nil)
+            return wheel.consume(event, at: point)
+        }
+        guard wheel.input?.blocked == false else { throw NSError(domain: "EditorOpenedAfterDrag", code: 1) }
+        let before = model.edits.count
+        let up = try scroll(1)
+        let down = try scroll(-1)
+        _ = try scroll(1, nextRow, momentum: true)
+        let gap = try scroll(1, nextRow / 2)
+        let other = try scroll(-1, nextRow)
+        wheel.finish()
+        print("Wheel", wheel.bounds, model.editedIDs.dropFirst(before), model.edits.dropFirst(before), model.ended)
+        guard up, down, !gap, other, Array(model.editedIDs.dropFirst(before)) == ["safari", "safari", "music"],
+              Array(model.edits.dropFirst(before)) == [64, 60, 33], model.ended == 8 else {
+            throw NSError(domain: "WheelTarget", code: 3)
+        }
+        try send(.leftMouseDown, 390)
+        try send(.leftMouseUp, 390)
+        guard wheel.input?.blocked == true else { throw NSError(domain: "MissingVolumeEditor", code: 1) }
+        _ = try scroll(-1)
+        guard model.edits.count == before + 3 else { throw NSError(domain: "WheelInEditor", code: 1) }
+        print("PASS: capsule wheel direction, grouping, momentum, gaps, row targeting and editor guard")
+        let many = MixerModel()
+        many.apps = (0..<10).map { AudioApp(id: "row-\($0)", name: "Row \($0)") }
+        many.enabled = true
+        many.showRouteIssues = false
+        func fitted(_ height: CGFloat) -> CGFloat {
+            var panel = MixerPanel(previewModel: many, width: many.appearance.layout.panelWidth, draft: nil,
+                                   previewSystemOutput: SystemOutputModel(backend: PreviewSystemOutputBackend(reading: nil, options: [])))
+            panel.screenHeight = height
+            return NSHostingView(rootView: panel).fittingSize.height
+        }
+        let tall = fitted(900), short = fitted(550)
+        guard tall == size.height + 6 * MixerAppearance.Layout.capsule.rowHeight, short < 550, short < tall else {
+            throw NSError(domain: "WheelPanelHeight", code: 4)
+        }
+        print("PASS: ten rows expand to", tall, "and fit a short display at", short)
+    }
+    #endif
+
     static func main() throws {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         let args = CommandLine.arguments
         #if PRODUCTION_PANEL
+        if args[1] == "verify-first-click" {
+            try verifyFirstMenuClick(args[2])
+            return
+        }
+        if args[1] == "verify-menus" {
+            let model = MixerModel(previewOutputName: "DELL U2520DR", reference: true)
+            model.enabled = true
+            model.showOutputComparison = true
+            model.showRouteIssues = false
+            let panel = MixerPanel(previewModel: model, width: model.appearance.layout.panelWidth, draft: nil,
+                                   previewSystemOutput: SystemOutputModel(backend: PreviewSystemOutputBackend(reading: nil, options: [])))
+            func titles(_ app: AudioApp?) -> [String] {
+                let menu = panel.previewMenu(for: app)
+                menu.update()
+                let result = menu.items.filter { !$0.isSeparatorItem }.map { $0.title }
+                print("Menu", app?.name ?? "AppMixer", result)
+                return result
+            }
+            let header = titles(nil)
+            let pinned = titles(model.apps[0])
+            let routed = titles(model.apps[1])
+            guard header.contains(L10n.text("Settings…")), !header.contains(L10n.text("Find App…")),
+                  !header.contains(L10n.text("Arrange Favorite Apps")),
+                  pinned.first == L10n.text("Unpin App"), routed.first == L10n.text("Pin App"),
+                  !pinned.contains(L10n.text("Restore App Defaults…")),
+                  routed.last == L10n.text("Restore App Defaults…"),
+                  routed.contains(L10n.text("Remember Volume by Device")),
+                  routed.contains(L10n.text("Reset Volume")) else {
+                print("FAIL: menu hierarchy"); exit(1)
+            }
+            model.togglePinned(model.apps[1])
+            model.previewMemoryIDs.insert(model.apps[0].id)
+            let withOrder = titles(nil)
+            let withMemory = titles(model.apps[0])
+            guard withOrder == header, !header.contains(L10n.text("Add Favorite App…")),
+                  withMemory.last == L10n.text("Restore App Defaults…") else {
+                print("FAIL: stable header and memory actions"); exit(1)
+            }
+            print("PASS: native header, pinned, routed and memory menus")
+            return
+        }
+        if args[1] == "verify-hover-pairs" {
+            for layout in ["classic", "capsule"] {
+                let base = args[2] + "/reference-" + layout
+                func bitmap(_ suffix: String) throws -> NSBitmapImageRep {
+                    let data = try Data(contentsOf: URL(fileURLWithPath: base + suffix + ".png"))
+                    guard let image = NSBitmapImageRep(data: data) else { throw NSError(domain: "PreviewPNG", code: 1) }
+                    return image
+                }
+                let idle = try bitmap("")
+                for (suffix, row) in [("-hover", 3), ("-devicehover", 1), ("-pinhover", 0)] {
+                    let active = try bitmap(suffix)
+                    let height = Int(layout == "classic" ? MixerAppearance.Layout.classic.rowHeight : MixerAppearance.Layout.capsule.rowHeight)
+                    let start = idle.pixelsHigh - 2 * ((layout == "classic" ? 14 : 10) + (4 - row) * height)
+                    guard active.pixelsWide == idle.pixelsWide, active.pixelsHigh == idle.pixelsHigh,
+                          active.bytesPerRow == idle.bytesPerRow, let a = idle.bitmapData, let b = active.bitmapData else {
+                        throw NSError(domain: "HoverSize", code: row)
+                    }
+                    var changed = 0
+                    for y in 0..<idle.pixelsHigh {
+                        let offset = y * idle.bytesPerRow
+                        if memcmp(a + offset, b + offset, idle.pixelsWide * idle.bitsPerPixel / 8) != 0 {
+                            guard (start..<(start + height * 2)).contains(y) else {
+                                print("Unexpected difference in \(layout)\(suffix) at y=\(y)")
+                                exit(1)
+                            }
+                            changed += 1
+                        }
+                    }
+                    guard changed > 0 else { throw NSError(domain: "MissingHover", code: row) }
+                    print("PASS: \(layout)\(suffix) only changes row \(row + 1)")
+                }
+            }
+            return
+        }
+        if args[1] == "verify-capsule" {
+            do {
+                for classic in [false, true] {
+                    try verifyRowInput(classic: classic, meters: args[2] == "meters")
+                }
+            }
+            catch { print("FAIL: \(error)"); exit(1) }
+            return
+        }
+        if args[1].hasPrefix("settings-") {
+            let dark = args[1] == "settings-dark"
+            let options = StartupOptions(canManageLogin: { dark },
+                readLogin: { dark ? .approvalRequired : .off },
+                changeLogin: { _ in fatalError("Preview must not change login items") },
+                registerShortcut: { .conflict }, unregisterShortcut: {}, saveShortcut: { _ in })
+            options.refreshLogin()
+            options.restoreShortcut(enabled: dark)
+            let settings = MixerSettingsView(model: MixerModel(), options: options, copyDiagnostics: { false })
+            try render((args[1] == "settings-ignored" ? settings.previewIgnoredApps() : settings)
+                .preferredColorScheme(dark ? .dark : .light), to: args[2], appearance: dark ? .darkAqua : .aqua)
+            return
+        }
         if args[1] == "verify-native-hover" {
             try SystemOutputView.verifyPreviewHover()
             return
@@ -352,7 +706,18 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
 
         let dark = args[1].hasSuffix("-dark")
         let fixedSystemOutput = args[1].hasPrefix("system-fixed")
-        let model = MixerModel(previewOutputName: fixedSystemOutput ? "External Display Audio — Recording Workstation" : nil)
+        let comparison = args[1].hasPrefix("system-fixed-comparison")
+        let displayName = comparison ? "DELL U2520DR" : (dark ? "External Display Audio — Recording Workstation" : "外接显示器音频")
+        let model = MixerModel(previewOutputName: fixedSystemOutput ? displayName : nil, reference: args[1].contains("reference"), longDevice: args[1].contains("-longdevice-"))
+        if args[1].contains("-meters-") {
+            model.toggleLiveMeters()
+            model.meterPeaks.send(["safari": 0.50, "music": 0.025, "chat": 0.15, "player": 0.003])
+        }
+        if args[1].hasPrefix("activity") {
+            model.toggleLiveMeters()
+            if args[1].hasSuffix("-dark") { model.showMeterPermissionGuidance = true }
+            else { model.meterPeaks.send(["safari": 0.32, "music": 0.05]) }
+        }
         #if PRODUCTION_PANEL
         if args[1].hasPrefix("review-scene-create") {
             let content = VolumeScenesView(previewModel: model, name: model.fixtureSceneName, appIDs: ["safari", "music"])
@@ -373,24 +738,39 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         #endif
         let systemOutputCase = args[1].hasPrefix("system-")
         let reviewing = args[1].hasPrefix("review-") || systemOutputCase
-        let width: CGFloat = dark || reviewing ? 520 : 680
+        let width: CGFloat = dark || reviewing ? (args[1].contains("classic") ? 520 : 440) : 680
         #if PRODUCTION_PANEL
         let showingActivity = args[1].hasPrefix("activity-") || args[1].hasPrefix("review-activity")
+        if args[1].contains("-hover-") { model.previewHoveredID = "player" }
+        if args[1].contains("-pinhover-") { model.previewHoveredID = "safari" }
+        if args[1].contains("-devicehover-") { model.previewHoveredID = "music" }
+        if args[1].contains("classic") { model.appearance.layout = .classic }
+        if args[1].contains("minimal") { model.appearance.showPercent = false }
         if reviewing { model.showRouteIssues = showingActivity }
+        if args[1].hasPrefix("system-welcome") { model.showIntroduction = true }
+        if args[1].hasPrefix("system-ready") || args[1].hasPrefix("system-fixed-comparison") {
+            model.enabled = true
+            model.showOutputComparison = args[1].hasPrefix("system-fixed-comparison")
+        }
         if showingActivity {
             model.processOutputActivity = ProcessOutputActivity(apps: model.apps, observedAt: .now)
         }
-        let search: String? = if args[1].hasPrefix("review-query") {
-            "Safari"
-        } else if args[1].hasPrefix("review-empty") {
-            "no-match"
-        } else if args[1].hasPrefix("search-") {
-            dark ? "no-match" : "Safari"
-        } else { nil }
-        let draft = dark && !reviewing && search == nil && !showingActivity ? MixerVolumeDraft(appID: "safari", openingFocus: nil, text: "37") : nil
+        let draft = dark && !reviewing && !showingActivity ? MixerVolumeDraft(appID: "safari", openingFocus: nil, text: "37") : nil
         let builtIn = SystemOutputOption(uid: "preview-speaker", name: dark ? "Mac mini Speakers" : "Mac mini 扬声器")
-        let display = SystemOutputOption(uid: "preview-display", name: dark ? "External Display Audio — Recording Workstation" : "外接显示器音频")
+        let display = SystemOutputOption(uid: "preview-display", name: displayName)
         let selected = fixedSystemOutput ? display : builtIn
+        if args[1].contains("-volume-") {
+            var state = SoftwareOutputState(uid: selected.uid)
+            state.volume = 0.42
+            state.phase = .active
+            if args[1].contains("-checking-") { state.phase = .checking }
+            if args[1].contains("-error-") { state.phase = .unavailable("No signal") }
+            if args[1].contains("-resume-") {
+                model.softwareVolumes[selected.uid] = SoftwareVolumePreference(state)
+            } else if !args[1].contains("-offer-") {
+                model.softwareOutput = state
+            }
+        }
         let systemReading: SystemOutputReading? = if systemOutputCase {
             SystemOutputReading(device: SystemOutputDevice(objectID: 1, uid: selected.uid),
                                 name: selected.name, volume: fixedSystemOutput ? nil : 0.42,
@@ -401,7 +781,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             reading: systemReading, options: systemOutputCase ? [builtIn, display] : []
         ))
         outputModel.start()
-        let panel = MixerPanel(previewModel: model, width: width, draft: draft, search: search,
+        let panel = MixerPanel(previewModel: model, width: width, draft: draft,
                                previewSystemOutput: outputModel)
             .overlay(alignment: .topLeading) {
                 if showMenu {
@@ -461,6 +841,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
     private static func issueFixture(warning: RouteNotice?, volume: Double) -> some View {
         let model = MixerModel()
         model.showRouteIssues = false
+        model.enabled = warning != nil
         model.testRowIssue = warning
         let output = model.devices[0].name
         let fixture = SystemOutputReading(device: SystemOutputDevice(objectID: 1, uid: "preview-speaker"),
@@ -469,7 +850,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             reading: fixture, options: [SystemOutputOption(uid: fixture.device.uid, name: output)]
         ))
         systemOutput.start()
-        return MixerPanel(previewModel: model, width: 520, draft: nil, search: nil, previewSystemOutput: systemOutput)
+        return MixerPanel(previewModel: model, width: model.appearance.layout.panelWidth, draft: nil, previewSystemOutput: systemOutput)
     }
     #endif
 
@@ -520,8 +901,6 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         let cases = [
             ("普通列表与固定项", "normal-en-light"),
             ("异常与流活动", "activity-zh-dark"),
-            ("查找结果", "query-en-dark"),
-            ("查找无匹配", "empty-zh-light"),
             ("新建音量场景", "scene-create-zh-light"),
             ("确认场景变化", "scene-plan-en-dark")
         ]
@@ -553,9 +932,8 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
 
     private static func board(_ images: [NSImage], mode: String) -> some View {
         let scenes = mode == "compose-scenes"
-        let search = mode == "compose-search"
         let activity = mode == "compose-activity"
-        let title = scenes ? "音量场景" : search ? "查找 App" : activity ? "音频流活跃" : "Compact"
+        let title = scenes ? "音量场景" : activity ? "音频流活跃" : "Compact"
         return VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 7) {
                 Text("AppMixer · \(title)")
@@ -569,9 +947,6 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             if scenes {
                 card("\(previewVersion) · 场景预览", detail: "简体中文 · 浅色", image: images[0], headline: true)
                 card("\(previewVersion) · 场景预览", detail: "English · 深色", image: images[1], headline: true)
-            } else if search {
-                card("\(previewVersion) · 匹配结果", detail: "简体中文 · 浅色", image: images[0], headline: true)
-                card("\(previewVersion) · 无匹配", detail: "English · 深色", image: images[1], headline: true)
             } else if activity {
                 card("\(previewVersion) · 行内音频流活动", detail: "简体中文 · 浅色", image: images[0], headline: true)
                 card("\(previewVersion) · 行内音频流活动", detail: "English · 深色", image: images[1], headline: true)
@@ -630,6 +1005,14 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         let size = CGSize(width: ceil(fitted.width), height: ceil(fitted.height))
         hosting.frame = CGRect(origin: .zero, size: size)
         hosting.layoutSubtreeIfNeeded()
+        // Render layer-backed controls at the same resolution as the bitmap.
+        func scaleLayers(_ layer: CALayer?) {
+            guard let layer else { return }
+            layer.contentsScale = 2
+            layer.sublayers?.forEach(scaleLayers)
+            layer.setNeedsDisplay()
+        }
+        scaleLayers(hosting.layer)
         let bitmap = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,

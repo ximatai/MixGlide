@@ -64,7 +64,7 @@ import Synchronization
         let unsupported: Set<UInt32> = [kAudioDeviceTransportTypeUnknown, kAudioDeviceTransportTypeVirtual,
                                         kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeAirPlay]
         let native = transport.map { !unsupported.contains($0) } == true
-            && streams?.isEmpty == false && !uid.hasPrefix("local.appmixer.")
+            && streams?.isEmpty == false && AudioManagementPolicy.supportsVolumeControl(uid) && !uid.hasPrefix("local.appmixer.")
         let volume: Float32? = native ? try? readSettable(object, kAudioDevicePropertyVolumeScalar, Float32(0)) : nil
         let mute: UInt32? = native ? try? readSettable(object, kAudioDevicePropertyMute, UInt32(0)) : nil
         guard HAL.defaultOutput() == object else { return nil }

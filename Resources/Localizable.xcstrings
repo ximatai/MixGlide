@@ -1,6 +1,856 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Forget saved volumes for %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget saved volumes for %@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除「%@」的设备音量记忆？"
+          }
+        }
+      }
+    },
+    "Restore defaults for %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore defaults for %@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复「%@」的默认设置？"
+          }
+        }
+      }
+    },
+    "Forget Volumes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget Volumes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除记忆"
+          }
+        }
+      }
+    },
+    "Restore App Defaults…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore App Defaults…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复应用默认设置…"
+          }
+        }
+      }
+    },
+    "Device memory will turn off. Current volume and output will stay the same.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device memory will turn off. Current volume and output will stay the same."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将关闭设备音量记忆，当前音量和输出设备保持不变。"
+          }
+        }
+      }
+    },
+    "This app will follow the system output, unmute at 100%, and forget its saved device volumes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app will follow the system output, unmute at 100%, and forget its saved device volumes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此应用将跟随系统输出，取消静音并恢复到 100% 音量，同时清除已记住的设备音量。"
+          }
+        }
+      }
+    },
+    "Appearance": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appearance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外观"
+          }
+        }
+      }
+    },
+    "Capsule": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "胶囊"
+          }
+        }
+      }
+    },
+    "Changes were not applied. Original audio may still play at full volume.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes were not applied. Original audio may still play at full volume."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "调节未生效，原声可能仍以原始音量播放。"
+          }
+        }
+      }
+    },
+    "Choose Another Output": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Another Output"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择其他输出"
+          }
+        }
+      }
+    },
+    "Classic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Classic"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "经典"
+          }
+        }
+      }
+    },
+    "Color Scheme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Color Scheme"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配色"
+          }
+        }
+      }
+    },
+    "Dark": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dark"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "深色"
+          }
+        }
+      }
+    },
+    "Light": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Light"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浅色"
+          }
+        }
+      }
+    },
+    "Live Levels": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Levels"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时电平"
+          }
+        }
+      }
+    },
+    "Panel Layout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Panel Layout"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "面板布局"
+          }
+        }
+      }
+    },
+    "Processing paused. Original audio was requested to mute, but silence is not confirmed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processing paused. Original audio was requested to mute, but silence is not confirmed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "处理已暂停。已请求将原声静音，实际静音状态尚未确认。"
+          }
+        }
+      }
+    },
+    "Show Percentages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Percentages"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示百分比"
+          }
+        }
+      }
+    },
+    "Technical Details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Technical Details"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "技术详情"
+          }
+        }
+      }
+    },
+    "System": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随系统"
+          }
+        }
+      }
+    },
+    "Processing paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "处理已暂停"
+          }
+        }
+      }
+    },
+    "Zero volume": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zero volume"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音量为零"
+          }
+        }
+      }
+    },
+    "Retry This App": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry This App"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试此应用"
+          }
+        }
+      }
+    },
+    "Startup and Shortcuts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Startup and Shortcuts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动与快捷键"
+          }
+        }
+      }
+    },
+    "The panel shortcut is already registered by another app.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The panel shortcut is already registered by another app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他应用已注册这个面板快捷键。"
+          }
+        }
+      }
+    },
+    "Could not register the panel shortcut.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not register the panel shortcut."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法注册面板快捷键。"
+          }
+        }
+      }
+    },
+    "Move AppMixer to Applications to manage launch at login.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move AppMixer to Applications to manage launch at login."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将 AppMixer 移到「应用程序」后，可设置登录时启动。"
+          }
+        }
+      }
+    },
+    "Launch at login needs approval in System Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Launch at login needs approval in System Settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录时启动需要在系统设置中批准。"
+          }
+        }
+      }
+    },
+    "The login item is unavailable for this copy of AppMixer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The login item is unavailable for this copy of AppMixer."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前这份 AppMixer 无法使用登录项。"
+          }
+        }
+      }
+    },
+    "Could not change launch at login.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not change launch at login."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更改登录时启动设置。"
+          }
+        }
+      }
+    },
+    "Open Login Items Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Login Items Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开登录项设置"
+          }
+        }
+      }
+    },
+    "Quit AppMixer?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit AppMixer?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出 AppMixer？"
+          }
+        }
+      }
+    },
+    "The output device rejected the volume change.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The output device rejected the volume change."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输出设备拒绝了音量更改。"
+          }
+        }
+      }
+    },
+    "The device reported a different volume from the one requested.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device reported a different volume from the one requested."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备返回的音量与设定值不一致。"
+          }
+        }
+      }
+    },
+    "The output device rejected the mute change.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The output device rejected the mute change."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输出设备拒绝了静音更改。"
+          }
+        }
+      }
+    },
+    "Could not verify the software volume capture scope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not verify the software volume capture scope"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认软件音量的捕获范围"
+          }
+        }
+      }
+    },
+    "Software volume is unavailable for this output.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Software volume is unavailable for this output."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个输出设备暂不支持软件音量。"
+          }
+        }
+      }
+    },
+    "Could not start software volume. Check System Audio Recording permission and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not start software volume. Check System Audio Recording permission and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法开启软件音量。请检查系统音频录制权限后重试。"
+          }
+        }
+      }
+    },
+    "Software volume stopped. The original output level may resume.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Software volume stopped. The original output level may resume."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "软件音量已停止，设备可能恢复原来的音量。"
+          }
+        }
+      }
+    },
+    "No audio signal to verify. Play audio through this output and check System Audio Recording permission.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No audio signal to verify. Play audio through this output and check System Audio Recording permission."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂未收到可验证的音频。请通过此设备播放，并检查系统音频录制权限。"
+          }
+        }
+      }
+    },
+    "Software volume could not release the output. Quit AppMixer to restore normal playback.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Software volume could not release the output. Quit AppMixer to restore normal playback."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "软件音量未能释放输出。请退出 AppMixer 以恢复正常播放。"
+          }
+        }
+      }
+    },
+    "Turn off software volume?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off software volume?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭软件音量？"
+          }
+        }
+      }
+    },
+    "Turn Off Software Volume": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn Off Software Volume"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭软件音量"
+          }
+        }
+      }
+    },
+    "Audio may return to its original volume on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio may return to its original volume on this device."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台设备可能恢复原来的音量。"
+          }
+        }
+      }
+    },
+    "Play audio through this output to verify software volume.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play audio through this output to verify software volume."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请通过此设备播放音频，验证软件音量。"
+          }
+        }
+      }
+    },
+    "Software Volume": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Software Volume"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "软件音量"
+          }
+        }
+      }
+    },
+    "This output has no native volume control.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This output has no native volume control."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此输出设备没有原生音量控制。"
+          }
+        }
+      }
+    },
+    "Enable Software Volume": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Software Volume"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启软件音量"
+          }
+        }
+      }
+    },
+    "No audio signal received. If an app is playing, allow AppMixer to record system audio only.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No audio signal received. If an app is playing, allow AppMixer to record system audio only."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂未收到音频信号。如果应用正在播放，请允许 AppMixer 仅录制系统音频。"
+          }
+        }
+      }
+    },
+    "Open System Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open System Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开系统设置"
+          }
+        }
+      }
+    },
     "%1$@: error %2$d (0x%3$@). Check System Audio Recording permission and the device, then retry manually.": {
       "comment": "Core Audio diagnostic. First placeholder is the failed action, second is the signed OSStatus, third is its hexadecimal value.",
       "extractionState": "manual",
@@ -326,7 +1176,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "启用音频处理"
+            "value": "启用应用调音"
           }
         }
       }
@@ -540,20 +1390,20 @@
         }
       }
     },
-    "Output for %@": {
-      "comment": "Output menu accessibility label. %@ is the app name.",
+    "Actions and output for %@": {
+      "comment": "App actions and output menu accessibility label. %@ is the app name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Output for %@"
+            "value": "Actions and output for %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 的输出设备"
+            "value": "%@ 的操作和输出设备"
           }
         }
       }
@@ -588,7 +1438,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "暂停音频处理"
+            "value": "暂停应用调音"
           }
         }
       }
@@ -1079,6 +1929,7 @@
       }
     },
     "Outputs with physical input streams are unsupported until tap stream identity is verified": {
+      "extractionState": "manual",
       "comment": "Conservative v0.1 routing limitation; physical inputs must never be mistaken for process audio.",
       "localizations": {
         "en": {
@@ -1096,6 +1947,7 @@
       }
     },
     "An audio callback is still finishing; its memory is retained": {
+      "extractionState": "manual",
       "comment": "Transient routing or cleanup status. Do not imply successful hardware playback.",
       "localizations": {
         "en": {
@@ -1113,6 +1965,7 @@
       }
     },
     "Switching output · playback is not verified": {
+      "extractionState": "manual",
       "comment": "Transient routing or cleanup status. Do not imply successful hardware playback.",
       "localizations": {
         "en": {
@@ -1130,6 +1983,7 @@
       }
     },
     "Output identity changed before audio start": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1146,6 +2000,7 @@
       }
     },
     "Aggregate output does not match the selected device": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1162,6 +2017,7 @@
       }
     },
     "Audio stop could not be confirmed; its callback memory is retained": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1178,6 +2034,7 @@
       }
     },
     "Process membership is unknown · old source mute requested": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1194,6 +2051,7 @@
       }
     },
     "Not applied: %@ Original playback may continue.": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1210,6 +2068,7 @@
       }
     },
     "Audio could not start. If you denied System Audio Recording, allow AppMixer in System Settings, then reopen it": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1226,6 +2085,7 @@
       }
     },
     "Device state unknown · playback not verified": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1241,23 +2101,8 @@
         }
       }
     },
-    "Output unsupported · source mute requested": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Output unsupported · source mute requested"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不支持此输出 · 已请求源静音"
-          }
-        }
-      }
-    },
     "%@ · unavailable": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1274,6 +2119,7 @@
       }
     },
     "Selected device": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1326,7 +2172,7 @@
       }
     },
     "Pin App": {
-      "comment": "Keeps this app visible in the mixer even when it is idle.",
+      "comment": "Prioritize this app while it is running.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1338,7 +2184,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "固定应用"
+            "value": "置顶应用"
           }
         }
       }
@@ -1350,19 +2196,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reset Volume"
+            "value": "Reset Volume to 100% and Unmute"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重置音量"
+            "value": "重置音量至 100% 并取消静音"
           }
         }
       }
     },
     "Unpin App": {
-      "comment": "Removes the app from the always-visible set.",
+      "comment": "Return this app to the ordinary playback list.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1374,7 +2220,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消固定应用"
+            "value": "取消置顶"
           }
         }
       }
@@ -1393,74 +2239,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "用上、下方向键选择应用，用左、右方向键调节该应用音量。"
-          }
-        }
-      }
-    },
-    "Add Favorite App…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add Favorite App…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "添加常用 App…"
-          }
-        }
-      }
-    },
-    "Add App": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add App"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "添加 App"
-          }
-        }
-      }
-    },
-    "This app cannot be pinned. Choose another local app with a valid bundle identifier.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This app cannot be pinned. Choose another local app with a valid bundle identifier."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法固定此 App。请选择另一个具有有效应用标识符的本地 App。"
-          }
-        }
-      }
-    },
-    "This app is already pinned.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This app is already pinned."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 App 已固定。"
           }
         }
       }
@@ -1501,7 +2279,7 @@
       }
     },
     "Pin %@": {
-      "comment": "Pin-button action; %@ is the system-provided full application name.",
+      "comment": "Pin menu action; %@ is the system-provided full application name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1513,13 +2291,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "固定 %@"
+            "value": "置顶 %@"
           }
         }
       }
     },
     "Unpin %@": {
-      "comment": "Pin-button action; %@ is the system-provided full application name.",
+      "comment": "Pin menu action; %@ is the system-provided full application name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1531,13 +2309,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消固定 %@"
+            "value": "取消置顶 %@"
           }
         }
       }
     },
     "Pinned": {
-      "comment": "Accessibility value of an enabled pin.",
+      "comment": "Status of a pinned app.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1549,25 +2327,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已固定"
-          }
-        }
-      }
-    },
-    "Not pinned": {
-      "comment": "Accessibility value of an unselected pin.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not pinned"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未固定"
+            "value": "已置顶"
           }
         }
       }
@@ -1658,24 +2418,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "关闭"
-          }
-        }
-      }
-    },
-    "Audio processing was declined in AppMixer. Use AppMixer Actions to enable it.": {
-      "comment": "Single global notice after the user declines enabling processing in AppMixer.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Audio processing was declined in AppMixer. Use AppMixer Actions to enable it."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你已在 AppMixer 中选择不启用音频处理。可在 AppMixer 操作菜单中启用。"
           }
         }
       }
@@ -1910,60 +2652,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "输入 0 到 100 之间的整数，按回车应用，或按 Esc 取消。"
-          }
-        }
-      }
-    },
-    "Arrange Favorite Apps": {
-      "comment": "Title of the header submenu for moving pinned apps.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arrange Favorite Apps"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "排列常用 App"
-          }
-        }
-      }
-    },
-    "Move %@ Up": {
-      "comment": "Moves a pinned app up one place. %@ contains the full name and, for duplicate names, the bundle identifier.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Move %@ Up"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "向上移动 %@"
-          }
-        }
-      }
-    },
-    "Move %@ Down": {
-      "comment": "Moves a pinned app down one place. %@ contains the full name and, for duplicate names, the bundle identifier.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Move %@ Down"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "向下移动 %@"
           }
         }
       }
@@ -2326,7 +3014,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没有已知或已固定的应用可保存。"
+            "value": "没有已知或已置顶的应用可保存。"
           }
         }
       }
@@ -2752,115 +3440,8 @@
         }
       }
     },
-    "Find App…": {
-      "comment": "Opens the temporary app search in the AppMixer panel.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Find App…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查找 App…"
-          }
-        }
-      }
-    },
-    "Search Apps": {
-      "comment": "Search-field placeholder and accessible name.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search Apps"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜索 App"
-          }
-        }
-      }
-    },
-    "Search by app name or bundle ID.": {
-      "comment": "Accessibility hint describing the local search scope.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search by app name or bundle ID."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按 App 名称或 Bundle ID 搜索。"
-          }
-        }
-      }
-    },
-    "Clear Search": {
-      "comment": "Clears the search text while leaving the field open.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear Search"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清除搜索"
-          }
-        }
-      }
-    },
-    "No apps match your search.": {
-      "comment": "Empty results for an active query.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No apps match your search."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有符合搜索条件的 App。"
-          }
-        }
-      }
-    },
-    "No searchable apps.": {
-      "comment": "No controllable rows are available to search.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No searchable apps."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有可搜索的 App。"
-          }
-        }
-      }
-    },
     "Switching system output": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3078,6 +3659,805 @@
           "stringUnit": {
             "state": "translated",
             "value": "音频路由状态"
+          }
+        }
+      }
+    },
+    "Retry All": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试全部应用"
+          }
+        }
+      }
+    },
+    "Enable app processing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable app processing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用应用调音"
+          }
+        }
+      }
+    },
+    "App processing is off. Changes are saved for later.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App processing is off. Changes are saved for later."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用调音已关闭。调整会保存，启用后才会应用。"
+          }
+        }
+      }
+    },
+    "Settings…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置…"
+          }
+        }
+      }
+    },
+    "AppMixer Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AppMixer Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AppMixer 设置"
+          }
+        }
+      }
+    },
+    "Launch at Login": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Launch at Login"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录时启动"
+          }
+        }
+      }
+    },
+    "Show or Hide Mixer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show or Hide Mixer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示或隐藏混音面板"
+          }
+        }
+      }
+    },
+    "Diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "诊断"
+          }
+        }
+      }
+    },
+    "Copies version, processing status and route counts. No app names, device names or audio are included.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copies version, processing status and route counts. No app names, device names or audio are included."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制版本、处理状态和路由统计，不包含应用名称、设备名称或音频。"
+          }
+        }
+      }
+    },
+    "Copied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制"
+          }
+        }
+      }
+    },
+    "Copy failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制失败"
+          }
+        }
+      }
+    },
+    "Input streams present": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input streams present"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "含输入流，暂不支持"
+          }
+        }
+      }
+    },
+    "Stream layout unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stream layout unknown"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无法确认音频流布局"
+          }
+        }
+      }
+    },
+    "Stereo output required": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stereo output required"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要立体声输出"
+          }
+        }
+      }
+    },
+    "Packed Float32 required": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Packed Float32 required"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要紧凑排列的 Float32 格式"
+          }
+        }
+      }
+    },
+    "Sample rates differ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sample rates differ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "采样率不一致"
+          }
+        }
+      }
+    },
+    "%1$@ · %2$@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "%@ · source mute requested": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · source mute requested"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · 已请求将原始输出静音"
+          }
+        }
+      }
+    },
+    "Output changed during audio startup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Output changed during audio startup"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动音频时输出设备或格式发生了变化"
+          }
+        }
+      }
+    },
+    "Original": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原始播放"
+          }
+        }
+      }
+    },
+    "Saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存"
+          }
+        }
+      }
+    },
+    "Waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待播放"
+          }
+        }
+      }
+    },
+    "Updating": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在更新"
+          }
+        }
+      }
+    },
+    "Processing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "处理中"
+          }
+        }
+      }
+    },
+    "Check audio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check audio"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需检查"
+          }
+        }
+      }
+    },
+    "Later": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稍后再说"
+          }
+        }
+      }
+    },
+    "Adjust each app separately": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adjust each app separately"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "单独调节每个应用的音量"
+          }
+        }
+      }
+    },
+    "Play audio, then enable app processing. AppMixer needs system audio access to adjust volume locally. It never uses your microphone or saves recordings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play audio, then enable app processing. AppMixer needs system audio access to adjust volume locally. It never uses your microphone or saves recordings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先播放一段音频，再启用应用调音。AppMixer 需要系统音频权限才能在本机调节音量，不使用麦克风，也不保存录音。"
+          }
+        }
+      }
+    },
+    "Use %1$@ on %2$@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use %1$@ on %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在%2$@上使用 %1$@"
+          }
+        }
+      }
+    },
+    "Remember Volume by Device": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remember Volume by Device"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按设备记住音量"
+          }
+        }
+      }
+    },
+    "Ignore This App…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignore This App…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "忽略此应用…"
+          }
+        }
+      }
+    },
+    "Ignore %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignore %@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "忽略「%@」？"
+          }
+        }
+      }
+    },
+    "Ignore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignore"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "忽略"
+          }
+        }
+      }
+    },
+    "Original playback may resume at full volume. Your settings are kept. Restore this app in Settings → Ignored Apps.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original playback may resume at full volume. Your settings are kept. Restore this app in Settings → Ignored Apps."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用可能恢复原声并以全音量播放。当前设置会保留，可在「设置 → 已忽略的应用」中恢复。"
+          }
+        }
+      }
+    },
+    "Ignored Apps": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignored Apps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已忽略的应用"
+          }
+        }
+      }
+    },
+    "No ignored apps. Choose Ignore This App from an app’s … menu.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No ignored apps. Choose Ignore This App from an app’s … menu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无已忽略的应用。可在应用行的「…」菜单中选择「忽略此应用」。"
+          }
+        }
+      }
+    },
+    "Restore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复"
+          }
+        }
+      }
+    },
+    "Restore %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复「%@」"
+          }
+        }
+      }
+    },
+    "Restoring an app reapplies its saved volume and output.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restoring an app reapplies its saved volume and output."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复后会重新应用已保存的音量和输出设备。"
+          }
+        }
+      }
+    },
+    "General": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "General"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通用"
+          }
+        }
+      }
+    },
+    "Cancel volume verification": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel volume verification"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消音量验证"
+          }
+        }
+      }
+    },
+    "Play audio on this output to verify it. Turning this off may restore full volume.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play audio on this output to verify it. Turning this off may restore full volume."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在此设备上播放声音以完成验证。关闭调节后，声音可能恢复到原始音量。"
+          }
+        }
+      }
+    },
+    "Resume at %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume at %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复至 %@"
+          }
+        }
+      }
+    },
+    "Resume muted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume muted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复静音"
+          }
+        }
+      }
+    },
+    "Resume volume control": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume volume control"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复音量调节"
+          }
+        }
+      }
+    },
+    "This device has no system volume slider. AppMixer can adjust playback using System Audio Recording permission.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device has no system volume slider. AppMixer can adjust playback using System Audio Recording permission."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统无法直接调节这台设备的音量。允许录制系统音频后，AppMixer 可以调节此设备的播放音量。"
+          }
+        }
+      }
+    },
+    "Waiting for audio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for audio"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待音频"
           }
         }
       }
