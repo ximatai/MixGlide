@@ -1123,19 +1123,19 @@
         }
       }
     },
-    "No audio signal to verify. Play audio through this output and check System Audio Recording permission.": {
+    "No audio was detected. Play audio on this output from an app with its default settings, then retry. If this keeps happening, check System Audio Recording permission.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No audio signal to verify. Play audio through this output and check System Audio Recording permission."
+            "value": "No audio was detected. Play audio on this output from an app with its default settings, then retry. If this keeps happening, check System Audio Recording permission."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "暂未收到可验证的音频。请通过此设备播放，并检查系统音频录制权限。"
+            "value": "没有检测到声音。请用未单独调音的应用在此设备上播放，再点「重试」。如果仍然没有信号，请检查系统音频录制权限。"
           }
         }
       }
@@ -1208,19 +1208,19 @@
         }
       }
     },
-    "Play audio through this output to verify software volume.": {
+    "Play audio from an app without individual adjustments on this output.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Play audio through this output to verify software volume."
+            "value": "Play audio from an app without individual adjustments on this output."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请通过此设备播放音频，验证软件音量。"
+            "value": "请用未单独调音的应用在此设备上播放声音。"
           }
         }
       }
@@ -4819,19 +4819,19 @@
         }
       }
     },
-    "Play audio on this output to verify it. Turning this off may restore full volume.": {
+    "Turning off software volume may restore full volume.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Play audio on this output to verify it. Turning this off may restore full volume."
+            "value": "Turning off software volume may restore full volume."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请在此设备上播放声音以完成验证。关闭调节后，声音可能恢复到原始音量。"
+            "value": "关闭软件音量后，声音可能恢复到原始音量。"
           }
         }
       }
@@ -4904,19 +4904,70 @@
         }
       }
     },
-    "Waiting for audio": {
+    "Verifying volume": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for audio"
+            "value": "Verifying volume"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "等待音频"
+            "value": "验证总音量"
+          }
+        }
+      }
+    },
+    "Try another app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try another app"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需其他音源"
+          }
+        }
+      }
+    },
+    "No signal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No signal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未检测到声音"
+          }
+        }
+      }
+    },
+    "Apps with individual adjustments can't verify software volume. Play audio on this output from another app with its default settings, then retry.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apps with individual adjustments can't verify software volume. Play audio on this output from another app with its default settings, then retry."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已单独调音的应用不能用于验证总音量。请用另一个未单独调音的应用在此设备上播放，再点「重试」。原有音量设置会保留。"
           }
         }
       }

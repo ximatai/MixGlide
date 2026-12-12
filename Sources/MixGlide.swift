@@ -57,8 +57,7 @@ import ScreenCaptureKit
         catch { return }
         defer { try? Data().write(to: folder.appendingPathComponent("ready")) }
         try? await Task.sleep(for: .milliseconds(650))
-        guard !popover.isShown else { return }
-        togglePanel()
+        if !popover.isShown { togglePanel() }
         guard let view = popover.contentViewController?.view, let window = view.window else { return }
         try? await Task.sleep(for: .milliseconds(850))
         guard popover.isShown, window.isVisible, view.window === window else { return }

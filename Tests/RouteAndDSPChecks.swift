@@ -13,6 +13,7 @@ private func require(_ condition: @autoclosure () -> Bool, _ description: String
 enum RouteAndDSPChecks {
     static func main() async throws {
         await checkControllerRecovery()
+        await checkSoftwareVerification()
         await checkDeviceRecovery()
         await checkRouteActivation()
         checkMixerStore()

@@ -68,8 +68,11 @@ actor AudioController {
     private var fatalError:String?
     private var sessions:[String: any ApplicationAudioSession]=[:]
     private var softwareOutput: SoftwareOutputState?
-    private var softwareSession: TapSession?
-    private var softwareCleanupFailure: (session: TapSession, uid: String, gain: Float)?
+    private var softwareSession: (any SoftwareAudioSession)?
+    private var softwareCleanupFailure: (session: any SoftwareAudioSession, uid: String, gain: Float)?
+    private var verificationTask: Task<Void, Never>?
+    private static let firstSignalCheck: Duration = .milliseconds(450)
+    private static let verificationTimeout: Duration = .seconds(3)
     private var softwareLayout: [UInt64]?
     private var softwareSelfProcess: AudioObjectID?
     private var softwareFrames: UInt64 = 0
@@ -221,9 +224,11 @@ actor AudioController {
 
     func enableSoftwareOutput(uid: String, preference: SoftwareVolumePreference?) {
         guard !closed, softwareSession == nil, !sleeping, softwareCleanupFailure == nil else { return }
-        softwareOutput = SoftwareOutputState(uid: uid, preference: preference)
+        let state = SoftwareOutputState(uid: uid, preference: preference)
+        softwareOutput = state
         let selected = backend.defaultOutput()
-        guard topologyKnown, defaultID == selected,
+        guard let softwareBackend = backend as? any SoftwareOutputBackend,
+              topologyKnown, defaultID == selected,
               let output = devices.first(where: { $0.id == selected && $0.uid == uid }),
               output.profile == .stereo, quarantined.isEmpty else {
             stopSoftwareOutput(message: L10n.text("Software volume is unavailable for this output."))
@@ -231,28 +236,43 @@ actor AudioController {
             return
         }
         do {
-            var nativeVolume = HAL.address(kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeOutput)
-            var writable: DarwinBoolean = false
-            let hasNativeVolume = AudioObjectIsPropertySettable(output.id, &nativeVolume, &writable) == noErr && writable.boolValue
-            let streams = try HAL.ids(output.id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput)
-            guard !hasNativeVolume, streams.count == 1, let stream = streams.first,
-                  try HAL.streamFormat(stream).mChannelsPerFrame == 2,
-                  let selfProcess = HAL.ownAudioProcess() else {
+            guard try softwareBackend.supportsSoftwareOutput(output),
+                  let selfProcess = softwareBackend.ownAudioProcess() else {
                 stopSoftwareOutput(message: L10n.text("Software volume is unavailable for this output."))
                 publish()
                 return
             }
             softwareLayout = try backend.fingerprint(output)
             softwareSelfProcess = selfProcess
-            let session = try TapSession(excluding: softwareExclusions(), outputUID: uid)
+            let session = try softwareBackend.openSoftwareTap(excluding: softwareExclusions(), outputUID: uid)
             softwareSession = session
             // For capture verification, the tap leaves original playback running and renders silence.
             try session.start(output: output)
-            softwareProgressAt = .now
+            softwareProgressAt = now()
             softwareFrames = 0
+            scheduleSignalChecks(token: state.token)
         } catch {
             stopSoftwareOutput(message: L10n.text("Could not start software volume. Check System Audio Recording permission and try again."))
         }
+        publish()
+    }
+
+    // Menu tracking can pause the panel's timer. Recheck on the audio actor,
+    // using a fresh inventory and never carrying a deadline across retries.
+    private func scheduleSignalChecks(token: SystemOutputToken) {
+        let start = ContinuousClock.now
+        verificationTask = Task { [weak self] in
+            for delay in [Self.firstSignalCheck, Self.verificationTimeout] {
+                do { try await Task.sleep(until: start + delay, clock: .continuous) }
+                catch { return }
+                await self?.checkSoftwareSignal(token: token)
+            }
+        }
+    }
+
+    private func checkSoftwareSignal(token: SystemOutputToken) {
+        guard !closed, !sleeping, softwareOutput?.token == token, softwareOutput?.phase == .checking else { return }
+        refresh()
         publish()
     }
 
@@ -287,20 +307,38 @@ actor AudioController {
         catch { stopSoftwareOutput(message: L10n.text("Software volume stopped. The original output level may resume.")) }
     }
 
+    private func onlyIndividuallyRoutedAudio(on output: AudioObjectID, excluding processes: [AudioObjectID]) -> Bool {
+        let excluded = Set(processes)
+        var routed = false
+        for app in discoveredApps where app.active {
+            if !app.processes.isEmpty && excluded.isSuperset(of: app.processes) {
+                if sessions[app.id]?.outputID == output { routed = true }
+            } else if !app.sourceDevicesKnown || app.sourceDevices.isEmpty || app.sourceDevices.contains(output) {
+                // An unknown output or a new process might still supply the signal.
+                return false
+            }
+        }
+        return routed
+    }
+
     private func reconcileSoftwareOutput() {
         guard let session = softwareSession, var state = softwareOutput else { return }
         guard let output = devices.first(where: { $0.id == session.outputID && $0.uid == state.uid }),
               output.profile == .stereo, defaultID == session.outputID, backend.defaultOutput() == session.outputID,
-              (try? backend.fingerprint(output)) == softwareLayout, HAL.ownAudioProcess() == softwareSelfProcess,
+              (try? backend.fingerprint(output)) == softwareLayout,
+              let softwareBackend = backend as? any SoftwareOutputBackend, softwareBackend.ownAudioProcess() == softwareSelfProcess,
               quarantined.isEmpty else {
             stopSoftwareOutput(reason: .deviceChanged, message: L10n.text("Software volume stopped. The original output level may resume."))
             return
         }
-        let now = ContinuousClock.now
+        let now = self.now()
         if state.phase == .checking {
+            let elapsed = softwareProgressAt.duration(to: now)
             if session.nonzeroFrames > 0 {
                 do {
                     try session.activateSoftwareOutput()
+                    verificationTask?.cancel()
+                    verificationTask = nil
                     state.phase = .active
                     softwareOutput = state
                     softwareFrames = session.renderedFrames
@@ -310,8 +348,11 @@ actor AudioController {
                 } catch {
                     stopSoftwareOutput(message: L10n.text("Could not start software volume. Check System Audio Recording permission and try again."))
                 }
-            } else if softwareProgressAt.duration(to: now) >= .seconds(10) {
-                stopSoftwareOutput(message: L10n.text("No audio signal to verify. Play audio through this output and check System Audio Recording permission."))
+            } else if elapsed >= Self.firstSignalCheck,
+                      onlyIndividuallyRoutedAudio(on: output.id, excluding: session.processes) {
+                finishWithoutSignal(.anotherApp)
+            } else if elapsed >= Self.verificationTimeout {
+                finishWithoutSignal(.noSignal)
             }
         } else if session.renderedFrames != softwareFrames {
             softwareFrames = session.renderedFrames
@@ -339,7 +380,17 @@ actor AudioController {
         }
     }
 
+    private func finishWithoutSignal(_ requirement: SoftwareOutputState.PlaybackRequirement) {
+        guard var state = softwareOutput, state.phase == .checking else { return }
+        stopSoftwareOutput()
+        guard softwareCleanupFailure == nil else { return }
+        state.phase = .needsPlayback(requirement)
+        softwareOutput = state
+    }
+
     private func stopSoftwareOutput(reason: SoftwareOutputExit = .manual, message: String? = nil) {
+        verificationTask?.cancel()
+        verificationTask = nil
         let session = softwareSession
         let previous = softwareOutput
         softwareSession = nil
@@ -351,7 +402,7 @@ actor AudioController {
         let released = reason.finish(fenceApplications: {
             fenceApplicationOutput(uid: previous.uid)
         }, release: { session.close() }, restoreApplicationGains: {
-            applySoftwareGainToApplications(on: previous.uid)
+            if previous.phase == .active { applySoftwareGainToApplications(on: previous.uid) }
         })
         if !released {
             softwareCleanupFailure = (session, previous.uid, previous.phase == .active ? previous.gain : 1)

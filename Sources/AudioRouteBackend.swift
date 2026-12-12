@@ -62,4 +62,39 @@ protocol MeterSession: AnyObject {
     func close() -> Bool
 }
 
-extension TapSession: ApplicationAudioSession, MeterSession {}
+/// Device-wide volume must verify a signal from its own exclusion tap before
+/// muting any original playback. Keep this separate from application taps.
+protocol SoftwareAudioSession: AnyObject {
+    var processes: [AudioObjectID] { get }
+    var outputID: AudioObjectID { get }
+    var renderedFrames: UInt64 { get }
+    var nonzeroFrames: UInt64 { get }
+    func start(output: OutputDevice) throws
+    func updateProcesses(_ ids: [AudioObjectID]) throws
+    func activateSoftwareOutput() throws
+    func setGain(_ gain: Float)
+    func close() -> Bool
+}
+
+protocol SoftwareOutputBackend: Sendable {
+    func supportsSoftwareOutput(_ output: OutputDevice) throws -> Bool
+    func ownAudioProcess() -> AudioObjectID?
+    func openSoftwareTap(excluding: [AudioObjectID], outputUID: String) throws -> any SoftwareAudioSession
+}
+
+extension CoreAudioRouteBackend: SoftwareOutputBackend {
+    func supportsSoftwareOutput(_ output: OutputDevice) throws -> Bool {
+        var nativeVolume = HAL.address(kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeOutput)
+        var writable: DarwinBoolean = false
+        let hasNativeVolume = AudioObjectIsPropertySettable(output.id, &nativeVolume, &writable) == noErr && writable.boolValue
+        let streams = try HAL.ids(output.id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput)
+        guard !hasNativeVolume, streams.count == 1, let stream = streams.first else { return false }
+        return try HAL.streamFormat(stream).mChannelsPerFrame == 2
+    }
+    func ownAudioProcess() -> AudioObjectID? { HAL.ownAudioProcess() }
+    func openSoftwareTap(excluding: [AudioObjectID], outputUID: String) throws -> any SoftwareAudioSession {
+        try TapSession(excluding: excluding, outputUID: outputUID)
+    }
+}
+
+extension TapSession: ApplicationAudioSession, MeterSession, SoftwareAudioSession {}

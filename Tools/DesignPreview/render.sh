@@ -244,13 +244,13 @@ EXTRACT
     exit 0
   fi
   if [[ "$1" == --volume ]]; then
-    for mode in offer checking active error resume; do
+    for mode in offer checking another silent active error resume; do
       "$preview" "system-fixed-comparison-reference-volume-$mode-dark" "$out/volume-$mode-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
       "$preview" "system-fixed-comparison-reference-volume-$mode-light" "$out/volume-$mode-en.png" -AppleLanguages '(en)' -AppleLocale en_US
     done
     sizes="$(sips -g pixelWidth -g pixelHeight "$out"/volume-*.png | grep pixel | sort -u)"
     [[ "$(echo "$sizes" | wc -l)" -eq 2 ]] || { echo "$sizes"; exit 1; }
-    echo "PASS: constant panel size for five software volume states in English and Chinese"
+    echo "PASS: constant panel size for seven software volume states in English and Chinese"
     exit 0
   fi
   if [[ "$1" == --first-click ]]; then

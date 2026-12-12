@@ -8,6 +8,10 @@ The [first complete packaging run](https://github.com/ximatai/MixGlide/actions/r
 
 A local test image mounted read-only with the verified app, GPL license and Applications shortcut. A checksum mismatch and an ad hoc signature presented for Developer ID verification both failed as expected. Mock publication checks covered verification-only mode, explicit publication, failed CI, a non-draft, modified downloads, invalid signing, extra files, changed draft identity and a moved branch. Developer ID signing, notarization and public release require separate live verification.
 
+## Build 56 · Software volume verification
+
+`./Tests/run-route-dsp.sh` exercises a simulated browser at 67%, an idle client, a protected bridge, a second player and an unknown output. A silent master tap closes after 450 ms when only individually routed audio is observed. An uncertain source retains the three-second window. Tests cover a real signal in the simulated master, stale cancellation, changed output and failed release without a panel timer. `Tools/DesignPreview/render.sh --volume` renders seven header states in both languages. Actual playback and switching the master on a fixed-level display still require a listening test.
+
 ## Build 55 · WebKit host discovery in the sandbox
 
 On December 12, 2026, a read-only comparison on macOS 27.2.1 found a Safari client and five shared WebKit GPU clients. The optional responsibility query associated one with Safari in both sandboxed and unsandboxed probes. During existing playback, the sandboxed Build 54 inventory reported an idle Safari client and an active unresolved WebKit GPU client. Build 55 reported the same two Core Audio objects together under active Safari. The other four WebKit helpers remained outside Safari. This verifies attribution on that Mac. It does not verify audible gain, simultaneous playback or future OS compatibility.

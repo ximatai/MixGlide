@@ -71,14 +71,28 @@ import SwiftUI
             if let software, software.phase == .checking {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
-                    Text(L10n.text("Waiting for audio")).font(.caption).lineLimit(1).minimumScaleFactor(0.85)
+                    Text(L10n.text("Verifying volume")).font(.caption).lineLimit(1).minimumScaleFactor(0.85)
                     Button(L10n.text("Cancel")) { disableSoftware(software.token) }
                         .buttonStyle(.plain).font(.caption).foregroundStyle(Color.accentColor)
                         .fixedSize().frame(height: 24).accessibilityLabel(L10n.text("Cancel volume verification"))
                 }
                 .foregroundStyle(.secondary)
                 .frame(width: controlWidth, height: 26, alignment: .trailing)
-                .help(L10n.text("Play audio through this output to verify software volume."))
+                .help(L10n.text("Play audio from an app without individual adjustments on this output."))
+            } else if let software, case .needsPlayback(let requirement) = software.phase, state.volume == nil {
+                Button { promptUID = software.uid } label: {
+                    HStack(spacing: 5) {
+                        Text(requirement == .anotherApp ? L10n.text("Try another app") : L10n.text("No signal"))
+                            .lineLimit(1).minimumScaleFactor(0.85)
+                        Image(systemName: "info.circle")
+                    }
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(width: controlWidth, height: 26, alignment: .trailing)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).allowsWindowActivationEvents(true)
+                .help(playbackHint(requirement)).accessibilityHint(playbackHint(requirement))
+                .disabled(!enabled)
             } else if let software, case .unavailable(let message) = software.phase, state.volume == nil {
                 Button { promptUID = software.uid } label: {
                     Label(L10n.text("Retry"), systemImage: "exclamationmark.circle")
@@ -205,15 +219,27 @@ import SwiftUI
         .onHover { offerHovered = $0 }.onDisappear { offerHovered = false }
     }
 
+    private func playbackHint(_ requirement: SoftwareOutputState.PlaybackRequirement) -> String {
+        switch requirement {
+        case .anotherApp:
+            L10n.text("Apps with individual adjustments can't verify software volume. Play audio on this output from another app with its default settings, then retry.")
+        case .noSignal:
+            L10n.text("No audio was detected. Play audio on this output from an app with its default settings, then retry. If this keeps happening, check System Audio Recording permission.")
+        }
+    }
+
     private func enablePrompt(uid: String, name: String, software: SoftwareOutputState?, eligible: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(name).font(.headline).lineLimit(2)
-            if case let .unavailable(message) = software?.phase {
+            if case let .needsPlayback(requirement) = software?.phase {
+                Text(playbackHint(requirement))
+            } else if case let .unavailable(message) = software?.phase {
                 Text(message)
             } else {
                 Text(L10n.text("This device has no system volume slider. MixGlide can adjust playback using System Audio Recording permission."))
+                Text(L10n.text("Play audio from an app without individual adjustments on this output."))
             }
-            Text(L10n.text("Play audio on this output to verify it. Turning this off may restore full volume."))
+            Text(L10n.text("Turning off software volume may restore full volume."))
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer()

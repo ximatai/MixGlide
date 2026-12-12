@@ -69,8 +69,12 @@ struct SoftwareVolumePreference: Codable, Equatable, Sendable {
 }
 
 struct SoftwareOutputState: Equatable, Sendable {
+    enum PlaybackRequirement: Equatable, Sendable {
+        case anotherApp, noSignal
+    }
+
     enum Phase: Equatable, Sendable {
-        case checking, active, unavailable(String), releaseUnconfirmed(String)
+        case checking, active, needsPlayback(PlaybackRequirement), unavailable(String), releaseUnconfirmed(String)
     }
 
     let uid: String
@@ -98,7 +102,14 @@ struct SoftwareOutputState: Equatable, Sendable {
         guard gain < 1 else { return false }
         switch phase {
         case .active, .releaseUnconfirmed: return true
-        case .checking, .unavailable: return false
+        case .checking, .needsPlayback, .unavailable: return false
+        }
+    }
+
+    var needsMonitoring: Bool {
+        switch phase {
+        case .checking, .active, .releaseUnconfirmed: return true
+        case .needsPlayback, .unavailable: return false
         }
     }
 

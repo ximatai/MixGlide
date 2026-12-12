@@ -108,7 +108,19 @@ func checkMixerStore() {
     print("PASS: isolated mixer preferences, v1 normalization and pin migration")
 }
 
-private final class TestHardware: AudioRouteBackend {
+private final class TestHardware: AudioRouteBackend, SoftwareOutputBackend {
+    let softwareSignal = Mutex(false)
+    let softwareActivations = Mutex(0)
+    let softwareCloses = Mutex(0)
+    let rejectSoftwareClose = Mutex(false)
+    let softwareExclusions = Mutex<[AudioObjectID]>([])
+    let applicationFrames = Mutex<UInt64>(0)
+    let lastApplicationGain = Mutex<Float?>(nil)
+    func supportsSoftwareOutput(_ output: OutputDevice) -> Bool { true }
+    func ownAudioProcess() -> AudioObjectID? { 99 }
+    func openSoftwareTap(excluding: [AudioObjectID], outputUID: String) -> any SoftwareAudioSession {
+        SimulatedSoftwareTap(hardware: self, excluding: excluding)
+    }
     enum TapEvent: Equatable {
         case open([AudioObjectID]), update([AudioObjectID]), close([AudioObjectID])
     }
@@ -200,7 +212,7 @@ private final class StalledSession: ApplicationAudioSession {
     var outputID: AudioObjectID = 0
     var outputUID: String?
     var sourceMuteRequested = true
-    var renderedFrames: UInt64 { 0 }
+    var renderedFrames: UInt64 { hardware.applicationFrames.withLock { $0 } }
     var cleanupError: HALFailure? { nil }
 
     init(hardware: TestHardware, processes: [AudioObjectID]) {
@@ -242,6 +254,7 @@ private final class StalledSession: ApplicationAudioSession {
         hardware.holds.withLock { $0 += 1 }
     }
     func setGain(_ gain: Float) {
+        hardware.lastApplicationGain.withLock { $0 = gain }
         if gain > 0 { hardware.activated.withLock { $0.append(outputID) } }
     }
     func silenceOutput() {}
@@ -254,6 +267,134 @@ private final class StalledSession: ApplicationAudioSession {
     }
     func setMetering(_ enabled: Bool) {}
     func takeInputPeak() -> Float? { nil }
+}
+
+private final class SimulatedSoftwareTap: SoftwareAudioSession {
+    let hardware: TestHardware
+    var processes: [AudioObjectID]
+    var outputID: AudioObjectID = 0
+    var renderedFrames: UInt64 { 512 } // A silent callback must never count as a signal.
+    var nonzeroFrames: UInt64 { hardware.softwareSignal.withLock { $0 } ? 1 : 0 }
+
+    init(hardware: TestHardware, excluding: [AudioObjectID]) {
+        self.hardware = hardware
+        processes = excluding
+        hardware.softwareExclusions.withLock { $0 = excluding }
+    }
+    func start(output: OutputDevice) { outputID = output.id }
+    func updateProcesses(_ ids: [AudioObjectID]) {
+        processes = ids
+        hardware.softwareExclusions.withLock { $0 = ids }
+    }
+    func activateSoftwareOutput() {
+        precondition(nonzeroFrames > 0)
+        hardware.softwareActivations.withLock { $0 += 1 }
+    }
+    func setGain(_ gain: Float) {}
+    func close() -> Bool {
+        hardware.softwareCloses.withLock { $0 += 1 }
+        return !hardware.rejectSoftwareClose.withLock { $0 }
+    }
+}
+
+@MainActor func checkSoftwareVerification() async {
+    let intent = RouteRevision()
+    let hardware = TestHardware()
+    let controller = AudioController(intent: intent, backend: hardware, now: { hardware.clock.withLock { $0 } })
+    let prefs = ["1": Preference(volume: 67, name: "Browser")]
+    let revision = intent.advance()
+    var latest: AudioSnapshot?
+    await controller.start(monitorHardware: false) { snapshot in
+        if snapshot.sequence > latest?.sequence ?? 0 { latest = snapshot }
+    }
+    func scan(after delay: Duration = .zero) async {
+        hardware.clock.withLock { $0 += delay }
+        await controller.update(preferences: prefs, enabled: true, revision: revision, scan: true)
+    }
+    func waitFor(_ phase: SoftwareOutputState.Phase?) async {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while latest?.softwareOutput?.phase != phase {
+            precondition(ContinuousClock.now < deadline, "Missing software output phase")
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+    func begin() async {
+        await controller.enableSoftwareOutput(uid: "speakers", preference: nil)
+        await waitFor(.checking)
+    }
+
+    hardware.includeIdle.withLock { $0 = true }
+    hardware.includeBridge.withLock { $0 = true }
+    hardware.applicationFrames.withLock { $0 = 1024 }
+    await scan()
+    await begin()
+    let original = latest!.softwareOutput!.token
+    precondition(hardware.softwareExclusions.withLock { $0 } == [1, 99, 165])
+    await scan(after: .milliseconds(449))
+    precondition(hardware.softwareCloses.withLock { $0 } == 0)
+    await scan(after: .milliseconds(1))
+    await waitFor(.needsPlayback(.anotherApp))
+    let instruction = latest!.softwareOutput!
+    precondition(!instruction.needsMonitoring && SoftwareVolumePreference(instruction) == nil)
+    precondition(!instruction.returningToOriginalVolumeMayBeLouder && latest!.routes.rendering.contains("1"))
+    precondition(hardware.lastApplicationGain.withLock { $0 } == 0.67)
+    precondition(hardware.softwareCloses.withLock { $0 } == 1 && hardware.closes.withLock { $0 } == 0)
+
+    let managed = AudioApp(id: "1", name: "Browser", processes: [1], active: true, sourceDevices: [9])
+    var other = AudioApp(id: "2", name: "Player", processes: [2], active: true, sourceDevices: [9])
+    hardware.inventory.withLock { $0 = [managed, other] }
+    await begin()
+    await controller.disableSoftwareOutput(token: original)
+    await scan(after: .milliseconds(500))
+    precondition(hardware.softwareCloses.withLock { $0 } == 1)
+    other.sourceDevices = []
+    other.sourceDevicesKnown = false
+    hardware.inventory.withLock { $0 = [managed, other] }
+    await scan(after: .milliseconds(2499))
+    precondition(hardware.softwareCloses.withLock { $0 } == 1)
+    await scan(after: .milliseconds(1))
+    await waitFor(.needsPlayback(.noSignal))
+    precondition(hardware.softwareActivations.withLock { $0 } == 0)
+
+    // A real signal from the master tap takes precedence over incomplete app metadata.
+    hardware.inventory.withLock { $0 = [managed] }
+    await begin()
+    hardware.softwareSignal.withLock { $0 = true }
+    await scan(after: .milliseconds(450))
+    await waitFor(.active)
+    precondition(hardware.softwareActivations.withLock { $0 } == 1)
+    await controller.disableSoftwareOutput(token: latest!.softwareOutput!.token)
+    await waitFor(nil)
+    hardware.softwareSignal.withLock { $0 = false }
+    await begin()
+    await controller.disableSoftwareOutput(token: latest!.softwareOutput!.token)
+    await waitFor(nil)
+    await begin()
+    hardware.defaultID.withLock { $0 = 10 }
+    await scan(after: .milliseconds(500))
+    precondition(hardware.softwareCloses.withLock { $0 } == 5)
+    await controller.shutdown()
+
+    // No panel timer or HAL notification. Only the scheduled check can perform this scan.
+    let isolated = TestHardware()
+    isolated.rejectSoftwareClose.withLock { $0 = true }
+    let automatic = AudioController(intent: intent, backend: isolated)
+    var scheduled: AudioSnapshot?
+    await automatic.start(monitorHardware: false) { snapshot in
+        if snapshot.sequence > scheduled?.sequence ?? 0 { scheduled = snapshot }
+    }
+    await automatic.update(preferences: prefs, enabled: true, revision: revision, scan: true)
+    await automatic.enableSoftwareOutput(uid: "speakers", preference: nil)
+    let deadline = ContinuousClock.now + .seconds(5)
+    while ContinuousClock.now < deadline {
+        if case .releaseUnconfirmed = scheduled?.softwareOutput?.phase { break }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    guard case .releaseUnconfirmed = scheduled?.softwareOutput?.phase else { preconditionFailure("Cleanup warning lost") }
+    precondition(isolated.softwareActivations.withLock { $0 } == 0)
+    isolated.rejectSoftwareClose.withLock { $0 = false }
+    await automatic.shutdown()
+    print("PASS: software volume verifies its own signal, ends managed-only checks early, bounds silence, and honors retry, cancellation, device changes and cleanup")
 }
 
 func checkDeviceRecovery() async {

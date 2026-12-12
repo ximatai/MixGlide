@@ -121,7 +121,7 @@ import Combine
         }
         let cadence = ScanCadence.select(visible: meterPanelVisible || scenesVisible,
                                          processing: enabled, hasCustomRoutes: !preferences.isEmpty,
-                                         softwareOutput: softwareOutput != nil,
+                                         softwareOutput: softwareOutput?.needsMonitoring == true,
                                          settled: appliedRevision == revision && !controllerRouteUncertain)
         guard timer?.timeInterval != cadence.rawValue else { return }
         timer?.invalidate()

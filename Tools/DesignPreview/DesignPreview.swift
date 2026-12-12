@@ -826,6 +826,8 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             state.volume = 0.42
             state.phase = .active
             if args[1].contains("-checking-") { state.phase = .checking }
+            if args[1].contains("-another-") { state.phase = .needsPlayback(.anotherApp) }
+            if args[1].contains("-silent-") { state.phase = .needsPlayback(.noSignal) }
             if args[1].contains("-error-") { state.phase = .unavailable("No signal") }
             if args[1].contains("-resume-") {
                 model.softwareVolumes[selected.uid] = SoftwareVolumePreference(state)

@@ -35,7 +35,7 @@ Audio processing starts disabled on first use. A dot by the menu bar icon means 
 | Pin or ignore an app | Open its row menu. Manage saved settings in **Settings → Apps**. |
 | Switch between mixes | Open **… → Volume Scenes** in the header. Preview the changes before applying them. |
 | Show live levels | Enable **Live Levels** in the header menu. The meter appears to the left of each eligible app icon. |
-| Control a fixed-level display | Select an eligible output in the header and enable software volume manually. |
+| Control a fixed-level display | Play audio through the display from an app with no individual adjustments in MixGlide. Enable software volume in the header. |
 
 **Before pausing, quitting or switching off software volume, lower the physical output level.** The original audio can return at a higher volume.
 
