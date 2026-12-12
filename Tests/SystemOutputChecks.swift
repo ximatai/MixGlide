@@ -69,6 +69,16 @@ import Foundation
         await checkConfirmedVolumeFeedback()
     }
 
+    // A busy CI host may schedule the test before the model's timeout task.
+    // Wait for the transition under test, with a separate bound for a stuck task.
+    private static func waitForTransition(_ description: String, until done: () -> Bool) async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !done() {
+            guard ContinuousClock.now < deadline else { fatalError("Timed out waiting for \(description)") }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     private static func checkConfirmedVolumeFeedback() async {
         let a = SystemOutputDevice(objectID: 11, uid: "a")
         let b = SystemOutputDevice(objectID: 12, uid: "b")
@@ -99,7 +109,8 @@ import Foundation
         mock.publish()
         assert(model.state.issue == nil && played == 1, "A later HAL notification carries no user request identity.")
         assert(model.setVolume(0.55, token: token))
-        try? await Task.sleep(for: .milliseconds(80))
+        assert(model.state.issue == nil && played == 1)
+        await waitForTransition("volume confirmation timeout") { model.state.issue != nil }
         assert(model.state.issue == .volumeUnconfirmed && played == 1)
         assert(model.setVolume(0.6, token: token))
         mock.topologyEpoch += 1
@@ -334,7 +345,7 @@ import Foundation
         timed.start()
         choose(timed, a.uid)
         assert(timed.state.switchPending && timed.state.defaultUID == c.uid)
-        try? await Task.sleep(for: .milliseconds(20))
+        await waitForTransition("output selection timeout") { !timed.state.switchPending }
         assert(!timed.state.switchPending && timed.state.writeFailed && timed.state.defaultUID == c.uid)
         let attempts = mock.switchAttempts.count
         mock.reading = speaker
