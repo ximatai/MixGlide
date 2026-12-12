@@ -5,6 +5,7 @@ import Combine
 
 @MainActor final class MixerModel: ObservableObject {
     @Published private(set) var apps: [AudioApp] = []
+    @Published private(set) var hasUnidentifiedWebAudio = false
     private(set) var processOutputActivity: ProcessOutputActivity? {
         willSet {
             guard meterPanelVisible else { return }
@@ -690,6 +691,8 @@ import Combine
                 AudioApp(id: $0.id, name: $0.name, url: $0.url, processes: [], active: false, sourceDevices: [])
             }
         }
+        let unidentified = discoveryKnown && !controllerSleeping && visibility.hasUnidentifiedWebAudio
+        if unidentified != hasUnidentifiedWebAudio { hasUnidentifiedWebAudio = unidentified }
         let rows = pinnedOrder.arrange(visible)
         if apps != rows { apps = rows }
     }

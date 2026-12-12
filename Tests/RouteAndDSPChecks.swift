@@ -103,16 +103,57 @@ enum RouteAndDSPChecks {
         let xpc = URL(fileURLWithPath: "/System/Library/Frameworks/WebKit.framework/XPCServices/WebKit.GPU.xpc")
         try require(HAL.containingApp(helper)?.path == "/Applications/Browser.app" && HAL.containingApp(xpc) == nil,
                     "Group nested helpers but never assign shared services by guessing their parent")
-        let web = HAL.owner(pid: 426, fallback: "com.apple.WebKit.GPU")
+        let web = HAL.owner(pid: .max, fallback: "com.apple.WebKit.GPU")
         let row = AudioApp(id: web.0, name: web.1, url: web.2, processes: [426], active: true, sourceDevices: [])
         try require(!row.controllable && web.2 == nil, "Shared WebKit must remain unassigned")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let browser = root.appendingPathComponent("Browser.app", isDirectory: true)
+        let service = browser.appendingPathComponent("Contents/XPCServices/Media.xpc", isDirectory: true)
+        try FileManager.default.createDirectory(at: service, withIntermediateDirectories: true)
+        let identity = ["CFBundleIdentifier": "test.browser", "CFBundlePackageType": "APPL"]
+        try PropertyListSerialization.data(fromPropertyList: identity, format: .xml, options: 0)
+            .write(to: browser.appendingPathComponent("Contents/Info.plist"))
+        try require(HAL.confirmedWebHost(application: browser, identifier: "test.browser", code: service)?.path == browser.path,
+                    "The app and its embedded service agree")
+        for candidate in [xpc, browser, root.appendingPathComponent("Other.app/Contents/XPCServices/Media.xpc")] {
+            try require(HAL.confirmedWebHost(application: browser, identifier: "test.browser", code: candidate) == nil,
+                        "Shared, direct or unrelated code must not establish a WebKit host")
+        }
+        try require(HAL.confirmedWebHost(application: browser, identifier: "test.other", code: service) == nil,
+                    "A conflicting bundle ID is not proof of ownership")
+        let source: pid_t = .max - 1, owner: pid_t = .max - 2
+        let host = WebKitHost.Host(id: "test.browser", name: "Browser", url: browser)
+        try require(WebKitHost.confirmed(source, responsible: { _ in owner },
+                                        application: { $0 == owner ? host : nil })?.id == "test.browser",
+                    "A stable responsible PID identifies the application of a shared service")
+        try require(WebKitHost.Host(id: "test.other", name: nil, url: browser) == nil &&
+                    WebKitHost.Host(id: "test.browser", name: nil, url: xpc) == nil,
+                    "A mismatched app or a shared XPC cannot establish responsibility")
+        for invalid: pid_t in [-1, 0, 1, source, getpid()] {
+            try require(WebKitHost.confirmed(source, responsible: { _ in invalid }, application: { _ in host }) == nil,
+                        "Invalid, system, self and mixer PIDs cannot own the service")
+        }
+        var current = owner
+        try require(WebKitHost.confirmed(source, responsible: { _ in current }, application: { _ in
+            current -= 1
+            return host
+        }) == nil && WebKitHost.confirmed(source, responsible: { _ in owner }, application: { _ in nil }) == nil,
+                    "A changed or terminated host must remain unresolved")
+        let cached = CachedProcessOwner(pid: source, rawBundle: "com.apple.WebKit.GPU", owner: web)
+        let direct = CachedProcessOwner(pid: owner, rawBundle: "test.browser", owner: ("test.browser", "Browser", browser))
+        try require(!cached.matches(pid: source, bundle: cached.rawBundle) &&
+                    direct.matches(pid: owner, bundle: direct.rawBundle) &&
+                    !direct.matches(pid: source, bundle: direct.rawBundle) &&
+                    !direct.matches(pid: owner, bundle: "test.other"),
+                    "Always recheck WebKit and reused PIDs while preserving direct app caching")
         try require(AudioManagementPolicy.isMixerApp("local.appmixer.prototype")
                     && AudioManagementPolicy.isMixerApp("com.aruistar.mixglide")
                     && !AudioManagementPolicy.isMixerApp("com.aruistar.mixglide.test")
                     && AudioManagementPolicy.isMixerOutput("local.appmixer.legacy")
                     && AudioManagementPolicy.isMixerOutput("com.aruistar.mixglide.aggregate.current")
                     && !AudioManagementPolicy.isMixerOutput("speakers"), "Exclude only the mixer's own devices and apps")
-        print("PASS: public owner lookup, unresolved WebKit, current and previous app exclusions")
+        print("PASS: embedded and shared WebKit ownership, changing host and cache invalidation, current and previous app exclusions")
     }
 
     private static func checkMeterPermissionFeedback() throws {
@@ -850,6 +891,17 @@ enum RouteAndDSPChecks {
         try require(!shouldManageRoute(idle, preference: nil), "Pinning must not start processing.")
         var active = idle
         active.active = true
+        let web = AudioApp(id: "com.apple.WebKit.GPU.unresolved.1", name: "Web", processes: [91],
+                           active: true, sourceDevices: [9])
+        var quiet = web
+        quiet.active = false
+        try require(shown([quiet], 0).isEmpty && !visibility.hasUnidentifiedWebAudio, "No hint for idle WebKit")
+        try require(shown([web], 0).isEmpty && visibility.hasUnidentifiedWebAudio, "WebKit is a hint, not a slider")
+        try require(shown([web, active], 0) == [active] && visibility.hasUnidentifiedWebAudio,
+                    "Preserve the controllable app without assigning the web stream to it")
+        try require(shown([web], 0, warning: true) == [web], "Do not hide a real route warning")
+        try require(shown([quiet], 8).isEmpty && !visibility.hasUnidentifiedWebAudio, "Expire the hint after a pause")
+        visibility = PanelAppVisibility()
         try require(shown([active], 1) == [active] && shown([idle], 8) == [idle], "Brief pauses keep the row.")
         try require(shown([idle], 9).isEmpty && shown([idle], 9, warning: true) == [idle],
                     "Idle rows expire without suppressing safety failures.")

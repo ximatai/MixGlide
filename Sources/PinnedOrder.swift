@@ -32,6 +32,7 @@ struct PinnedOrder {
 // an audio process while its host app is still running.
 struct PanelAppVisibility {
     private var recent: [String: (name: String, until: ContinuousClock.Instant)] = [:]
+    private(set) var hasUnidentifiedWebAudio = false
 
     mutating func rows(_ discovered: [AudioApp], pinned: [String: PinnedApplication],
                        policy: AudioManagementPolicy, now: ContinuousClock.Instant,
@@ -50,6 +51,13 @@ struct PanelAppVisibility {
             }
             rows.append(AudioApp(id: id, name: name, url: nil, processes: [], active: false, sourceDevices: []))
         }
-        return rows
+        // Keep the audio inventory intact for held taps and ownership changes.
+        // Only collapse informational helpers, never an actual route warning.
+        hasUnidentifiedWebAudio = false
+        return rows.filter { app in
+            guard !app.hasResolvedOwner, !needsAttention(app) else { return true }
+            hasUnidentifiedWebAudio = true
+            return false
+        }
     }
 }

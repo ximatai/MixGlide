@@ -50,6 +50,7 @@ struct MixerVolumeDraft {
     @State private var focusedIssueRowID: AudioApp.ID?
     @State private var sceneUndoBlocked = false
     @State private var confirmingSoftwareVolumeQuit = false
+    @State private var showingWebAudioHelp = false
     @State private var activityPanelVisible = false
     @State private var systemOutputCancellationRevision: UInt = 0
     @State private var expiredActivityDeadline: ContinuousClock.Instant?
@@ -101,6 +102,11 @@ struct MixerVolumeDraft {
             Button(L10n.text("OK"), role: .cancel) {}
         } message: {
             Text(L10n.text("This undo made no changes. Every app changed by the scene must be safe to restore."))
+        }
+        .alert(L10n.text("Web audio"), isPresented: $showingWebAudioHelp) {
+            Button(L10n.text("OK"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("A web audio stream was detected, but its app could not be identified. Adjust the volume in the page or player."))
         }
         .alert(L10n.text("Quit MixGlide?"), isPresented: $confirmingSoftwareVolumeQuit) {
             Button(L10n.text("Quit MixGlide"), role: .destructive) { NSApplication.shared.terminate(nil) }
@@ -237,9 +243,12 @@ struct MixerVolumeDraft {
             }
             if model.showMeterPermissionGuidance { meterPermissionGuidance }
             if rows.isEmpty {
-                Text(L10n.text("Apps appear here when they play audio."))
+                Text(model.hasUnidentifiedWebAudio
+                     ? L10n.text("Web audio detected. Adjust volume in the player.")
+                     : L10n.text("Apps appear here when they play audio."))
                     .foregroundStyle(.secondary)
                     .font(.callout)
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, minHeight: 72)
             } else {
                 ScrollView {
@@ -435,6 +444,9 @@ struct MixerVolumeDraft {
         if showRetryAll {
             Button(L10n.text("Retry All")) { model.retryAll() }
                 .disabled(model.sceneChangePending)
+        }
+        if model.hasUnidentifiedWebAudio {
+            Button(L10n.text("About Web Audio…")) { showingWebAudioHelp = true }
         }
         Divider()
         Button(L10n.text("Settings…")) {

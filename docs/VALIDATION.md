@@ -2,6 +2,20 @@
 
 The user confirmed that Tone A switched from DELL U2520DR to the Mac mini speakers on [0.2.0 Build 20](阶段复核.md). The user also confirmed that per-device volume memory and device disconnection and reconnection worked as expected. Sleep/wake recovery still needs hardware validation.
 
+## Build 55 · WebKit host discovery in the sandbox
+
+On December 12, 2026, a read-only comparison on macOS 27.2.1 found a Safari client and five shared WebKit GPU clients. The optional responsibility query associated one with Safari in both sandboxed and unsandboxed probes. During existing playback, the sandboxed Build 54 inventory reported an idle Safari client and an active unresolved WebKit GPU client. Build 55 reported the same two Core Audio objects together under active Safari. The other four WebKit helpers remained outside Safari. This verifies attribution on that Mac. It does not verify audible gain, simultaneous playback or future OS compatibility.
+
+Offline tests cover invalid and changed PIDs, missing or mismatched host metadata, WebKit cache invalidation and 3,000 simulated inventory changes. The beta passed the localization checks and five read-only panel cycles. A separate Release archive passed the bundle audit, including the absence of a hard link dependency on the optional lookup. No playback was started and no volume or output writes were requested by the checks.
+
+## Build 54 · Web audio attribution
+
+On December 12, 2026, sandboxed and unsandboxed read-only probes found five shared WebKit GPU clients in Core Audio. For the same PIDs, NSRunningApplication returned a shared location for four and no URL for one. SecCodeCopyPath returned shared code for all five. Neither probe established a host. The sandboxed inventory grouped a direct Safari client and a Chrome helper under their respective apps. Edge was idle and only its installed bundle structure was checked.
+
+Only a synthetic embedded XPC fixture passed the new host check. Shared helpers, unrelated paths and mismatched identifiers stayed unresolved. Verify actual playback with Safari, Chrome and Edge individually and with a second WebKit app before claiming browser coverage. Check that changing one app never affects the other.
+
+The beta passed 285 localization keys, 3,000 inventory transitions and five read-only HAL cycles with the default device unchanged. The local Release archive passed its bundle audit. After replacing Build 53, the live panel showed the idle state. Web-only and mixed states were checked with simulated inputs across both layouts and both languages. No test audio was started.
+
 ## Build 53 · Audio process transfers
 
 The initial manual [MixGlide CI](XCODE-CLOUD.md) build of `5aae7a8` completed on Xcode 27.2 and macOS 27.2.1. GitHub received a successful macOS check. This baseline predates the post-build script. A separate local Release archive signed with Apple Development passed the bundle audit with the expected team, sandbox and Hardened Runtime enabled, and debugging disabled. No distribution was performed.

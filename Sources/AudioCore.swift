@@ -23,6 +23,11 @@ struct CachedProcessOwner {
     let pid:pid_t
     let rawBundle:String
     let owner:(String,String,URL?)
+
+    func matches(pid: pid_t, bundle: String) -> Bool {
+        // A shared service can acquire a host or change it without a new HAL object.
+        self.pid == pid && rawBundle == bundle && !bundle.hasPrefix("com.apple.WebKit.")
+    }
 }
 enum HAL {
     static func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
@@ -144,11 +149,30 @@ enum HAL {
         return URL(fileURLWithPath: NSString.path(withComponents: Array(parts[...index])), isDirectory: true)
     }
 
+    // A shared XPC path, a matching device, or a running browser alone cannot
+    // identify the client. Require two public observations of the same PID.
+    static func confirmedWebHost(application: URL?, identifier: String?, code: URL?) -> URL? {
+        guard let application, let identifier, !identifier.isEmpty,
+              !identifier.hasPrefix("com.apple.WebKit."), application.pathExtension == "app",
+              let code, code.pathExtension == "xpc", let outer = containingApp(code),
+              outer.standardizedFileURL.path == application.standardizedFileURL.path,
+              Bundle(url: outer)?.bundleIdentifier == identifier else { return nil }
+        return outer
+    }
+
     static func owner(pid: pid_t, fallback: String) -> (String, String, URL?) {
+        let app = NSRunningApplication(processIdentifier: pid)
         if fallback.hasPrefix("com.apple.WebKit.") {
+            if let app, app.activationPolicy == .regular, let id = app.bundleIdentifier,
+               let host = confirmedWebHost(application: app.bundleURL, identifier: id, code: codeURL(pid: pid)),
+               !app.isTerminated {
+                return (id, app.localizedName ?? host.deletingPathExtension().lastPathComponent, host)
+            }
+            if let host = WebKitHost.resolve(pid) {
+                return (host.id, host.name, host.url)
+            }
             return (fallback + ".unresolved.\(pid)", L10n.text("WebKit audio process (owner unknown)"), nil)
         }
-        let app = NSRunningApplication(processIdentifier: pid)
         if let location = app?.bundleURL ?? app?.executableURL ?? codeURL(pid: pid),
            let url = containingApp(location), let bundle = Bundle(url: url),
            let id = bundle.bundleIdentifier, !id.isEmpty,
@@ -178,7 +202,7 @@ enum HAL {
             guard let pid = try? value(object, kAudioProcessPropertyPID, pid_t(0)), pid > 0, pid != getpid(),
                   let bundle = try? string(object, kAudioProcessPropertyBundleID), !bundle.isEmpty, !AudioManagementPolicy.isMixerApp(bundle) else { continue }
             let resolved:(String,String,URL?)
-            if let old = cache[object], old.pid == pid, old.rawBundle == bundle {
+            if let old = cache[object], old.matches(pid: pid, bundle: bundle) {
                 resolved = old.owner
             } else {
                 resolved = owner(pid: pid, fallback: bundle)

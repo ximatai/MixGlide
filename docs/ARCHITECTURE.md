@@ -1,10 +1,22 @@
 # Architecture and retrospective
 
+## MixGlide 0.3.0 · WebKit host discovery
+
+HAL first checks whether a WebKit service is embedded in a matching app. A shared service can also be identified by the optional macOS responsibility lookup isolated in [WebKitHost.swift](../Sources/WebKitHost.swift). The lookup is undocumented and dynamically resolved. A regular running app, matching bundle metadata and the same responsible PID before and after reading the host are required. A missing symbol or an invalid or changed host leaves the service unresolved. The mixer never selects a browser based on which window is frontmost, which device is playing or which browsers are running.
+
+WebKit mappings are refreshed on every inventory, even when both the PID and the Core Audio object ID remain the same. Ordinary app identities retain their cache. Confirmed transfers use the same controller handoff described below. A missing host is still distinct from a transfer. The process tree walk remains removed, and the app retains its sandbox and Hardened Runtime.
+
 ## MixGlide 0.2.1 · Audio process ownership
 
 A live Core Audio object can be absent from an app's group either because its owner is unknown or because another app now owns it. Only the second observation confirms a transfer. Before starting or extending any application route, `AudioController` removes confirmed transfers from their previous taps. It keeps siblings whose identity is temporarily unreadable. The last transferred member retires that tap.
 
 When the old tap rejects an update or cleanup is uncertain, the controller checks both active and quarantined sessions for conflicting membership. A receiving route that only covers part of its app waits with its output stopped. A later successful scan can complete the handoff. Failed cleanup can still require quitting MixGlide. The controller never infers a browser from a shared WebKit process, and no ownership lookup runs in the realtime callback.
+
+## Build 54 · Web audio
+
+For a WebKit client, HAL checks the same PID through NSRunningApplication and SecCodeCopyPath. The running application must be live and regular. confirmedWebHost requires an embedded XPC whose enclosing app matches the application URL and bundle identifier. Shared system helpers retain separate unresolved identities. A running browser or a common output device cannot establish ownership.
+
+PanelAppVisibility collapses informational unresolved rows into one flag after applying the usual visibility rules. Route warnings stay visible. The controller still receives the full inventory for ownership changes and held sessions.
 
 ## MixGlide · Build 51
 

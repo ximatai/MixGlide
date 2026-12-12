@@ -72,7 +72,15 @@ debug_library = binary.with_name("MixGlide.debug.dylib")
 if debug_library.exists():
     require(args.debug, "Debug library in a non-Debug build")
     executable += debug_library.read_bytes()
-for symbol in (b"responsibility_get_pid_responsible_for_pid", b"_proc_pidinfo", b"_proc_pidpath",
+# WebKit attribution is optional at runtime. Strong linking would make the
+# entire app unable to start on a system without the undocumented symbol.
+lookup = b"responsibility_get_pid_responsible_for_pid"
+require(lookup in executable, "Missing optional WebKit lookup")
+for image in (binary, debug_library):
+    if image.exists():
+        require(lookup not in subprocess.check_output(["nm", "-u", str(image)]),
+                "WebKit lookup must not be a link dependency")
+for symbol in (b"_proc_pidinfo", b"_proc_pidpath",
                b"x-apple.systempreferences:"):
     require(symbol not in executable, "Legacy process lookup or settings URL present")
 # Swift can inline strings of up to 15 bytes directly into instructions.
@@ -82,4 +90,4 @@ for flag in (b"--review-settings", b"--acceptance-check", b"--beta-import-prefer
     require((flag in executable) == args.beta, "Unexpected local review command set: " + flag.decode())
 if not args.beta:
     require(b"ScreenCaptureKit.framework" not in executable, "Local screenshot dependency in release build")
-print("PASS: MixGlide identity, icon, localizations, privacy manifest, sandbox, known private symbols and build mode")
+print("PASS: MixGlide identity, icon, localizations, privacy manifest, sandbox, optional WebKit lookup and build mode")
