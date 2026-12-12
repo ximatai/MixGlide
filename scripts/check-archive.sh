@@ -2,7 +2,7 @@
 # Build a local Release archive. Never request provisioning updates or upload it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if (( $# == 0 )); then
+if (( $# == 0 )) || [[ $# == 1 && "$1" == --test-dmg ]]; then
   kind=release
   signing=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=)
   audit=()
@@ -11,7 +11,7 @@ elif (( $# == 2 )) && [[ "$1" == --development && "$2" =~ '^[A-Z0-9]{10}$' ]]; t
   signing=(CODE_SIGN_STYLE=Automatic "CODE_SIGN_IDENTITY=Apple Development" "DEVELOPMENT_TEAM=$2")
   audit=(--development-team "$2")
 else
-  printf 'Usage: %s [--development TEAM_ID]\n' "$0" >&2
+  printf 'Usage: %s [--test-dmg | --development TEAM_ID]\n' "$0" >&2
   exit 2
 fi
 mkdir -p build
@@ -25,3 +25,6 @@ xcodebuild -quiet -project MixGlide.xcodeproj -scheme MixGlide \
   "${signing[@]}" COMPILER_INDEX_STORE_ENABLE=NO archive
 python3 scripts/audit-bundle.py "${audit[@]}" "$archive/Products/Applications/MixGlide.app"
 ./scripts/check-localization.sh --resources-only "$archive/Products/Applications/MixGlide.app"
+if [[ "${1:-}" == --test-dmg ]]; then
+  ./scripts/package-release.sh --test-dmg "$archive"
+fi

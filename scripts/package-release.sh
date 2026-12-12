@@ -1,0 +1,72 @@
+#!/bin/zsh
+# A test image never uses a developer account. Signing and notarization are
+# explicit local operations, and never write credentials to the checkout.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+die() { print -u2 -- "$1"; exit 1; }
+version="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
+[[ "$version" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]] || die "Unexpected marketing version"
+if [[ $# == 2 && "$1" == --test-dmg ]]; then
+  archive="$2"
+  name="MixGlide-$version-arm64-LOCAL-ONLY"
+  verification=--test-dmg
+  team=""
+elif [[ $# == 3 && "$1" == --notarize && "$2" =~ '^[A-Z0-9]{10}$' && -n "$3" ]]; then
+  team="$2"
+  verification="$team"
+  profile="$3"
+  name="MixGlide-$version-arm64"
+  [[ -z "$(git status --porcelain)" ]] || die "Use a clean checkout of v$version"
+  revision="$(git rev-parse HEAD)"
+  [[ "$(git rev-parse --verify "refs/tags/v$version^{commit}")" == "$revision" ]] || die "HEAD must match v$version"
+  identities="$(security find-identity -v -p codesigning | awk -v team="$team" '/"Developer ID Application: / && index($0, "(" team ")") {print $2}')"
+  [[ "$identities" =~ '^[0-9A-Fa-f]{40}$' ]] || die "Expected exactly one valid Developer ID Application identity for the selected team"
+  identity="$identities"
+else
+  die "Usage: $0 --test-dmg ARCHIVE | --notarize TEAM_ID KEYCHAIN_PROFILE"
+fi
+
+mkdir -p build
+out="$(mktemp -d "$PWD/build/package.XXXXXX")"
+print "Package directory: $out"
+stage="$out/stage"
+mkdir "$stage"
+app="$stage/MixGlide.app"
+dmg="$out/$name.dmg"
+
+notarize() {
+  local submission="$1" result="$out/$2.json"
+  xcrun notarytool submit "$submission" --keychain-profile "$profile" --wait --timeout 45m --output-format json > "$result"
+  [[ "$(plutil -extract status raw "$result")" == Accepted ]] || die "Notarization failed. See $result"
+}
+
+if [[ -n "$team" ]]; then
+  # Xcode's synchronized source folders must not include ignored local files.
+  mkdir "$out/source"
+  git archive "$revision" | tar -xf - -C "$out/source"
+  (cd "$out/source"; ./Tests/run-offline-checks.sh; ./scripts/check-archive.sh)
+  archives=("$out"/source/build/release.*/MixGlide.xcarchive)
+  (( ${#archives} == 1 )) || die "Expected a single archive"
+  archive="$archives[1]"
+fi
+sourceApp="$archive/Products/Applications/MixGlide.app"
+python3 scripts/audit-bundle.py "$sourceApp"
+ditto "$sourceApp" "$app"
+cp LICENSE "$stage/LICENSE.txt"
+ln -s /Applications "$stage/Applications"
+if [[ -n "$team" ]]; then
+  codesign --force --sign "$identity" --options runtime --timestamp --entitlements MixGlide.entitlements "$app"
+  python3 scripts/audit-bundle.py --developer-id "$team" "$app"
+  ditto -c -k --keepParent --norsrc "$app" "$out/application.zip"
+  notarize "$out/application.zip" application
+  xcrun stapler staple "$app"
+fi
+hdiutil create -quiet -fs HFS+ -format UDZO -srcfolder "$stage" -volname MixGlide "$dmg"
+if [[ -n "$team" ]]; then
+  codesign --sign "$identity" --timestamp "$dmg"
+  notarize "$dmg" image
+  xcrun stapler staple "$dmg"
+fi
+(cd "$out"; shasum -a 256 "$name.dmg" > SHA256SUMS)
+./scripts/verify-dmg.sh "$dmg" "$verification"
+print "Verified $dmg"

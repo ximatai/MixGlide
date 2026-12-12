@@ -1,0 +1,41 @@
+name: Verify GitHub Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag at the tip of main (for example v0.3.0)
+        required: true
+        type: string
+      publish:
+        description: Publish the verified draft
+        required: true
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'ximatai/MixGlide' && github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 10
+    # GitHub requires write access to read unpublished release assets.
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the draft against this commit and the expected signing team
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          SIGNING_TEAM: ${{ vars.MIXGLIDE_TEAM_ID }}
+          PUBLISH: ${{ inputs.publish }}
+        run: ./scripts/verify-release.sh

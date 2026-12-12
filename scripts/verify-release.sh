@@ -1,0 +1,50 @@
+#!/bin/zsh
+# Only a manual dispatch from main can request publication. No signing key is needed.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+die() { print -u2 -- "$1"; exit 1; }
+repo=ximatai/MixGlide
+[[ "${GITHUB_REPOSITORY:-}" == "$repo" && "${GITHUB_REF:-}" == refs/heads/main &&
+   "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]] || die "Use the manual workflow on main"
+[[ "${SIGNING_TEAM:-}" =~ '^[A-Z0-9]{10}$' ]] || die "Set the MIXGLIDE_TEAM_ID repository variable"
+version="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
+tag="v$version"
+[[ "${RELEASE_TAG:-}" == "$tag" && "$version" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]] || die "Tag must be $tag"
+[[ "${PUBLISH:-}" == true || "${PUBLISH:-}" == false ]] || die "Select verify or publish"
+sha="$(git rev-parse HEAD)"
+[[ "$sha" == "$GITHUB_SHA" ]] || die "Checkout does not match the workflow commit"
+base="repos/$repo"
+image="MixGlide-$version-arm64.dmg"
+verify_commit() {
+  [[ "$(gh api "$base/commits/main" --jq .sha)" == "$sha" ]] || die "main has moved"
+  [[ "$(gh api "$base/commits/refs%2Ftags%2F$tag" --jq .sha)" == "$sha" ]] || die "Tag does not match main"
+  [[ "$(gh api "$base/actions/workflows/ci.yml/runs?head_sha=$sha&event=push" --jq '.workflow_runs[0].conclusion')" == success ]] ||
+    die "The most recent push CI for this commit has not passed"
+}
+draft() {
+  gh release view "$tag" --repo "$repo" --json databaseId,tagName,isDraft,assets |
+    jq -ceS --arg tag "$tag" --arg image "$image" '
+      select(.isDraft and .tagName == $tag)
+      | select((.assets | map(.name) | sort) == ([$image, "SHA256SUMS"] | sort))
+      | select(all(.assets[]; .state == "uploaded" and (.digest | startswith("sha256:"))))
+      | {id: .databaseId, assets: [.assets[] | {name, digest}] | sort_by(.name)}'
+}
+verify_commit
+before="$(draft)" || die "Expected a draft with only the DMG and SHA256SUMS"
+dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mixglide-release.XXXXXX")"
+trap 'rm -rf "$dir"' EXIT
+gh release download "$tag" --repo "$repo" --dir "$dir" --pattern "$image" --pattern SHA256SUMS
+for file in "$image" SHA256SUMS; do
+  digest="$(shasum -a 256 "$dir/$file" | awk '{print $1}')"
+  jq -e --arg name "$file" --arg digest "sha256:$digest" 'any(.assets[]; .name == $name and .digest == $digest)' <<< "$before" >/dev/null ||
+    die "Downloaded file differs from draft: $file"
+done
+./scripts/verify-dmg.sh "$dir/$image" "$SIGNING_TEAM"
+verify_commit
+[[ "$(draft)" == "$before" ]] || die "The draft changed during verification"
+if [[ "$PUBLISH" == true ]]; then
+  id="$(jq -r .id <<< "$before")"
+  gh api --method PATCH "$base/releases/$id" -F draft=false --jq .html_url
+else
+  print "Verified $tag. The release remains a draft."
+fi

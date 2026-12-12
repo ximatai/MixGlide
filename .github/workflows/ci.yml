@@ -31,5 +31,7 @@ jobs:
           xcodebuild -version
       - name: Run offline routing, DSP, device and startup checks
         run: ./Tests/run-offline-checks.sh
-      - name: Archive Release and verify the signed bundle
-        run: ./scripts/check-archive.sh
+      - name: Verify Release, translations and a local test DMG
+        run: ./scripts/check-archive.sh --test-dmg
+      - name: Test release safeguards with a simulated GitHub draft
+        run: ./Tests/run-release-checks.sh

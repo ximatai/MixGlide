@@ -17,6 +17,7 @@ mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--beta", action="store_true", help="expect local review commands")
 mode.add_argument("--debug", action="store_true", help="allow Xcode's debug entitlement and debug dylib")
 mode.add_argument("--development-team", metavar="TEAM_ID", help="verify Apple Development signing for a Release build")
+mode.add_argument("--developer-id", metavar="TEAM_ID", help="require a timestamped Developer ID Application signature")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 app = args.bundle
@@ -24,15 +25,20 @@ contents = app / "Contents"
 resources = contents / "Resources"
 binary = contents / "MacOS" / "MixGlide"
 subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
-if args.development_team is not None:
+team = args.developer_id if args.developer_id is not None else args.development_team
+if team is not None:
+    require(bool(team), "Missing team identifier")
+    identity = "Developer ID Application" if args.developer_id else "Apple Development"
     signature = subprocess.check_output(
         ["codesign", "-dvvv", str(app)], stderr=subprocess.STDOUT, text=True).splitlines()
-    require(any(line.startswith("Authority=Apple Development:") for line in signature),
-            "Expected an Apple Development signature")
-    require(f"TeamIdentifier={args.development_team}" in signature, "Unexpected signing team")
+    require(any(line.startswith(f"Authority={identity}:") for line in signature),
+            f"Expected a {identity} signature")
+    require(f"TeamIdentifier={team}" in signature, "Unexpected signing team")
     require(any(line.startswith("CodeDirectory ") and "runtime" in line for line in signature),
             "Hardened Runtime is disabled")
-    print("PASS: Apple Development signature, expected team and Hardened Runtime")
+    if args.developer_id:
+        require(any(line.startswith("Timestamp=") for line in signature), "No secure timestamp")
+    print(f"PASS: {identity} signature, expected team and Hardened Runtime")
 source = plistlib.loads((root / "Info.plist").read_bytes())
 info = plistlib.loads((contents / "Info.plist").read_bytes())
 for key, value in source.items():

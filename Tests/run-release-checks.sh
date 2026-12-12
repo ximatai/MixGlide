@@ -1,0 +1,68 @@
+#!/bin/zsh
+# Exercise the publication gate with a private copy of the verifier, a fake
+# draft and a mock CLI. No GitHub account, actual uploads or signing needed.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+fixture="$(mktemp -d "${TMPDIR:-/tmp}/mixglide-dispatch.XXXXXX")"
+trap 'rm -rf "$fixture"' EXIT
+mkdir "$fixture/scripts" "$fixture/bin"
+cp scripts/verify-release.sh "$fixture/scripts/"
+cp Info.plist "$fixture/"
+version="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
+export GITHUB_REPOSITORY=ximatai/MixGlide GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch
+export SIGNING_TEAM=TESTDEMO12 RELEASE_TAG="v$version" GITHUB_SHA=abcd1234 PUBLISH=false
+export FIXTURE="$fixture" RUNNER_TEMP="$fixture" PATH="$fixture/bin:$PATH"
+unset GH_TOKEN GITHUB_TOKEN
+cat > "$fixture/bin/git" <<'MOCK'
+#!/bin/zsh
+[[ "$*" == "rev-parse HEAD" ]] || exit 1
+print "$GITHUB_SHA"
+MOCK
+cat > "$fixture/scripts/verify-dmg.sh" <<'MOCK'
+#!/bin/zsh
+[[ "$2" == TESTDEMO12 && "$TEST_CASE" != bad_signature ]] || exit 1
+touch "$FIXTURE/verified"
+MOCK
+cat > "$fixture/bin/gh" <<'MOCK'
+#!/bin/zsh
+set -eu
+case "$1 $2" in
+  "api --method")
+    [[ "$*" == *"PATCH repos/ximatai/MixGlide/releases/125 -F draft=false"* && -e "$FIXTURE/verified" ]]
+    touch "$FIXTURE/published" ;;
+  "api repos/ximatai/MixGlide/commits/"*)
+    if [[ "$TEST_CASE" == changed && -e "$FIXTURE/verified" ]]; then echo different; else echo "$GITHUB_SHA"; fi ;;
+  "api repos/ximatai/MixGlide/actions/"*)
+    if [[ "$TEST_CASE" == failed_ci ]]; then echo failure; else echo success; fi ;;
+  "release view")
+    id=125
+    if [[ "$TEST_CASE" == swapped && -e "$FIXTURE/verified" ]]; then id=126; fi
+    digest="$(printf abc | shasum -a 256 | awk '{print $1}')"
+    jq -n --arg tag "$RELEASE_TAG" --argjson id "$id" --arg d "sha256:$digest" --arg test "$TEST_CASE" '
+      {databaseId:$id, tagName:$tag, isDraft:($test!="not_draft"),
+       assets: (["MixGlide-"+($tag|ltrimstr("v"))+"-arm64.dmg", "SHA256SUMS"] +
+       (if $test=="extra" then ["other"] else [] end) | map({name:., state:"uploaded", digest:$d}))}' ;;
+  "release download")
+    while [[ "$1" != --dir ]]; do shift; done
+    printf abc > "$2/MixGlide-${RELEASE_TAG#v}-arm64.dmg"
+    printf abc > "$2/SHA256SUMS"
+    if [[ "$TEST_CASE" == tamper ]]; then printf changed >> "$2/SHA256SUMS"; fi ;;
+  *) exit 1 ;;
+esac
+MOCK
+chmod +x "$fixture/bin/"* "$fixture/scripts/"*.sh
+export TEST_CASE=success
+"$fixture/scripts/verify-release.sh"
+[[ -e "$fixture/verified" && ! -e "$fixture/published" ]]
+export PUBLISH=true
+"$fixture/scripts/verify-release.sh"
+[[ -e "$fixture/published" ]]
+rm "$fixture/published"
+for TEST_CASE in failed_ci not_draft tamper bad_signature extra swapped changed; do
+  rm -f "$fixture/verified"
+  if "$fixture/scripts/verify-release.sh" >/dev/null 2>&1 || [[ -e "$fixture/published" ]]; then
+    print -u2 "Unexpected success for $TEST_CASE"
+    exit 1
+  fi
+done
+print "PASS: simulated verification, explicit publish and seven publication blockers"
