@@ -24,3 +24,4 @@ xcodebuild -quiet -project MixGlide.xcodeproj -scheme MixGlide \
   -derivedDataPath "$out/DerivedData" -archivePath "$archive" -jobs 3 \
   "${signing[@]}" COMPILER_INDEX_STORE_ENABLE=NO archive
 python3 scripts/audit-bundle.py "${audit[@]}" "$archive/Products/Applications/MixGlide.app"
+./scripts/check-localization.sh --resources-only "$archive/Products/Applications/MixGlide.app"
