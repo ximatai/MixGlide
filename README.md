@@ -51,3 +51,9 @@ open build/MixGlide.app
 - [架构与边界](docs/ARCHITECTURE.md) · [路由安全审计](docs/ROUTE-AUDIT-0.1.1.md)
 - [验证记录](docs/VALIDATION.md) · [隔离音频回归](docs/TEST_REVIEW.md) · [阶段变更与实测状态](docs/阶段复核.md)
 - [MixGlide 图标与编辑说明](docs/design/MixGlide.md) · [Compact 设计说明](docs/design/AppMixer-Compact-设计说明.md) · [路线图与后续验收](docs/功能迭代路线图.md) · [公开问题证据与用例](docs/EVIDENCE.md)
+
+## 开源许可
+
+[MixGlide](https://github.com/ximatai/MixGlide) 是免费开源软件，采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-only`）。
+
+MixGlide is free and open-source software licensed under the [GNU General Public License, version 3 only](LICENSE).
