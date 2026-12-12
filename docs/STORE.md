@@ -4,7 +4,7 @@
 
 ## 名称与标识
 
-应用包、窗口、菜单、权限提示和两种语言的显示名统一为 **MixGlide**。本机选用 `com.aruistar.mixglide`，沿用当前开发者团队已有的命名空间。这个值尚未在开发者后台注册。AppMixer 仅用于区分旧版、本机升级和历史记录。
+应用包、窗口、菜单、权限提示和两种语言的显示名统一为 **MixGlide**。本机选用 `com.aruistar.mixglide`，沿用当前开发者团队已有的命名空间。正式注册状态仍需在开发者后台核对。AppMixer 仅用于区分旧版、本机升级和历史记录。
 
 | 语言 | 商店名称草案 | 副标题草案 |
 | --- | --- | --- |
@@ -19,12 +19,22 @@
 
 ## 构建与审核
 
+[MixGlide CI](XCODE-CLOUD.md) 负责日常编译和离线回归。当前只配置了 Xcode Cloud 的 macOS Build 动作。开发团队签名归档、商店记录和 TestFlight 分发仍需单独核对。
+
 在仓库根目录执行以下两条命令。前者构建本机内测包并运行只读验收，后者单独归档 Xcode 的 Release 方案。二者都采用本机 ad-hoc 签名。
 
 ```sh
 ./scripts/build-beta.sh --live-readonly
 ./scripts/check-archive.sh
 ```
+
+如已在本机配置 Apple Development 证书，可把团队标识填入本机的 `DEVELOPMENT_TEAM` 环境变量，运行以下命令复核开发签名。
+
+```sh
+./scripts/check-archive.sh --development "$DEVELOPMENT_TEAM"
+```
+
+该命令在独立目录生成 Release 归档，核对开发签名、团队、Hardened Runtime、沙盒和调试权限。团队只传给本次构建，不修改工程，不请求自动更新签名配置，也不上传归档。开发签名用于本机验证，仍需单独完成分发签名与 TestFlight 验证。
 
 - `MixGlide.xcodeproj` 的共享方案面向 Apple Silicon 和 macOS 26+。Release 不定义 `LOCAL_BETA`，不提供截图、偏好导入、本机音频清单和自测入口。不要上传 `build-beta.sh` 生成的 ZIP 或本地 ad-hoc 归档。
 - 应用图标由 Xcode 编译 [AppIcon.icon](../Resources/AppIcon.icon/icon.json)。归档前按[图标验收步骤](design/MixGlide.md)检查默认、深色、透明和着色外观。设计预览图只用于复核。

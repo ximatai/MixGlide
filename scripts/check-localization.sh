@@ -2,8 +2,19 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-python3 - <<'PY'
-import json,re,subprocess,pathlib,plistlib
+if (( $# == 0 )); then
+  bundle=build/MixGlide.app
+  mode=beta
+elif (( $# == 2 )) && [[ "$1" == --resources-only ]]; then
+  bundle="$2"
+  mode=resources
+else
+  printf 'Usage: %s [--resources-only /path/to/MixGlide.app]\n' "$0" >&2
+  exit 2
+fi
+python3 -I - "$bundle" "$mode" <<'PY'
+import json,re,subprocess,pathlib,plistlib,sys
+contents=pathlib.Path(sys.argv[1])/'Contents'
 root=pathlib.Path.cwd(); catalog=json.loads((root/'Resources/Localizable.xcstrings').read_text())['strings']
 used=set()
 for file in (root/'Sources').glob('*.swift'):
@@ -16,7 +27,7 @@ for table,entries in [('Localizable',catalog),('InfoPlist',info)]:
     for key,item in entries.items():
         assert item.get('extractionState')=='manual',(table,key,'check Xcode sync')
     for lang in ('en','zh-Hans'):
-        path=root/'build/MixGlide.app/Contents/Resources'/f'{lang}.lproj'/f'{table}.strings'
+        path=contents/'Resources'/f'{lang}.lproj'/f'{table}.strings'
         compiled=plistlib.loads(subprocess.check_output(['plutil','-convert','xml1','-o','-',str(path)]))
         for key,item in entries.items():
             unit=item['localizations'][lang]['stringUnit']
@@ -28,7 +39,13 @@ for table,entries in [('Localizable',catalog),('InfoPlist',info)]:
         en,zh=[item['localizations'][lang]['stringUnit']['value'] for lang in ('en','zh-Hans')]
         signature=lambda s: sorted(re.findall(r'%(?:\d+\$)?(?:lld|ld|d|@)',s))
         assert signature(en)==signature(zh),key
-binary=str(root/'build/MixGlide.app/Contents/MacOS/MixGlide')
+if sys.argv[2]=='resources':
+    print(f'PASS: {len(used)} keys; compiled EN/ZH resources, permission text and format arguments')
+    sys.exit(0)
+# A normal app ignores this beta-only flag and would start the menu-bar UI.
+binary=contents/'MacOS/MixGlide'
+if b'--localization-check' not in binary.read_bytes():
+    sys.exit('FAIL: missing --localization-check. Build the local beta or use --resources-only.')
 for lang,expected in [('en','en'),('zh-Hans','zh-Hans'),('ja','en')]:
     r=json.loads(subprocess.check_output([binary,'--localization-check','-AppleLanguages',f'({lang})'],text=True))
     assert r['menu']==catalog['Follow System']['localizations'][expected]['stringUnit']['value'],(lang,r)
@@ -60,7 +77,7 @@ for catalog in "$scratch"/*.xcstrings; do
   xcrun xcstringstool compile "$catalog" --language en --output-directory "$scratch/Pseudo.app/Contents/Resources"
 done
 "$scratch/Pseudo.app/Contents/MacOS/Probe" -AppleLanguages '(en)' > "$scratch/result.txt"
-python3 - "$scratch/result.txt" <<'PY'
+python3 -I - "$scratch/result.txt" <<'PY'
 import pathlib,sys
 lines=pathlib.Path(sys.argv[1]).read_text().splitlines()
 assert len(lines)==3 and all('Extended localized text' in s for s in lines)

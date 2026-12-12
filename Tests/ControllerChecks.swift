@@ -114,6 +114,9 @@ private final class TestHardware: AudioRouteBackend {
     }
     let inventory = Mutex<[AudioApp]?>(nil)
     let tapEvents = Mutex<[TapEvent]>([])
+    // Check every successful tap mutation, including intermediate states that
+    // are no longer visible by the time a controller update returns.
+    let tapOwners = Mutex<[AudioObjectID: ObjectIdentifier]>([:])
     let rejectUpdates = Mutex(false)
     let rejectClose = Mutex(false)
     let defaultID = Mutex<AudioObjectID>(9)
@@ -203,10 +206,25 @@ private final class StalledSession: ApplicationAudioSession {
     init(hardware: TestHardware, processes: [AudioObjectID]) {
         self.hardware = hardware
         self.processes = processes
+        trackMembership(from: [], to: processes)
+    }
+    private func trackMembership(from previous: [AudioObjectID], to next: [AudioObjectID]) {
+        let session = ObjectIdentifier(self)
+        hardware.tapOwners.withLock { owners in
+            for id in previous {
+                precondition(owners[id] == session, "Tap does not own process \(id)")
+                owners.removeValue(forKey: id)
+            }
+            for id in next {
+                precondition(owners[id] == nil, "Overlapping taps on process \(id)")
+                owners[id] = session
+            }
+        }
     }
     func updateProcesses(_ ids: [AudioObjectID]) throws {
         guard ids != processes else { return }
         if hardware.rejectUpdates.withLock({ $0 }) { throw HALFailure(operation: "Mock tap update", code: -1) }
+        trackMembership(from: processes, to: ids)
         hardware.tapEvents.withLock { $0.append(.update(ids)) }
         processes = ids
     }
@@ -229,6 +247,7 @@ private final class StalledSession: ApplicationAudioSession {
     func silenceOutput() {}
     func close() -> Bool {
         if hardware.rejectClose.withLock({ $0 }) { return false }
+        trackMembership(from: processes, to: [])
         hardware.tapEvents.withLock { $0.append(.close(processes)) }
         hardware.closes.withLock { $0 += 1 }
         return true
@@ -478,6 +497,48 @@ private func checkProcessTransfers() async {
     print("PASS: missing owner retains mute, confirmed transfers detach first, failed updates or cleanup block overlap")
 }
 
+private func checkProcessTransferStress() async {
+    let hardware = TestHardware()
+    let intent = RouteRevision()
+    let controller = AudioController(intent: intent, backend: hardware)
+    let owners = ["A", "B", "C", "D", "com.apple.WebKit.GPU.unresolved.777", "com.hd838a.RemoteMic"]
+    let preferences = [
+        "A": Preference(volume: 46, name: "A"),
+        "B": Preference(muted: true, name: "B"),
+        "C": Preference(volume: 80, outputUID: "headphones", name: "C")
+    ]
+    // Fixed seed and owner order make the inventory sequence reproducible.
+    // The extra bucket represents processes that have exited.
+    var seed: UInt64 = 0x520053
+    for step in 0..<3_000 {
+        var groups = Array(repeating: [AudioObjectID](), count: owners.count + 1)
+        for process: AudioObjectID in 1...12 {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            groups[Int(seed >> 32) % groups.count].append(process)
+        }
+        let rows = owners.indices.filter { !groups[$0].isEmpty }.map { i in
+            AudioApp(id: owners[i], name: owners[i], processes: groups[i], active: true, sourceDevices: [9])
+        }
+        hardware.inventory.withLock { $0 = rows }
+        hardware.rejectUpdates.withLock { $0 = step.isMultiple(of: 13) }
+        hardware.discoveryFails.withLock { $0 = step.isMultiple(of: 17) }
+        await controller.update(preferences: preferences, enabled: !step.isMultiple(of: 37),
+                                revision: intent.advance(), scan: true)
+        if step.isMultiple(of: 5) {
+            await controller.update(preferences: preferences, enabled: true, revision: intent.advance(), scan: false)
+        }
+        if step.isMultiple(of: 43) {
+            await controller.setSleeping(true)
+            await controller.setSleeping(false)
+        }
+    }
+    await controller.shutdown()
+    let opened = hardware.opened.withLock { $0.count }
+    precondition(opened > 0 && hardware.closes.withLock { $0 == opened })
+    precondition(hardware.tapOwners.withLock { $0.isEmpty }, "Shutdown must release every process")
+    print("PASS: 3000 inventories across 12 audio objects, no overlapping taps, all sessions released")
+}
+
 private func checkDiscoveryAndMeterRecovery() async {
     let intent = RouteRevision()
     let hardware = TestHardware()
@@ -669,6 +730,7 @@ func checkRouteActivation() async {
     await checkBridgeRecovery()
     await checkUnresolvedPlayer()
     await checkProcessTransfers()
+    await checkProcessTransferStress()
     await checkDiscoveryAndMeterRecovery()
     let intent = RouteRevision()
     let hardware = TestHardware()

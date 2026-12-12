@@ -13,7 +13,10 @@ def require(condition, message):
 
 parser = argparse.ArgumentParser()
 parser.add_argument("bundle", type=Path)
-parser.add_argument("--beta", action="store_true", help="expect local review commands")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--beta", action="store_true", help="expect local review commands")
+mode.add_argument("--debug", action="store_true", help="allow Xcode's debug entitlement and debug dylib")
+mode.add_argument("--development-team", metavar="TEAM_ID", help="verify Apple Development signing for a Release build")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 app = args.bundle
@@ -21,6 +24,15 @@ contents = app / "Contents"
 resources = contents / "Resources"
 binary = contents / "MacOS" / "MixGlide"
 subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+if args.development_team is not None:
+    signature = subprocess.check_output(
+        ["codesign", "-dvvv", str(app)], stderr=subprocess.STDOUT, text=True).splitlines()
+    require(any(line.startswith("Authority=Apple Development:") for line in signature),
+            "Expected an Apple Development signature")
+    require(f"TeamIdentifier={args.development_team}" in signature, "Unexpected signing team")
+    require(any(line.startswith("CodeDirectory ") and "runtime" in line for line in signature),
+            "Hardened Runtime is disabled")
+    print("PASS: Apple Development signature, expected team and Hardened Runtime")
 source = plistlib.loads((root / "Info.plist").read_bytes())
 info = plistlib.loads((contents / "Info.plist").read_bytes())
 for key, value in source.items():
@@ -52,9 +64,14 @@ required = {"com.apple.security.app-sandbox", "com.apple.security.device.audio-i
 require(all(entitlements.get(key) is True for key in required), "Missing sandbox or audio capability")
 allowed = required | {"com.apple.application-identifier", "com.apple.developer.team-identifier",
                       "com.apple.security.get-task-allow", "keychain-access-groups"}
-require(set(entitlements) <= allowed and not entitlements.get("com.apple.security.get-task-allow"),
+require(set(entitlements) <= allowed and (args.debug or not entitlements.get("com.apple.security.get-task-allow")),
         "Unexpected entitlement or debugging enabled")
 executable = binary.read_bytes()
+# In an Xcode Debug build the main executable may be only a launch stub.
+debug_library = binary.with_name("MixGlide.debug.dylib")
+if debug_library.exists():
+    require(args.debug, "Debug library in a non-Debug build")
+    executable += debug_library.read_bytes()
 for symbol in (b"responsibility_get_pid_responsible_for_pid", b"_proc_pidinfo", b"_proc_pidpath",
                b"x-apple.systempreferences:"):
     require(symbol not in executable, "Legacy process lookup or settings URL present")

@@ -4,6 +4,8 @@ The user confirmed that Tone A switched from DELL U2520DR to the Mac mini speake
 
 ## Build 53 · Audio process transfers
 
+The initial manual [MixGlide CI](XCODE-CLOUD.md) build of `5aae7a8` completed on Xcode 27.2 and macOS 27.2.1. GitHub received a successful macOS check. This baseline predates the post-build script. A separate local Release archive signed with Apple Development passed the bundle audit with the expected team, sandbox and Hardened Runtime enabled, and debugging disabled. No distribution was performed.
+
 On December 12, 2026, a simulated backend reported one Core Audio object under four successive conditions. An isolated probe counted open application taps after each step. The same probe ran against Build 52 and against the updated controller and tap implementation.
 
 | Condition | Build 52 | Build 53 |
@@ -15,7 +17,7 @@ On December 12, 2026, a simulated backend reported one Core Audio object under f
 
 Both versions released all mock taps at shutdown. The regression in `Tests/ControllerChecks.swift` covers partial transfers, unresolved siblings, reversed display order, failed process updates, simultaneous playback on the receiver, and a failed close. Run `./Tests/run-route-dsp.sh` to repeat it without playing audio.
 
-A separate local stress probe exercised 3,000 inventory changes across 12 simulated objects. It checked the membership of every mock application tap on open, update and close. There was no overlap and all members were released at shutdown. This extra probe ran outside the standard suite.
+The original local stress probe exercised 3,000 inventory changes across 12 simulated objects. The same scenario now runs in the [offline suite](../Tests/run-offline-checks.sh) with a fixed seed and stable owner order. It checks for overlapping application taps at each successful open, update and close, including intermediate states. Shutdown must release every process.
 
 The beta passed the offline suite including 281 localization keys. Two read-only HAL inventories on macOS 27.2.1 found no duplicate process membership. Five offscreen panel cycles left the default output unchanged at the checkpoints. The local Release archive passed its bundle checks. Xcode Analyze returned zero AudioDSP diagnostics. Xcode again logged a missing OS version for the Any Mac placeholder. The archive reports a macOS 26.0 deployment target.
 

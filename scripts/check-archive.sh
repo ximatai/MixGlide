@@ -1,15 +1,26 @@
 #!/bin/zsh
-# Build a local Release archive with no provisioning, uploads, or review commands.
+# Build a local Release archive. Never request provisioning updates or upload it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if (( $# == 0 )); then
+  kind=release
+  signing=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=)
+  audit=()
+elif (( $# == 2 )) && [[ "$1" == --development && "$2" =~ '^[A-Z0-9]{10}$' ]]; then
+  kind=development
+  signing=(CODE_SIGN_STYLE=Automatic "CODE_SIGN_IDENTITY=Apple Development" "DEVELOPMENT_TEAM=$2")
+  audit=(--development-team "$2")
+else
+  printf 'Usage: %s [--development TEAM_ID]\n' "$0" >&2
+  exit 2
+fi
 mkdir -p build
-out="$(mktemp -d "$PWD/build/release.XXXXXX")"
+out="$(mktemp -d "$PWD/build/$kind.XXXXXX")"
 archive="$out/MixGlide.xcarchive"
 printf 'Local archive: %s\n' "$archive"
 trap 'rm -rf "$out/DerivedData"' EXIT
 xcodebuild -quiet -project MixGlide.xcodeproj -scheme MixGlide \
   -configuration Release -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$out/DerivedData" -archivePath "$archive" -jobs 3 \
-  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
-  COMPILER_INDEX_STORE_ENABLE=NO archive
-python3 scripts/audit-bundle.py "$archive/Products/Applications/MixGlide.app"
+  "${signing[@]}" COMPILER_INDEX_STORE_ENABLE=NO archive
+python3 scripts/audit-bundle.py "${audit[@]}" "$archive/Products/Applications/MixGlide.app"
