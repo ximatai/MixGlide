@@ -2,11 +2,19 @@
 
 The user confirmed that Tone A switched from DELL U2520DR to the Mac mini speakers on [0.2.0 Build 20](阶段复核.md). The user also confirmed that per-device volume memory and device disconnection and reconnection worked as expected. Sleep/wake recovery still needs hardware validation.
 
-## 0.3.0 · GitHub Actions and local packaging
+## 0.3.0 · Public preview
+
+The [published preview](https://github.com/ximatai/MixGlide/releases/tag/v0.3.0) uses Build 56 from [commit 4bce203](https://github.com/ximatai/MixGlide/commit/4bce203e262dfadbd88d59f6da354f1fe3e2c987). All 117 tracked files matched the export used for the Release archive. The signing Mac used a local Developer ID Application identity and the Apple Notary API through `asc`. Both the app and the disk image received an Accepted result with zero reported issues. Each log digest matched the file before stapling.
+
+The [tag build](https://github.com/ximatai/MixGlide/actions/runs/48975330854), [draft verification](https://github.com/ximatai/MixGlide/actions/runs/48975699188) and [publication run](https://github.com/ximatai/MixGlide/actions/runs/48975789922) passed. An anonymous download of both assets matched the local copies byte for byte. Gatekeeper accepted the downloaded image and the app on its read-only mount. The final DMG SHA-256 is `3c1ae7493ef3073c4da7b7bcfa047878320b443abf3f10edf460c74bbad9b62a`.
+
+The app on the image was inspected without launching it. First installation, real display playback, other Mac models and the minimum OS remain to be tested. The local review build has separate diagnostic commands.
+
+## GitHub Actions and local packaging
 
 The [first complete packaging run](https://github.com/ximatai/MixGlide/actions/runs/48971673282) built commit `4a9226b` on Apple Silicon with Xcode 27.1. It passed the offline regressions, Release archive, 285 localization keys, test disk image readback and simulated publication checks. The initial macOS 26 runner failed in actool on the Xcode 27 icon. A second run exposed a timing assumption in the simulated output tests. Those assertions now wait for the actual state transition with a bounded deadline.
 
-A local test image mounted read-only with the verified app, GPL license and Applications shortcut. A checksum mismatch and an ad hoc signature presented for Developer ID verification both failed as expected. Mock publication checks covered verification-only mode, explicit publication, failed CI, a non-draft, modified downloads, invalid signing, extra files, changed draft identity and a moved branch. Developer ID signing, notarization and public release require separate live verification.
+A local test image mounted read-only with the verified app, GPL license and Applications shortcut. A checksum mismatch and an ad hoc signature presented for Developer ID verification both failed as expected. Mock publication checks covered verification-only mode, explicit publication, failed CI, a non-draft, modified downloads, invalid signing, extra files, changed draft identity and a moved branch.
 
 ## Build 56 · Software volume verification
 

@@ -18,7 +18,9 @@
 
 ## 开始使用
 
-**0.3.0 正在测试中。** 首个签名公证的 DMG 尚未发布。正式安装包将放在 [GitHub Releases](https://github.com/ximatai/MixGlide/releases)，目前可以[从源码构建](#从源码构建)。
+**[下载 MixGlide 0.3.0 预发布版](https://github.com/ximatai/MixGlide/releases/download/v0.3.0/MixGlide-0.3.0-arm64.dmg)** · [版本说明与校验和](https://github.com/ximatai/MixGlide/releases/tag/v0.3.0)
+
+需要搭载 Apple 芯片、运行 macOS 26 或更高版本的 Mac。应用和安装包均已完成 Developer ID 签名和 Apple 公证。先退出正在运行的旧版，打开 DMG，将 MixGlide 拖到「应用程序」。也可以[从源码构建](#从源码构建)。
 
 1. 打开 MixGlide，点击菜单栏的双滑块图标。先用较低的音量播放一段声音。
 2. 左右拖动应用行，按提示确认「开始处理」。macOS 可能请求系统音频录制权限。如果系统要求重开，请重新打开同一份应用。

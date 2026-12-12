@@ -5,16 +5,19 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { print -u2 -- "$1"; exit 1; }
 version="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
+method="${1:-}"
 [[ "$version" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]] || die "Unexpected marketing version"
 if [[ $# == 2 && "$1" == --test-dmg ]]; then
   archive="$2"
   name="MixGlide-$version-arm64-LOCAL-ONLY"
   verification=--test-dmg
   team=""
-elif [[ $# == 3 && "$1" == --notarize && "$2" =~ '^[A-Z0-9]{10}$' && -n "$3" ]]; then
+elif [[ ( $# == 3 && "$method" == --notarize && -n "${3:-}" ) ||
+        ( $# == 2 && "$method" == --notarize-asc ) ]]; then
   team="$2"
+  [[ "$team" =~ '^[A-Z0-9]{10}$' ]] || die "Expected a ten-character Apple team ID"
   verification="$team"
-  profile="$3"
+  profile="${3:-}"
   name="MixGlide-$version-arm64"
   [[ -z "$(git status --porcelain)" ]] || die "Use a clean checkout of v$version"
   revision="$(git rev-parse HEAD)"
@@ -23,7 +26,7 @@ elif [[ $# == 3 && "$1" == --notarize && "$2" =~ '^[A-Z0-9]{10}$' && -n "$3" ]];
   [[ "$identities" =~ '^[0-9A-Fa-f]{40}$' ]] || die "Expected exactly one valid Developer ID Application identity for the selected team"
   identity="$identities"
 else
-  die "Usage: $0 --test-dmg ARCHIVE | --notarize TEAM_ID KEYCHAIN_PROFILE"
+  die "Usage: $0 --test-dmg ARCHIVE | --notarize TEAM_ID KEYCHAIN_PROFILE | --notarize-asc TEAM_ID"
 fi
 
 mkdir -p build
@@ -36,6 +39,10 @@ dmg="$out/$name.dmg"
 
 notarize() {
   local submission="$1" result="$out/$2.json"
+  if [[ "$method" == --notarize-asc ]]; then
+    python3 scripts/notarize-asc.py "$identity" "$submission" "$result"
+    return
+  fi
   xcrun notarytool submit "$submission" --keychain-profile "$profile" --wait --timeout 45m --output-format json > "$result"
   [[ "$(plutil -extract status raw "$result")" == Accepted ]] || die "Notarization failed. See $result"
 }

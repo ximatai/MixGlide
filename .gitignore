@@ -28,3 +28,6 @@ __pycache__/
 *.mobileprovision
 
 *.p8
+*.cer
+*.certSigningRequest
+*.csr

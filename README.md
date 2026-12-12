@@ -18,7 +18,9 @@ Turn down a browser without interrupting your music. Send one player to a differ
 
 ## Get started
 
-**0.3.0 is in testing.** The first signed DMG is pending. Until it is available on [GitHub Releases](https://github.com/ximatai/MixGlide/releases), [build from source](#build-from-source).
+**[Download MixGlide 0.3.0 for Apple Silicon](https://github.com/ximatai/MixGlide/releases/download/v0.3.0/MixGlide-0.3.0-arm64.dmg)** · [Preview notes and checksums](https://github.com/ximatai/MixGlide/releases/tag/v0.3.0)
+
+This public preview requires macOS 26 or later. The app and disk image are signed with Developer ID and notarized by Apple. Quit any running copy, open the DMG and drag MixGlide to Applications. You can also [build from source](#build-from-source).
 
 1. Open MixGlide and click the two sliders in the menu bar. Play something at a low listening level.
 2. Drag an app row left or right. Confirm **Start processing** if prompted. macOS may request **System Audio Recording** access. If it asks you to reopen MixGlide, relaunch the same copy.

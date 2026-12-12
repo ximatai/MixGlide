@@ -22,12 +22,13 @@ verify_commit() {
     die "The most recent push CI for this commit has not passed"
 }
 draft() {
-  gh release view "$tag" --repo "$repo" --json databaseId,tagName,isDraft,assets |
+  gh release view "$tag" --repo "$repo" --json databaseId,tagName,isDraft,isPrerelease,targetCommitish,name,body,assets |
     jq -ceS --arg tag "$tag" --arg image "$image" '
-      select(.isDraft and .tagName == $tag)
+      select(.isDraft and .tagName == $tag and (.isPrerelease | type == "boolean"))
       | select((.assets | map(.name) | sort) == ([$image, "SHA256SUMS"] | sort))
       | select(all(.assets[]; .state == "uploaded" and (.digest | startswith("sha256:"))))
-      | {id: .databaseId, assets: [.assets[] | {name, digest}] | sort_by(.name)}'
+      | {id: .databaseId, isPrerelease, targetCommitish, name, body,
+         assets: [.assets[] | {name, digest}] | sort_by(.name)}'
 }
 verify_commit
 before="$(draft)" || die "Expected a draft with only the DMG and SHA256SUMS"
@@ -44,7 +45,8 @@ verify_commit
 [[ "$(draft)" == "$before" ]] || die "The draft changed during verification"
 if [[ "$PUBLISH" == true ]]; then
   id="$(jq -r .id <<< "$before")"
-  gh api --method PATCH "$base/releases/$id" -F draft=false --jq .html_url
+  preview="$(jq -r .isPrerelease <<< "$before")"
+  gh api --method PATCH "$base/releases/$id" -F draft=false -F "prerelease=$preview" --jq .html_url
 else
   print "Verified $tag. The release remains a draft."
 fi
