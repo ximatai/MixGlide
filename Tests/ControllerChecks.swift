@@ -109,6 +109,13 @@ func checkMixerStore() {
 }
 
 private final class TestHardware: AudioRouteBackend {
+    enum TapEvent: Equatable {
+        case open([AudioObjectID]), update([AudioObjectID]), close([AudioObjectID])
+    }
+    let inventory = Mutex<[AudioApp]?>(nil)
+    let tapEvents = Mutex<[TapEvent]>([])
+    let rejectUpdates = Mutex(false)
+    let rejectClose = Mutex(false)
     let defaultID = Mutex<AudioObjectID>(9)
     let discoveryFails = Mutex(false)
     let scans = Mutex(0)
@@ -150,6 +157,10 @@ private final class TestHardware: AudioRouteBackend {
     func fingerprint(_ output: OutputDevice) -> [UInt64] { [0, layout.withLock { $0 }] }
     func apps(cache: inout [AudioObjectID: CachedProcessOwner], liveObjects: inout Set<AudioObjectID>) throws -> [AudioApp] {
         if discoveryFails.withLock({ $0 }) { throw HALFailure(operation: "Missing inventory", code: -1) }
+        if let rows = inventory.withLock({ $0 }) {
+            liveObjects = Set(rows.flatMap(\.processes))
+            return rows
+        }
         liveObjects = []
         var result: [AudioApp] = []
         if !omitPlayer.withLock({ $0 }) {
@@ -175,6 +186,7 @@ private final class TestHardware: AudioRouteBackend {
     }
     func openApplicationTap(processes: [AudioObjectID]) -> any ApplicationAudioSession {
         opened.withLock { $0.append(processes) }
+        tapEvents.withLock { $0.append(.open(processes)) }
         return StalledSession(hardware: self, processes: processes)
     }
 }
@@ -192,7 +204,12 @@ private final class StalledSession: ApplicationAudioSession {
         self.hardware = hardware
         self.processes = processes
     }
-    func updateProcesses(_ ids: [AudioObjectID]) { processes = ids }
+    func updateProcesses(_ ids: [AudioObjectID]) throws {
+        guard ids != processes else { return }
+        if hardware.rejectUpdates.withLock({ $0 }) { throw HALFailure(operation: "Mock tap update", code: -1) }
+        hardware.tapEvents.withLock { $0.append(.update(ids)) }
+        processes = ids
+    }
     func requestSourceMute() { sourceMuteRequested = true }
     func start(output: OutputDevice) {
         outputID = output.id
@@ -210,7 +227,12 @@ private final class StalledSession: ApplicationAudioSession {
         if gain > 0 { hardware.activated.withLock { $0.append(outputID) } }
     }
     func silenceOutput() {}
-    func close() -> Bool { hardware.closes.withLock { $0 += 1 }; return true }
+    func close() -> Bool {
+        if hardware.rejectClose.withLock({ $0 }) { return false }
+        hardware.tapEvents.withLock { $0.append(.close(processes)) }
+        hardware.closes.withLock { $0 += 1 }
+        return true
+    }
     func setMetering(_ enabled: Bool) {}
     func takeInputPeak() -> Float? { nil }
 }
@@ -361,6 +383,99 @@ private func checkUnresolvedPlayer() async {
         await controller.shutdown()
     }
     print("PASS: follow and explicit mute survive missing identity and partial membership, reuse on recovery and release on exit")
+}
+
+private func checkProcessTransfers() async {
+    let previous = AudioApp(id: "old", name: "Z", processes: [1], active: true, sourceDevices: [9])
+    let browser = AudioApp(id: "browser", name: "A", processes: [1], active: true, sourceDevices: [9])
+    let unknown = AudioApp(id: "com.apple.WebKit.GPU.unresolved.426", name: "WebKit",
+                           processes: [1], active: true, sourceDevices: [9])
+    let muted = ["old": Preference(muted: true, name: "Z")]
+    var customized = muted
+    customized["browser"] = Preference(volume: 65, name: "A")
+    let hardware = TestHardware()
+    let intent = RouteRevision()
+    let controller = AudioController(intent: intent, backend: hardware)
+    func scan(_ rows: [AudioApp], _ preferences: [String: Preference]) async {
+        hardware.inventory.withLock { $0 = rows }
+        await controller.update(preferences: preferences, enabled: true, revision: intent.advance(), scan: true)
+    }
+    func events() -> [TestHardware.TapEvent] {
+        hardware.tapEvents.withLock { events in
+            defer { events.removeAll() }
+            return events
+        }
+    }
+    await scan([previous], muted)
+    await scan([unknown], muted)
+    precondition(events() == [.open([1])] && hardware.holds.withLock { $0 == 1 })
+    await scan([browser], muted)
+    let stillHeld = await controller.holdsAudioResources
+    precondition(!stillHeld && events() == [.close([1])], "A confirmed new owner must not inherit the old mute")
+    await scan([previous], customized)
+    await scan([browser], customized)
+    precondition(events() == [.open([1]), .close([1]), .open([1])])
+    await scan([], customized)
+    precondition(events() == [.close([1])])
+
+    // The new owner sorts first. Only the moved process may leave the old tap.
+    var both = previous
+    both.processes = [1, 3]
+    var sibling = previous
+    sibling.processes = [3]
+    await scan([both], customized)
+    await scan([sibling, browser], customized)
+    precondition(events() == [.open([1, 3]), .update([3]), .open([1])])
+    await scan([], customized)
+    _ = events()
+
+    await scan([both], customized)
+    hardware.rejectUpdates.withLock { $0 = true }
+    await scan([sibling, browser], customized)
+    await controller.update(preferences: customized, enabled: true, revision: intent.advance(), scan: false)
+    precondition(events() == [.open([1, 3])], "A failed detach cannot authorize a second tap")
+    hardware.rejectUpdates.withLock { $0 = false }
+    await scan([sibling, browser], customized)
+    precondition(events() == [.update([3]), .open([1])])
+    await scan([], customized)
+    _ = events()
+
+    // The receiver already plays through its own tap. A failed transfer must
+    // fence that partial route too, then restart both only after confirmation.
+    var receiver = browser
+    receiver.processes = [4]
+    await scan([both, receiver], customized)
+    _ = events()
+    let starts = hardware.starts.withLock { $0.count }
+    receiver.processes = [1, 4]
+    hardware.rejectUpdates.withLock { $0 = true }
+    await scan([sibling, receiver], customized)
+    precondition(events().isEmpty && hardware.starts.withLock { $0.count == starts })
+    hardware.rejectUpdates.withLock { $0 = false }
+    await scan([sibling, receiver], customized)
+    precondition(events() == [.update([3]), .update([1, 4])])
+    precondition(hardware.starts.withLock { $0.count == starts + 2 })
+    await scan([], customized)
+    _ = events()
+
+    var unresolvedSibling = unknown
+    unresolvedSibling.processes = [3]
+    await scan([both], customized)
+    await scan([unresolvedSibling, browser], customized)
+    await scan([sibling, browser], customized)
+    precondition(events() == [.open([1, 3]), .update([3]), .open([1])],
+                 "A different, unresolved member must keep its tap throughout the transfer")
+    await scan([], customized)
+    _ = events()
+
+    await scan([previous], customized)
+    hardware.rejectClose.withLock { $0 = true }
+    await scan([browser], customized)
+    precondition(events() == [.open([1])], "Even an unconfirmed close must block a conflicting tap")
+    hardware.rejectClose.withLock { $0 = false }
+    await controller.shutdown()
+    precondition(events() == [.close([1])])
+    print("PASS: missing owner retains mute, confirmed transfers detach first, failed updates or cleanup block overlap")
 }
 
 private func checkDiscoveryAndMeterRecovery() async {
@@ -553,6 +668,7 @@ func checkRouteActivation() async {
     await checkTransientRouting()
     await checkBridgeRecovery()
     await checkUnresolvedPlayer()
+    await checkProcessTransfers()
     await checkDiscoveryAndMeterRecovery()
     let intent = RouteRevision()
     let hardware = TestHardware()

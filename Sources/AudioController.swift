@@ -478,6 +478,7 @@ actor AudioController {
             let discovered = inventory.filter { !policy.excludes($0.id) }
             // A confirmed protected path is different from a missing process.
             for id in Array(sessions.keys) where policy.excludes(id) { retire(id) }
+            detachReassignedProcesses(in: inventory, live: observedObjects)
             processOutputActivity = ProcessOutputActivity(apps: discovered, observedAt: observationBegan)
             discoveredApps = discovered
             // A process now assigned to an excluded owner is no longer a
@@ -503,6 +504,42 @@ actor AudioController {
             }
         }
     }
+    // An object can stay live while its reported app changes. Detach it before
+    // routing any new owner, regardless of row order. Missing or unresolved
+    // owners still need the previous source mute until discovery recovers.
+    private func detachReassignedProcesses(in inventory: [AudioApp], live: Set<AudioObjectID>) {
+        guard !sessions.isEmpty else { return }
+        var owners: [AudioObjectID: String] = [:]
+        for app in inventory where app.hasResolvedOwner {
+            for process in app.processes { owners[process] = app.id }
+        }
+        for (id, session) in sessions where quarantined[id] == nil {
+            let moved = Set(session.processes.filter { process in
+                guard let owner = owners[process] else { return false }
+                return owner != id
+            })
+            guard !moved.isEmpty else { continue }
+            let remaining = session.processes.filter { live.contains($0) && !moved.contains($0) }
+            guard !remaining.isEmpty else { retire(id); continue }
+            do {
+                try session.updateProcesses(remaining)
+            } catch {
+                // Never close a tap that is still protecting another member.
+                // The conflicting route waits until a fresh scan can detach it.
+                do { try session.hold() }
+                catch { recordHoldFailure(id, session, error) }
+            }
+        }
+    }
+
+    private func hasConflictingTap(for app: AudioApp) -> Bool {
+        func overlaps(_ id: String, _ session: any ApplicationAudioSession) -> Bool {
+            id != app.id && session.processes.contains(where: app.processes.contains)
+        }
+        return sessions.contains { overlaps($0.key, $0.value) }
+            || quarantined.contains { overlaps($0.key, $0.value) }
+    }
+
     private func refreshRoutingRows() {
         let oldOrder=Dictionary(uniqueKeysWithValues:apps.enumerated().map { ($0.element.id,$0.offset) })
         let freeze = orderingFreezeUntil.map { now() < $0 } ?? false
@@ -589,6 +626,17 @@ actor AudioController {
         for app in apps {
             let p=preferences[app.id] ?? Preference(name:app.name,appPath:app.url?.path)
             guard app.controllable else { observations.notices[app.id] = .init(L10n.text("Host app is unknown · this helper is not controlled")); continue }
+            if hasConflictingTap(for: app) {
+                sourceMembershipUnknown = true
+                // An existing route only covers part of the receiving app.
+                // Do not keep playing it at a stale gain during a handoff.
+                if let session = sessions[app.id], session.outputID != 0, quarantined[app.id] == nil {
+                    do { try session.hold() }
+                    catch { recordHoldFailure(app.id, session, error); continue }
+                }
+                observations.notices[app.id] = .init(L10n.text("Audio source changed apps. Waiting for the previous route to release it."), display: .safetyDetail)
+                continue
+            }
             guard p.customized else {
                 let names=app.sourceDevices.compactMap { id in devices.first(where:{$0.id==id})?.name }.sorted()
                 observations.notices[app.id] = .init(names.isEmpty ? L10n.text("Original app playback path") : L10n.text("Original output: %@",ListFormatter.localizedString(byJoining:names)))

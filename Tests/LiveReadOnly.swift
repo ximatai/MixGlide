@@ -5,7 +5,7 @@ import CoreAudio
 // Real HAL and production views, with all capture and output writes disabled.
 // Do not print app names, device names, persistent IDs or user preferences.
 @main @MainActor struct LiveReadOnly {
-    enum Check: Error { case unsafeDefaults, unavailable, readingChanged, observation, layout, windowShortcuts }
+    enum Check: Error { case unsafeDefaults, unavailable, readingChanged, observation, layout, windowShortcuts, ownership }
 
     static func main() async {
         do { try await run() }
@@ -47,6 +47,26 @@ import CoreAudio
         print("PASS: offscreen Command-W and settings Escape, no extra close on repeats or modified W")
     }
 
+    private static func checkProcessInventory() throws {
+        var cache: [AudioObjectID: CachedProcessOwner] = [:]
+        var policy = AudioManagementPolicy()
+        for pass in 1...2 {
+            var live: Set<AudioObjectID> = []
+            let devices = try HAL.devices()
+            let apps = try HAL.apps(cache: &cache, liveObjects: &live)
+            policy.observe(apps, devices: devices, live: live)
+            let members = apps.flatMap(\.processes)
+            let unresolved = apps.filter { !$0.hasResolvedOwner }
+            let excluded = apps.filter { policy.excludes($0.id) }
+            guard Set(members).count == members.count, live.isSuperset(of: members),
+                  !apps.contains(where: { AudioManagementPolicy.isMixerApp($0.id) }),
+                  !unresolved.contains(where: \.controllable),
+                  policy.excludedProcesses.isSuperset(of: excluded.flatMap(\.processes))
+            else { throw Check.ownership }
+            print("PASS: inventory \(pass), unique objects=\(members.count), unresolved groups=\(unresolved.count), excluded groups=\(excluded.count)")
+        }
+    }
+
     static func run() async throws {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
@@ -58,6 +78,7 @@ import CoreAudio
         guard !store.enabled, store.routes().isEmpty else { throw Check.unsafeDefaults }
         let initial = HAL.defaultOutput()
         guard initial != 0 else { throw Check.unavailable }
+        try checkProcessInventory()
         let model = MixerModel(store: store)
         let backend = HALSystemOutputBackend()
         let output = SystemOutputModel(backend: backend)
@@ -70,10 +91,14 @@ import CoreAudio
             guard model.outputInventoryKnown, model.globalError == nil,
                   model.defaultID == initial, !model.devices.isEmpty else { throw Check.unavailable }
             let eligible = model.devices.filter { $0.profile.allowsRouting }.count
-            print("PASS: live discovery, \(model.devices.count) outputs, \(eligible) eligible for app routing")
+            let duplex = model.devices.filter { $0.profile == .inputStreams }.count
+            print("PASS: live discovery, \(model.devices.count) outputs, \(eligible) eligible for app routing, \(duplex) with input streams")
             for cycle in 1...5 {
                 guard !model.enabled, !model.liveMetersEnabled, model.softwareOutput == nil,
-                      model.preferences.isEmpty else { throw Check.unsafeDefaults }
+                      !model.holdsAudioResources, model.preferences.isEmpty else { throw Check.unsafeDefaults }
+                guard model.devices.allSatisfy({ AudioManagementPolicy.supportsVolumeControl($0.uid) }),
+                      !model.apps.contains(where: { AudioManagementPolicy.isProtectedApp($0.id) })
+                else { throw Check.ownership }
                 model.appearance = MixerAppearance(layout: cycle.isMultiple(of: 2) ? .classic : .capsule,
                                                    palette: cycle == 2 ? .light : .system, showPercent: cycle != 3)
                 session.open(for: model)

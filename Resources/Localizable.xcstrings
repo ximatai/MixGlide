@@ -2441,6 +2441,23 @@
         }
       }
     },
+    "Audio source changed apps. Waiting for the previous route to release it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio source changed apps. Waiting for the previous route to release it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音源所属应用已变化，正在等待原路由释放音源。"
+          }
+        }
+      }
+    },
     "Process membership is unknown · old source mute requested": {
       "extractionState": "manual",
       "localizations": {

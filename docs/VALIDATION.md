@@ -2,6 +2,27 @@
 
 The user confirmed that Tone A switched from DELL U2520DR to the Mac mini speakers on [0.2.0 Build 20](阶段复核.md). The user also confirmed that per-device volume memory and device disconnection and reconnection worked as expected. Sleep/wake recovery still needs hardware validation.
 
+## Build 53 · Audio process transfers
+
+On December 12, 2026, a simulated backend reported one Core Audio object under four successive conditions. An isolated probe counted open application taps after each step. The same probe ran against Build 52 and against the updated controller and tap implementation.
+
+| Condition | Build 52 | Build 53 |
+| --- | ---: | ---: |
+| App A is muted | 1 | 1 |
+| The owner is temporarily unknown | 1 | 1 |
+| The same object now belongs to B, with no saved adjustments | 1 | 0 |
+| B receives a volume adjustment | 2 | 1 |
+
+Both versions released all mock taps at shutdown. The regression in `Tests/ControllerChecks.swift` covers partial transfers, unresolved siblings, reversed display order, failed process updates, simultaneous playback on the receiver, and a failed close. Run `./Tests/run-route-dsp.sh` to repeat it without playing audio.
+
+A separate local stress probe exercised 3,000 inventory changes across 12 simulated objects. It checked the membership of every mock application tap on open, update and close. There was no overlap and all members were released at shutdown. This extra probe ran outside the standard suite.
+
+The beta passed the offline suite including 281 localization keys. Two read-only HAL inventories on macOS 27.2.1 found no duplicate process membership. Five offscreen panel cycles left the default output unchanged at the checkpoints. The local Release archive passed its bundle checks. Xcode Analyze returned zero AudioDSP diagnostics. Xcode again logged a missing OS version for the Any Mac placeholder. The archive reports a macOS 26.0 deployment target.
+
+After in-place replacement the sole running copy matched the verified beta. The recovery copy matched Build 52. The live panel, menu bar template and settings were inspected. General displayed 0.2.1 (53), Apps retained the configured independent output, and Escape closed Settings. Processing stayed paused.
+
+The ownership change is reproduced with injected data. The tests do not demonstrate that a particular browser transfers objects in this way or that an unidentified WebKit process belongs to Safari. Browser playback, microphone bridge continuity, device unplugging and wake behavior still need listening tests.
+
 ## Build 52 · Layered app icon
 
 December 12, 2026. Icon Composer 27.2 opened and saved the five SVG layers in [AppIcon.icon](../Resources/AppIcon.icon). The [preview script](../Tools/DesignPreview/render-icon.sh) exported Default, Dark, Clear Light, Clear Dark, Tinted Light and Tinted Dark for design generations 26 and 27. Independent lighting left fine seams in the early renders. Combined lighting within each foreground group resolved them without flattening the vectors.

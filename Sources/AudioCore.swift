@@ -452,7 +452,13 @@ final class TapSession {
     func updateProcesses(_ ids:[AudioObjectID]) throws {
         let next=ids.sorted(); guard next != processes else { return }
         description.processes=next
-        try setDescription()
+        do { try setDescription() }
+        catch {
+            // A subsequent mute request reuses this description. Never let it
+            // silently retry a rejected change to the process list.
+            description.processes = processes
+            throw error
+        }
         try verifySoftwareScope(processes: next, muteBehavior: description.muteBehavior)
         processes=next
     }

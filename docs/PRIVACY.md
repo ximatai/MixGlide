@@ -1,6 +1,6 @@
 # MixGlide 隐私政策
 
-更新于 2026 年 12 月 12 日，适用于 macOS 版 MixGlide 0.2.0。
+更新于 2026 年 12 月 12 日，适用于 macOS 版 MixGlide 0.2.1。
 
 ## 音频留在你的 Mac 上
 
@@ -22,7 +22,7 @@ MixGlide 读取可用音频输出、应用标识和播放状态来显示面板�
 
 ## Local processing and storage
 
-Updated December 12, 2026 for MixGlide 0.2.0 on macOS.
+Updated December 12, 2026 for MixGlide 0.2.1 on macOS.
 
 MixGlide reads output devices, app identities and playback activity to display its mixer. When you use per-app volume, mute, routing, software volume or live levels, the app processes system audio in memory. Software volume covers the selected output. Live levels monitor eligible apps while the panel is visible. MixGlide never uses the microphone, saves recordings or uploads audio.
 

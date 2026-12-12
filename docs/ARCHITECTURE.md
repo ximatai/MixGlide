@@ -1,5 +1,11 @@
 # Architecture and retrospective
 
+## MixGlide 0.2.1 · Audio process ownership
+
+A live Core Audio object can be absent from an app's group either because its owner is unknown or because another app now owns it. Only the second observation confirms a transfer. Before starting or extending any application route, `AudioController` removes confirmed transfers from their previous taps. It keeps siblings whose identity is temporarily unreadable. The last transferred member retires that tap.
+
+When the old tap rejects an update or cleanup is uncertain, the controller checks both active and quarantined sessions for conflicting membership. A receiving route that only covers part of its app waits with its output stopped. A later successful scan can complete the handoff. Failed cleanup can still require quitting MixGlide. The controller never infers a browser from a shared WebKit process, and no ownership lookup runs in the realtime callback.
+
 ## MixGlide · Build 51
 
 The Xcode target uses App Sandbox and Core Audio input for process taps. The public HAL bundle ID and NSRunningApplication identify direct clients. A helper's own code location can identify the containing app. Shared WebKit XPC clients remain isolated and read-only when the host cannot be established. The old private process lookup and process tree walk are gone.
