@@ -1,4 +1,6 @@
-# MixGlide CI
+# Xcode Cloud 配置记录
+
+日常构建与发布验证已转至 [GitHub Actions](RELEASE.md)。以下记录适用于迁移前的 Xcode Cloud 工作流，仓库迁入组织后尚未确认自动触发。
 
 ## 查看和重跑
 
@@ -40,4 +42,4 @@
 
 若日志显示找不到脚本，核对 `ci_scripts` 与工程是否同级、文件名和 Git 执行权限。若改动共享方案的构建配置，同时核对产物路径和审计模式。参考 Apple 的[自定义构建脚本](https://developer.apple.com/documentation/xcode/writing-custom-build-scripts)与[环境变量](https://developer.apple.com/documentation/xcode/environment-variable-reference)说明。
 
-发布前另跑 `./scripts/check-archive.sh`，按[真机验收清单](五分钟真机验收.md)验证授权、双音源听感、浏览器、麦克风桥接和设备拔插。团队签名及 TestFlight 步骤见[上架核对清单](STORE.md)。
+发布前另跑 `./scripts/check-archive.sh`，按[真机验收清单](五分钟真机验收.md)验证授权、双音源听感、浏览器、麦克风桥接和设备拔插。站外签名和公证见[发布流程](RELEASE.md)。

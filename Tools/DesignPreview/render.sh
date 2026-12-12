@@ -43,7 +43,7 @@ if [[ "${1:-}" == --ui-review ]]; then
   exit 0
 fi
 
-if [[ "${1:-}" == --meters || "${1:-}" == --volume || "${1:-}" == --first-click || "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --activity || "${1:-}" == --review-capture || "${1:-}" == --system-output-capture || "${1:-}" == --issue-review || "${1:-}" == --settings || "${1:-}" == --experience ]]; then
+if [[ "${1:-}" == --readme || "${1:-}" == --meters || "${1:-}" == --volume || "${1:-}" == --first-click || "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --activity || "${1:-}" == --review-capture || "${1:-}" == --system-output-capture || "${1:-}" == --issue-review || "${1:-}" == --settings || "${1:-}" == --experience ]]; then
   version="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$host/Info.plist"
   buildNumber="$(plutil -extract CFBundleVersion raw -o - Info.plist)"
@@ -56,7 +56,7 @@ if [[ "${1:-}" == --meters || "${1:-}" == --volume || "${1:-}" == --first-click 
     /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$host/Info.plist"
   fi
   ref="${3:-}"
-  python3 - "$scratch" "$ref" <<'EXTRACT'
+  python3 - "$scratch" "$ref" "$1" <<'EXTRACT'
 from pathlib import Path
 import subprocess
 import sys
@@ -86,6 +86,10 @@ icon = "Image(nsImage: NSApplication.shared.applicationIconImage)"
 if icon in panel:
     image, rest = panel.split(icon, 1)
     panel = image + icon + rest.replace(".accessibilityHidden(true)", ".drawingGroup().accessibilityHidden(true)", 1)
+# A detached NSMenuButton can take the inactive light appearance even on a dark card.
+# Use the same SF Symbol label with the host's current color in the documentation preview.
+if sys.argv[3] == "--readme":
+    panel = panel.replace('Image(systemName: "ellipsis")', 'Image(systemName: "ellipsis").foregroundStyle(Color.primary).drawingGroup()', 1)
 # Seed isolated draft or system output state into the production views.
 output_fixture = "_systemOutput = StateObject(wrappedValue: previewSystemOutput)" if "@StateObject private var systemOutput" in panel else ""
 panel += """
@@ -221,6 +225,15 @@ EXTRACT
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
     Sources/Localization.swift Sources/OutputProfile.swift Sources/StartupOptions.swift Sources/ManagedApp.swift Sources/MixerSettingsView.swift -framework Carbon -framework ServiceManagement Sources/VolumePercent.swift Sources/ProcessOutputActivity.swift Sources/MixerAppearance.swift Sources/CapsuleWheel.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
+  if [[ "$1" == --readme ]]; then
+    # Simulated apps only. Never use local review captures in documentation.
+    mkdir -p "$out/readme"
+    for lang in en zh-Hans; do
+      "$preview" system-fixed-comparison-reference-readme-volume-active-meters-capsule-dark "$out/readme/capsule-$lang.png" -AppleLanguages "($lang)"
+      "$preview" system-fixed-comparison-reference-readme-volume-active-classic-light "$out/readme/classic-$lang.png" -AppleLanguages "($lang)"
+    done
+    exit 0
+  fi
   if [[ "$1" == --meters ]]; then
     for layout in classic capsule; do
       for style in dark light; do
@@ -354,7 +367,7 @@ EXTRACT
   exit 0
 fi
 if (( $# != 0 )); then
-  printf 'Usage: %s [--production|--scenes|--activity|--ui-review <baseline-commit>|--system-output-review <baseline-commit>|--issue-review]\n' "$0" >&2
+  printf 'Usage: %s [--readme|--production|--scenes|--activity|--ui-review <baseline-commit>|--system-output-review <baseline-commit>|--issue-review]\n' "$0" >&2
   exit 2
 fi
 

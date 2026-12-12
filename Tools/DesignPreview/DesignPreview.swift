@@ -60,6 +60,7 @@ struct Preference {
     #endif
     @Published private(set) var liveMetersEnabled = false
     var showMeterPermissionGuidance = false
+    var hasUnidentifiedWebAudio = false
     let meterPeaks = CurrentValueSubject<[String: Float], Never>([:])
     func setMeterPanelVisible(_ visible: Bool) {}
     func toggleLiveMeters() { liveMetersEnabled.toggle() }
@@ -82,7 +83,7 @@ struct Preference {
         let speakers = L10n.text("Preview Built-in Speakers")
         #endif
         let fixtures = [
-            AudioApp(id: "safari", name: "Safari", url: URL(fileURLWithPath: "/Applications/Safari.app")),
+            AudioApp(id: "safari", name: "Safari", url: URL(fileURLWithPath: "/Applications/Safari.app").resolvingSymlinksInPath()),
             AudioApp(id: "music", name: music, url: URL(fileURLWithPath: "/System/Applications/Music.app")),
             AudioApp(id: "quicktime", name: "QuickTime Player", url: URL(fileURLWithPath: "/System/Applications/QuickTime Player.app")),
             AudioApp(id: "archive", name: archive, active: false)
@@ -759,10 +760,16 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         }
 
         let dark = args[1].hasSuffix("-dark")
+        if args[1].contains("-readme-") {
+            NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        }
         let fixedSystemOutput = args[1].hasPrefix("system-fixed")
         let comparison = args[1].hasPrefix("system-fixed-comparison")
         let displayName = comparison ? "DELL U2520DR" : (dark ? "External Display Audio — Recording Workstation" : "外接显示器音频")
         let model = MixerModel(previewOutputName: fixedSystemOutput ? displayName : nil, reference: args[1].contains("reference"), longDevice: args[1].contains("-longdevice-"))
+        if args[1].contains("-readme-") {
+            model.apps.removeAll { $0.id == "chat" }
+        }
         if args[1].contains("-meters-") {
             model.toggleLiveMeters()
             model.meterPeaks.send(["safari": 0.50, "music": 0.025, "chat": 0.15, "player": 0.003])
@@ -849,6 +856,22 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         let panel = args[1].hasPrefix("prior-") ? AnyView(ProposedMixerPanel(model: model, proposedWidth: width))
             : AnyView(LeadingPinMixerPanel(model: model, proposedWidth: width))
         #endif
+        if args[1].contains("-readme-") {
+            let card = panel.frame(width: width)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.22), radius: 14, y: 7)
+                .frame(width: 590, height: 340)
+                .background(LinearGradient(colors: dark ?
+                    [Color(red: 0.07, green: 0.11, blue: 0.29), Color(red: 0.24, green: 0.36, blue: 0.64)] :
+                    [Color(red: 0.77, green: 0.87, blue: 1), Color(red: 0.93, green: 0.90, blue: 1)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+                .environment(\.colorScheme, dark ? .dark : .light)
+            try render(card.preferredColorScheme(dark ? .dark : .light), to: args[2], appearance: dark ? .darkAqua : .aqua)
+            return
+        }
         try render(
             panel
                 .frame(width: width)

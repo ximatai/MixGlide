@@ -1,0 +1,67 @@
+<p align="center"><img src="docs/images/MixGlide.png" width="108" alt="MixGlide 应用图标"></p>
+
+<h1 align="center">MixGlide</h1>
+<p align="center">在 Mac 菜单栏里，单独调节每个应用的音量和输出设备。</p>
+<p align="center">
+  <a href="https://github.com/ximatai/MixGlide/actions/workflows/ci.yml"><img alt="MixGlide CI" src="https://github.com/ximatai/MixGlide/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  · macOS 26+ · Apple Silicon · <a href="LICENSE">GPL-3.0-only</a>
+</p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://github.com/ximatai/MixGlide/releases">版本下载</a> · <a href="docs/PRIVACY.md">隐私说明</a></p>
+
+把浏览器的声音调小，音乐照常播放。让一个播放器单独走另一台立体声设备，或把常用音量保存成场景。MixGlide 免费开源，使用 Swift、SwiftUI 和 Core Audio 开发，无需账号、额外声卡驱动或系统扩展。
+
+| 胶囊布局 | 经典布局 |
+| :---: | :---: |
+| ![深色胶囊布局，应用图标左侧显示实时电平](docs/images/capsule-zh-Hans.png) | ![浅色经典布局，应用右侧有独立滑块和静音按钮](docs/images/classic-zh-Hans.png) |
+
+*面板使用模拟的应用和音量数据展示。两种布局均可切换深浅外观。*
+
+## 开始使用
+
+**0.3.0 正在测试中。** 首个签名公证的 DMG 尚未发布。正式安装包将放在 [GitHub Releases](https://github.com/ximatai/MixGlide/releases)，目前可以[从源码构建](#从源码构建)。
+
+1. 打开 MixGlide，点击菜单栏的双滑块图标。先用较低的音量播放一段声音。
+2. 左右拖动应用行，按提示确认「开始处理」。macOS 可能请求系统音频录制权限。如果系统要求重开，请重新打开同一份应用。
+3. 在胶囊布局中点击应用图标切换静音，经典布局使用扬声器按钮。点击百分比可直接输入 0–100 的数值。
+
+首次打开时默认关闭应用调音。菜单栏图标旁的圆点表示仍持有音频会话。音频仅在本机内存中处理，不读取麦克风、不保存录音、不上传音频。[了解隐私细节](docs/PRIVACY.md)
+
+## 常用操作
+
+| 要做什么 | 怎么操作 |
+| --- | --- |
+| 快速调音 | 胶囊布局下，在对应行上滚动。长列表按住 Option 滚动浏览。 |
+| 独立输出与音量记忆 | 悬停后点行内「…」或设备名，选择设备或「跟随系统」，也可以开启「按设备记住音量」。 |
+| 置顶或忽略应用 | 从应用行菜单操作。「设置 → 应用」可管理已保存的配置。 |
+| 切换多组音量 | 打开顶栏「… → 音量场景」，先预览变化，再应用。 |
+| 查看实时电平 | 在顶栏菜单开启「实时电平」，在支持的应用图标左侧查看。 |
+| 调节没有硬件音量的显示器 | 在顶栏选中支持的设备，手动启用软件音量。 |
+
+**暂停处理、退出或关闭软件音量前，先降低物理输出音量。** 恢复原声时，声音可能突然变大。
+
+## 兼容性
+
+- **浏览器**按应用调音，同一浏览器的标签页共用音量。识别共享 WebKit 进程时会用到 macOS 未公开的可选接口，系统更新后可能失效。无法确认归属时，请在网页播放器内调节，可从「… → 关于网页音频」查看说明。
+- **独立路由**目前仅支持能确认的纯输出立体声路径。带输入流的双工设备、AirPlay 和聚合设备暂不支持应用独立路由。系统输出菜单可选的设备范围可能更广。
+- **设备断开**后，MixGlide 会等待已选设备恢复。设备或进程变化时，macOS 仍可能重新分配原始声音。恢复播放前请先确认输出位置。
+
+## 从源码构建
+
+需要 Apple Silicon、macOS 26 或更高版本和 Xcode 27.1 或更高版本。分层图标依赖新版 Xcode，无需安装第三方 Swift 包。
+
+```sh
+git clone https://github.com/ximatai/MixGlide.git
+cd MixGlide
+./scripts/build.sh
+open build/MixGlide.app
+```
+
+该命令生成带诊断入口的本地临时签名内测包。也可以打开 `MixGlide.xcodeproj`，选择共享的 MixGlide 方案。正式归档不包含本机验收命令。
+
+## 开发与反馈
+
+- [贡献与测试](CONTRIBUTING.md) · [架构与边界](docs/ARCHITECTURE.md) · [验证记录](docs/VALIDATION.md)
+- [五分钟真机验收](docs/五分钟真机验收.md) · [内测说明](docs/BETA-0.3.0.md) · [路线图](docs/功能迭代路线图.md)
+- [发布流程](docs/RELEASE.md) · [提交问题](https://github.com/ximatai/MixGlide/issues/new)
+
+MixGlide 采用 [GNU 通用公共许可证第 3 版](LICENSE)（GPL-3.0-only）。

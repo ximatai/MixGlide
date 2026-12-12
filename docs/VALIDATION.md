@@ -2,6 +2,12 @@
 
 The user confirmed that Tone A switched from DELL U2520DR to the Mac mini speakers on [0.2.0 Build 20](阶段复核.md). The user also confirmed that per-device volume memory and device disconnection and reconnection worked as expected. Sleep/wake recovery still needs hardware validation.
 
+## 0.3.0 · GitHub Actions and local packaging
+
+The [first complete packaging run](https://github.com/ximatai/MixGlide/actions/runs/48971673282) built commit `4a9226b` on Apple Silicon with Xcode 27.1. It passed the offline regressions, Release archive, 285 localization keys, test disk image readback and simulated publication checks. The initial macOS 26 runner failed in actool on the Xcode 27 icon. A second run exposed a timing assumption in the simulated output tests. Those assertions now wait for the actual state transition with a bounded deadline.
+
+A local test image mounted read-only with the verified app, GPL license and Applications shortcut. A checksum mismatch and an ad hoc signature presented for Developer ID verification both failed as expected. Mock publication checks covered verification-only mode, explicit publication, failed CI, a non-draft, modified downloads, invalid signing, extra files, changed draft identity and a moved branch. Developer ID signing, notarization and public release require separate live verification.
+
 ## Build 55 · WebKit host discovery in the sandbox
 
 On December 12, 2026, a read-only comparison on macOS 27.2.1 found a Safari client and five shared WebKit GPU clients. The optional responsibility query associated one with Safari in both sandboxed and unsandboxed probes. During existing playback, the sandboxed Build 54 inventory reported an idle Safari client and an active unresolved WebKit GPU client. Build 55 reported the same two Core Audio objects together under active Safari. The other four WebKit helpers remained outside Safari. This verifies attribution on that Mac. It does not verify audible gain, simultaneous playback or future OS compatibility.
@@ -61,7 +67,7 @@ The Build 50 to Build 51 upgrade read back five preference keys, including all t
 
 In the final build the settings form uses the window's Escape handling, including after a sheet returns focus. The live window check opened an empty scene draft and used Escape to return to the library without saving. Command-W then closed only the scene library. The first Escape in Privacy Policy returned to General. The next Escape closed Settings. AppKit recorded both window closes, and the menu bar process remained running. The offscreen window regression in `Tests/LiveReadOnly.swift` also checks key repeats and extra modifiers.
 
-Outstanding checks include real playback and host attribution, especially Safari and shared WebKit services, system recording consent and denial, the menu bar indicator with real sessions, aggregate taps, hot-plug, sleep and wake, keyboard and VoiceOver navigation, login items and store signing. See the [release checklist](STORE.md).
+Outstanding checks include real playback and host attribution, especially Safari and shared WebKit services, system recording consent and denial, the menu bar indicator with real sessions, aggregate taps, hot-plug, sleep and wake, keyboard and VoiceOver navigation, login items and distribution signing. See the [release checklist](RELEASE.md).
 
 ## Build 49 · Settings and offline configuration
 
