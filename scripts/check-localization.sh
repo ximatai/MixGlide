@@ -16,7 +16,7 @@ for table,entries in [('Localizable',catalog),('InfoPlist',info)]:
     for key,item in entries.items():
         assert item.get('extractionState')=='manual',(table,key,'check Xcode sync')
     for lang in ('en','zh-Hans'):
-        path=root/'build/AppMixer.app/Contents/Resources'/f'{lang}.lproj'/f'{table}.strings'
+        path=root/'build/MixGlide.app/Contents/Resources'/f'{lang}.lproj'/f'{table}.strings'
         compiled=plistlib.loads(subprocess.check_output(['plutil','-convert','xml1','-o','-',str(path)]))
         for key,item in entries.items():
             unit=item['localizations'][lang]['stringUnit']
@@ -28,7 +28,7 @@ for table,entries in [('Localizable',catalog),('InfoPlist',info)]:
         en,zh=[item['localizations'][lang]['stringUnit']['value'] for lang in ('en','zh-Hans')]
         signature=lambda s: sorted(re.findall(r'%(?:\d+\$)?(?:lld|ld|d|@)',s))
         assert signature(en)==signature(zh),key
-binary=str(root/'build/AppMixer.app/Contents/MacOS/AppMixer')
+binary=str(root/'build/MixGlide.app/Contents/MacOS/MixGlide')
 for lang,expected in [('en','en'),('zh-Hans','zh-Hans'),('ja','en')]:
     r=json.loads(subprocess.check_output([binary,'--localization-check','-AppleLanguages',f'({lang})'],text=True))
     assert r['menu']==catalog['Follow System']['localizations'][expected]['stringUnit']['value'],(lang,r)
@@ -40,7 +40,7 @@ r=json.loads(subprocess.check_output([binary,'--localization-check','-AppleLangu
 assert r['percentage'] in ['37\u00a0%','37\u202f%'],repr(r['percentage'])
 print(f'PASS: {len(used)} keys; final app EN/ZH resources, unsupported-language fallback, permission/error/AX substitution, French percent spacing')
 PY
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/appmixer-l10n.XXXXXX")"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/mixglide-l10n.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 python3 - "$scratch" <<'PY'
 import pathlib,json,sys

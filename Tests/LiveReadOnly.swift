@@ -5,17 +5,53 @@ import CoreAudio
 // Real HAL and production views, with all capture and output writes disabled.
 // Do not print app names, device names, persistent IDs or user preferences.
 @main @MainActor struct LiveReadOnly {
-    enum Check: Error { case unsafeDefaults, unavailable, readingChanged, observation, layout }
+    enum Check: Error { case unsafeDefaults, unavailable, readingChanged, observation, layout, windowShortcuts }
 
     static func main() async {
         do { try await run() }
         catch { print("FAIL: \(error)"); exit(1) }
     }
 
+    // Never show a window or post to the system event queue. Reject the
+    // close after counting it so both shortcuts can use the same window.
+    private static func checkWindowShortcuts() throws {
+        @MainActor final class Probe: NSObject, NSWindowDelegate {
+            var attempts = 0
+            func windowShouldClose(_ sender: NSWindow) -> Bool {
+                attempts += 1
+                return false
+            }
+        }
+        let window = MixerWindow(contentRect: NSMakeRect(0, 0, 300, 200), styleMask: [.titled, .closable],
+                                 backing: .buffered, defer: true)
+        let probe = Probe()
+        window.delegate = probe
+        func key(_ text: String, _ modifiers: NSEvent.ModifierFlags, repeated: Bool = false) throws -> NSEvent {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                               timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                                               charactersIgnoringModifiers: text, isARepeat: repeated,
+                                               keyCode: text == "w" ? 13 : 53) else { throw Check.windowShortcuts }
+            return event
+        }
+        guard !window.closesOnEscape else { throw Check.windowShortcuts }
+        for flags: NSEvent.ModifierFlags in [[], .shift, .option, [.command, .option], [.command, .shift]] {
+            _ = window.performKeyEquivalent(with: try key("w", flags))
+        }
+        guard probe.attempts == 0, window.performKeyEquivalent(with: try key("w", .command)),
+              probe.attempts == 1, window.performKeyEquivalent(with: try key("w", .command, repeated: true)),
+              probe.attempts == 1 else { throw Check.windowShortcuts }
+        window.closesOnEscape = true
+        window.sendEvent(try key("\u{1b}", []))
+        window.sendEvent(try key("\u{1b}", [], repeated: true))
+        guard probe.attempts == 2 else { throw Check.windowShortcuts }
+        print("PASS: offscreen Command-W and settings Escape, no extra close on repeats or modified W")
+    }
+
     static func run() async throws {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
-        let domain = "local.appmixer.readonly." + UUID().uuidString
+        try checkWindowShortcuts()
+        let domain = "local.mixglide.readonly." + UUID().uuidString
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
         let store = MixerPreferencesStore(defaults: defaults)

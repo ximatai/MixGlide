@@ -6,6 +6,7 @@ import ServiceManagement
     @ObservedObject var options: StartupOptions
     let showVolumeScenes: () -> Void
     let copyDiagnostics: () -> Bool
+    @State private var showingPrivacy = false
     @State private var copied: Bool?
     @State private var copyGeneration = 0
     @State private var confirmation: Change?
@@ -26,6 +27,8 @@ import ServiceManagement
     @State private var page = Page.appearance
 
     #if PRODUCTION_PANEL
+    var previewPrivacy: some View { privacyPolicy }
+
     func previewPage(_ page: Page) -> Self {
         var view = self
         view._page = State(initialValue: page)
@@ -79,6 +82,7 @@ import ServiceManagement
             copied = nil
         }
         .onChange(of: page) { copied = nil }
+        .sheet(isPresented: $showingPrivacy) { privacyPolicy }
         .alert(confirmation?.title ?? "", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
         ), presenting: confirmation) { change in
@@ -306,33 +310,64 @@ import ServiceManagement
     private var diagnostics: some View {
         Section {
             HStack {
+                Image(nsImage: NSApplication.shared.applicationIconImage)
+                    .resizable().frame(width: 32, height: 32).accessibilityHidden(true)
                 if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
-                    Text(verbatim: "AppMixer \(version) (\(build))").monospacedDigit()
+                    Text(verbatim: "MixGlide \(version) (\(build))").monospacedDigit()
                 }
                 Spacer()
-                if let copied {
-                    Text(copied ? L10n.text("Copied") : L10n.text("Copy failed"))
-                        .foregroundStyle(.secondary)
-                }
-                Button(L10n.text("Copy Diagnostics")) {
+                Button(L10n.text("Privacy Policy")) { showingPrivacy = true }
+                    .buttonStyle(.link)
+                Button {
                     copied = copyDiagnostics()
                     copyGeneration &+= 1
-                }.controlSize(.small)
+                } label: {
+                    ZStack {
+                        Text(L10n.text("Copy Diagnostics")).opacity(copied == nil ? 1 : 0)
+                        if let copied {
+                            Text(copied ? L10n.text("Copied") : L10n.text("Copy failed"))
+                        }
+                    }
+                }
+                .controlSize(.small)
+                .accessibilityLabel(L10n.text("Copy Diagnostics"))
+                .accessibilityValue(copied.map { $0 ? L10n.text("Copied") : L10n.text("Copy failed") } ?? "")
             }
         } footer: {
             Text(L10n.text("Copies version, processing status and route counts. No app names, device names or audio are included."))
         }
     }
 
+    private var privacyPolicy: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L10n.text("Privacy Policy")).font(.title2.bold())
+            Text(L10n.text("Audio stays on your Mac")).font(.headline)
+            Text(L10n.text("MixGlide reads app and output information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never uses the microphone, saves recordings, tracks you or sends data to a server."))
+            Text(L10n.text("Settings and diagnostics")).font(.headline)
+            Text(L10n.text("Your app and device identifiers, names, app paths, sound settings and scenes stay in local preferences until changed or removed. Only you can choose to copy a diagnostic summary. It contains no audio, app names or device names."))
+            Text(L10n.text("Your controls")).font(.headline)
+            Text(L10n.text("Pause processing, turn off software volume and live levels, or quit to stop all processing. Original playback may be louder. Revoke system audio access in System Settings under Privacy & Security."))
+            HStack {
+                Spacer()
+                Button(L10n.text("Done")) { showingPrivacy = false }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(24)
+        .frame(width: 448)
+        .onExitCommand { showingPrivacy = false }
+    }
+
     @ViewBuilder private var loginGuidance: some View {
         if !options.canManageLogin {
-            Text(L10n.text("Move AppMixer to Applications to manage launch at login."))
+            Text(L10n.text("Move MixGlide to Applications to manage launch at login."))
                 .font(.callout).foregroundStyle(.secondary)
         } else if options.login == .approvalRequired {
             Text(L10n.text("Launch at login needs approval in System Settings."))
         } else if options.login == .unavailable {
-            Text(L10n.text("The login item is unavailable for this copy of AppMixer."))
+            Text(L10n.text("The login item is unavailable for this copy of MixGlide."))
         }
         if options.loginChangeFailed { Text(L10n.text("Could not change launch at login.")) }
         if options.login == .approvalRequired || options.loginChangeFailed ||

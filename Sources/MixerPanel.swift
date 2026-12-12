@@ -89,21 +89,21 @@ struct MixerVolumeDraft {
                 cancelVolumeInput()
             }
         }
-        .alert(L10n.text("Let AppMixer process the audio of the apps you choose?"), isPresented: $model.needsConsent) {
+        .alert(L10n.text("Let MixGlide process the audio of the apps you choose?"), isPresented: $model.needsConsent) {
             Button(L10n.text("Start processing")) {
                 if !model.enabled { model.toggleEnabled() }
             }
             Button(L10n.text("Don't Enable"), role: .cancel) { model.deferConsent() }
         } message: {
-            Text(L10n.text("macOS will ask for permission to record system audio. AppMixer adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow AppMixer in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."))
+            Text(L10n.text("macOS will ask for permission to record system audio. MixGlide adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow MixGlide in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."))
         }
         .alert(L10n.text("Could not safely undo the whole scene."), isPresented: $sceneUndoBlocked) {
             Button(L10n.text("OK"), role: .cancel) {}
         } message: {
             Text(L10n.text("This undo made no changes. Every app changed by the scene must be safe to restore."))
         }
-        .alert(L10n.text("Quit AppMixer?"), isPresented: $confirmingSoftwareVolumeQuit) {
-            Button(L10n.text("Quit AppMixer"), role: .destructive) { NSApplication.shared.terminate(nil) }
+        .alert(L10n.text("Quit MixGlide?"), isPresented: $confirmingSoftwareVolumeQuit) {
+            Button(L10n.text("Quit MixGlide"), role: .destructive) { NSApplication.shared.terminate(nil) }
             Button(L10n.text("Cancel"), role: .cancel) {}
         } message: {
             Text(L10n.text("Audio may return to its original volume on this device."))
@@ -186,7 +186,7 @@ struct MixerVolumeDraft {
     }
 
     private var panelShortcuts: some View {
-        Button(L10n.text("Quit AppMixer"), action: requestQuit)
+        Button(L10n.text("Quit MixGlide"), action: requestQuit)
             .keyboardShortcut("q")
             .hidden()
             .accessibilityHidden(true)
@@ -279,12 +279,11 @@ struct MixerVolumeDraft {
 
     private var introduction: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "slider.horizontal.3")
-                .font(.title3)
-                .foregroundStyle(Color.accentColor)
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable().frame(width: 36, height: 36).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(L10n.text("Adjust each app separately")).font(.headline)
-                Text(L10n.text("Play audio, then enable app processing. AppMixer needs system audio access to adjust volume locally. It never uses your microphone or saves recordings."))
+                Text(L10n.text("MixGlide adjusts playback on this Mac using system audio access. No microphone or saved recordings."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -306,15 +305,14 @@ struct MixerVolumeDraft {
 
     private var meterPermissionGuidance: some View {
         HStack(alignment: .center, spacing: 8) {
-            Text(L10n.text("No audio signal received. If an app is playing, allow AppMixer to record system audio only."))
+            Text(L10n.text("No signal. If audio is playing, check MixGlide in Privacy & Security → Screen & System Audio Recording."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             Button(L10n.text("Open System Settings")) {
-                let pane = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture")!
-                if !NSWorkspace.shared.open(pane) {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!)
+                if let settings = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
+                    NSWorkspace.shared.openApplication(at: settings, configuration: .init(), completionHandler: nil)
                 }
             }
             .controlSize(.small)
@@ -327,7 +325,7 @@ struct MixerVolumeDraft {
         case .appDeclined:
             L10n.text("App processing is off. Changes are saved for later.")
         case .systemUnverified:
-            L10n.text("System audio permission could not be verified. If macOS denied access, allow AppMixer in System Settings and reopen it.")
+            L10n.text("System audio permission could not be verified. If macOS denied access, allow MixGlide in System Settings and reopen it.")
         }
     }
 
@@ -372,8 +370,8 @@ struct MixerVolumeDraft {
             .allowsWindowActivationEvents(true)
             .mixerHover()
             .focused($focusedControl, equals: .actions)
-            .accessibilityLabel(L10n.text("AppMixer Actions"))
-            .help(L10n.text("AppMixer Actions"))
+            .accessibilityLabel(L10n.text("MixGlide Actions"))
+            .help(L10n.text("MixGlide Actions"))
         }
         .padding(.horizontal, 9)
         .frame(minHeight: slim ? 32 : 40)
@@ -444,7 +442,7 @@ struct MixerVolumeDraft {
             showSettings?()
         }
         .keyboardShortcut(",", modifiers: .command)
-        Button(L10n.text("Quit AppMixer"), action: requestQuit)
+        Button(L10n.text("Quit MixGlide"), action: requestQuit)
     }
 
     private func focusChanged(from oldFocus: MixerPanelFocus?, to focus: MixerPanelFocus?) {

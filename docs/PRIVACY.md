@@ -1,0 +1,39 @@
+# MixGlide 隐私政策
+
+更新于 2026 年 12 月 12 日，适用于 macOS 版 MixGlide 0.2.0。
+
+## 音频留在你的 Mac 上
+
+MixGlide 读取可用音频输出、应用标识和播放状态来显示面板。调节应用音量、静音、分配输出、启用软件音量或查看实时电平时，MixGlide 通过 macOS 的系统音频接口在内存中处理音频。软件音量涉及所选设备的输出，实时电平涉及面板打开时可监测的应用。MixGlide 不读取麦克风，不保存录音，不上传音频。
+
+仅在需要相应功能时按系统提示授权。菜单栏双滑块左上角的圆点表示 MixGlide 仍持有音频会话，包括暂时等待设备恢复或尚未确认已释放的会话。圆点不表示正在录制文件或一定有声音。
+
+## 保留哪些设置
+
+应用的本地偏好可以包含应用和设备的标识与名称、应用路径、音量与静音设置、输出分配、设备记忆、场景、置顶顺序、忽略列表、外观和快捷键偏好。它们保留在本机，供以后恢复配置。MixGlide 不要求账号，不跟踪用户，也不向开发者或第三方服务器发送数据。
+
+「设置 → 通用 → 复制诊断信息」只在你选择时把版本、处理状态和汇总数字复制到系统剪贴板，不含音频、应用名称、设备名称或标识符。是否分享由你决定。macOS 可能在本机系统日志中记录音频格式或操作错误，MixGlide 不上传这些日志。
+
+## 关闭和清除
+
+- 从「…」暂停应用调音并关闭实时电平。若启用了软件音量，请在设备菜单中关闭它。也可直接退出 MixGlide。恢复原声后音量可能变大。
+- 在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」中撤销权限。撤销权限后，已保存的音量设置仍然保留。
+- 在「设置 → 应用」中移除应用配置、设备记忆或忽略记录。在「音量场景」中删除不再需要的场景。外观等其余偏好保留在本机，直至更改或移除应用数据。登录项可在系统设置中单独管理。
+
+## Local processing and storage
+
+Updated December 12, 2026 for MixGlide 0.2.0 on macOS.
+
+MixGlide reads output devices, app identities and playback activity to display its mixer. When you use per-app volume, mute, routing, software volume or live levels, the app processes system audio in memory. Software volume covers the selected output. Live levels monitor eligible apps while the panel is visible. MixGlide never uses the microphone, saves recordings or uploads audio.
+
+The dot beside the menu bar sliders indicates that an audio session is still held. This includes sessions waiting for a device or pending release. A session can be silent.
+
+MixGlide stores preferences locally, including app and device identifiers and names, app paths, volume and mute settings, routing, per-device memory, scenes, pins, ignored apps, appearance and shortcut preferences. It requires no account, does not track you and sends no data to the developer or third-party servers.
+
+Choosing **Settings → General → Copy Diagnostics** places the version, processing status and aggregate counts on the system clipboard. The summary excludes audio, app and device names, and their identifiers. You decide whether to share it. macOS may retain local logs of audio formats and errors. MixGlide does not upload those logs.
+
+## Stopping processing and removing data
+
+Pause app processing and turn off live levels in the “…” menu. Turn off software volume from the device menu if enabled. Quitting also stops processing. Original playback may be louder. You can revoke system audio access in **System Settings → Privacy & Security → Screen & System Audio Recording**. This leaves saved settings intact.
+
+Remove app settings, device memories and ignored entries in **Settings → Apps**. Delete saved scenes in **Volume Scenes**. Other local preferences remain until you change them or remove app data. Manage login items separately in System Settings.

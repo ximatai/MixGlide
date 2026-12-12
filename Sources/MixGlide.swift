@@ -1,11 +1,15 @@
 import SwiftUI
 import Accessibility
 import AppKit
+import Combine
+#if LOCAL_BETA
 import ScreenCaptureKit
+#endif
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     var model: MixerModel?
     private var statusItem: NSStatusItem?
+    private var audioIndicator: AnyCancellable?
     private let popover = NSPopover()
     private let panelSession = MixerPanelSession()
     private var startupOptions: StartupOptions?
@@ -13,14 +17,20 @@ import ScreenCaptureKit
     private var settingsWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        guard model != nil else { return }
+        guard let model else { return }
         let shortcut = PanelShortcut { [weak self] in self?.togglePanel() }
         let startupOptions = StartupOptions.live(shortcut: shortcut)
         self.startupOptions = startupOptions
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem = item
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "AppMixer")
+            button.setAccessibilityLabel("MixGlide")
+            audioIndicator = model.$holdsAudioResources.sink { [weak button] inUse in
+                let state = inUse ? L10n.text("System audio in use") : ""
+                button?.image = MixGlideMark.statusImage(inUse: inUse)
+                button?.toolTip = inUse ? "MixGlide · " + state : "MixGlide"
+                button?.setAccessibilityValue(state)
+            }
             button.target = self
             button.action = #selector(togglePanel)
         }
@@ -28,15 +38,24 @@ import ScreenCaptureKit
         popover.animates = false
         popover.behavior = .transient
         popover.delegate = self
+        #if LOCAL_BETA
         if CommandLine.arguments.contains("--review-panel") {
             Task { await reviewPanel() }
         }
+        #endif
     }
 
+    #if LOCAL_BETA
     // Explicit local QA launch only. Only capture this instance's visible panel and optional settings window.
     private func reviewPanel() async {
-        let folder = Bundle.main.bundleURL.deletingLastPathComponent()
-        guard folder.deletingLastPathComponent().lastPathComponent == "build" else { return }
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: "--review-panel"), args.indices.contains(index + 1),
+              let session = UUID(uuidString: args[index + 1]),
+              Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == "build" else { return }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(session.uuidString)
+        do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) }
+        catch { return }
+        defer { try? Data().write(to: folder.appendingPathComponent("ready")) }
         try? await Task.sleep(for: .milliseconds(650))
         guard !popover.isShown else { return }
         togglePanel()
@@ -44,6 +63,11 @@ import ScreenCaptureKit
         try? await Task.sleep(for: .milliseconds(850))
         guard popover.isShown, window.isVisible, view.window === window else { return }
         await captureReview(view, in: window, folder: folder, name: "Panel")
+        if let button = statusItem?.button, let bitmap = button.bitmapImageRepForCachingDisplay(in: button.bounds) {
+            button.cacheDisplay(in: button.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(
+                to: folder.appendingPathComponent("MenuMark-\(UUID().uuidString).view.png"), options: .withoutOverwriting)
+        }
         guard CommandLine.arguments.contains("--review-settings"), popover.isShown, settingsWindow == nil else { return }
         openSettings()
         try? await Task.sleep(for: .milliseconds(650))
@@ -77,6 +101,8 @@ import ScreenCaptureKit
                 to: destination.appendingPathExtension("view.png"), options: .withoutOverwriting)
         }
     }
+
+    #endif
 
     func applicationDidBecomeActive(_ notification: Notification) { startupOptions?.refreshLogin() }
 
@@ -114,12 +140,13 @@ import ScreenCaptureKit
             let view = MixerSettingsView(model: model, options: startupOptions,
                                          showVolumeScenes: { [weak self] in self?.openVolumeScenes() },
                                          copyDiagnostics: model.copyDiagnostics)
-            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-            window.title = L10n.text("AppMixer Settings")
+            let window = MixerWindow(contentViewController: NSHostingController(rootView: view))
+            window.closesOnEscape = true
+            window.title = L10n.text("MixGlide Settings")
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.delegate = self
-            window.setFrameAutosaveName("AppMixer.Settings")
+            window.setFrameAutosaveName("MixGlide.Settings")
             settingsWindow = window
         }
         NSApp.activate()
@@ -142,7 +169,7 @@ import ScreenCaptureKit
         if scenesWindow?.isVisible != true {
             let controller = NSHostingController(rootView: VolumeScenesView(
                 model: model, closeAction: { [weak self] in self?.scenesWindow?.close() }))
-            let window = NSWindow(contentViewController: controller)
+            let window = MixerWindow(contentViewController: controller)
             window.title = L10n.text("Volume Scenes")
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
@@ -163,10 +190,23 @@ import ScreenCaptureKit
         return .terminateLater
     }
 }
-@main @MainActor struct AppMixerApp:App {
+@main @MainActor struct MixGlideApp:App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var model:MixerModel
     init() {
+        #if LOCAL_BETA
+        if let action = CommandLine.arguments.dropFirst().first, ["--beta-import-preferences", "--beta-verify-preferences"].contains(action) {
+            do { try BetaHandoff.run(verifyOnly: action == "--beta-verify-preferences"); exit(0) }
+            catch { print("Preference handoff failed."); exit(1) }
+        }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--beta-collect-review" {
+            do { try BetaHandoff.collectReview(CommandLine.arguments[2]); exit(0) }
+            catch { exit(1) }
+        }
+        if CommandLine.arguments.contains("--beta-processing") {
+            print(MixerPreferencesStore().enabled ? "enabled" : "paused")
+            exit(0)
+        }
         if CommandLine.arguments.contains("--self-test") { exit(Int32(runSelfTests())) }
         if CommandLine.arguments.contains("--inventory") { printInventory(); exit(0) }
         if CommandLine.arguments.contains("--acceptance-check") {
@@ -194,6 +234,7 @@ import ScreenCaptureKit
             let data=try! JSONSerialization.data(withJSONObject:report,options:[.sortedKeys])
             print(String(decoding:data,as:UTF8.self)); exit(0)
         }
+        #endif
         let instance=MixerModel()
         _model=StateObject(wrappedValue:instance)
         delegate.model=instance
@@ -202,8 +243,9 @@ import ScreenCaptureKit
         Settings { EmptyView() }.commandsRemoved()
     }
 }
+#if LOCAL_BETA
 func printInventory() {
-    print("AppMixer inventory (no taps or recording started)")
+    print("MixGlide inventory (no taps or recording started)")
     print("Default output ID: \(HAL.defaultOutput())")
     do {
         for d in try HAL.devices() { print("OUTPUT id=\(d.id) uid=\(d.uid) name=\(d.name) duplexUnsupported=\(d.hasPhysicalInput) profile=\(d.profile.rawValue)") }
@@ -240,3 +282,4 @@ func runSelfTests()->Int {
     print("MODEL PASS: follow system, explicit UID, disconnected wait (no speaker fallback), mute restoration, Codable roundtrip")
     return 0
 }
+#endif

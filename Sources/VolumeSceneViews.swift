@@ -322,7 +322,7 @@ let volumeScenesWindowID = "volume-scenes"
     private func skipReason(_ skip: VolumeSceneSkip) -> String {
         switch skip.reason {
         case .offline: L10n.text("No audio process was detected for this app.")
-        case .unconfirmed: L10n.text("AppMixer has not confirmed audio processing for this app.")
+        case .unconfirmed: L10n.text("MixGlide has not confirmed audio processing for this app.")
         case .wouldIncrease: L10n.text("Would raise volume or unmute the app.")
         }
     }

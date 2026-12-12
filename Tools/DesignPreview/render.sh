@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 out="$PWD/build/design-compact"
 mkdir -p "$out"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/appmixer-design.XXXXXX")"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/mixglide-design.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 host="$scratch/DesignPreview.app/Contents"
 mkdir -p "$host/MacOS" "$host/Resources"
@@ -13,7 +13,7 @@ cat > "$host/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.appmixer.design-preview</string>
+<key>CFBundleIdentifier</key><string>local.mixglide.design-preview</string>
 <key>CFBundleExecutable</key><string>DesignPreview</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
@@ -48,6 +48,13 @@ if [[ "${1:-}" == --meters || "${1:-}" == --volume || "${1:-}" == --first-click 
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$host/Info.plist"
   buildNumber="$(plutil -extract CFBundleVersion raw -o - Info.plist)"
   /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $buildNumber" "$host/Info.plist"
+  if [[ "$1" == --settings || "$1" == --experience || "$1" == --production ]]; then
+    xcrun actool --output-format human-readable-text --warnings --notices --platform macosx \
+      --minimum-deployment-target 26.0 --target-device mac --app-icon AppIcon \
+      --compile "$host/Resources" --output-partial-info-plist "$scratch/icon.plist" Resources/AppIcon.icon
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$host/Info.plist"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$host/Info.plist"
+  fi
   ref="${3:-}"
   python3 - "$scratch" "$ref" <<'EXTRACT'
 from pathlib import Path
@@ -59,7 +66,10 @@ def production(path):
         return subprocess.check_output(["git", "show", f"{sys.argv[2]}:{path}"], text=True)
     return Path(path).read_text()
 
-source = production("Sources/AppMixer.swift")
+entry = "Sources/MixGlide.swift"
+if sys.argv[2] and subprocess.run(["git", "cat-file", "-e", f"{sys.argv[2]}:{entry}"], capture_output=True).returncode:
+    entry = "Sources/AppMixer.swift"
+source = production(entry)
 panel, marker, _ = source.partition("@MainActor final class AppDelegate")
 assert marker, "Cannot locate the production panel boundary"
 if "struct MixerPanel:" not in panel:
@@ -70,6 +80,12 @@ panel = panel.replace("private var panelWidth: CGFloat { model.appearance.layout
 panel = panel.replace("private var hovered: Bool { pointerInside }",
                       "private var hovered: Bool { model.previewHoveredID.map { $0 == app.id } ?? pointerInside }")
 panel = panel.replace("menuHovered ? 1 : 0.72", "(menuHovered || model.previewHoveredID == app.id) ? 1 : 0.72")
+# cacheDisplay skips the standalone icon's Core Animation layer. Draw it
+# into the offscreen bitmap without changing the live view's rendering.
+icon = "Image(nsImage: NSApplication.shared.applicationIconImage)"
+if icon in panel:
+    image, rest = panel.split(icon, 1)
+    panel = image + icon + rest.replace(".accessibilityHidden(true)", ".drawingGroup().accessibilityHidden(true)", 1)
 # Seed isolated draft or system output state into the production views.
 output_fixture = "_systemOutput = StateObject(wrappedValue: previewSystemOutput)" if "@StateObject private var systemOutput" in panel else ""
 panel += """
@@ -256,6 +272,8 @@ EXTRACT
     exit 0
   fi
   if [[ "$1" == --settings ]]; then
+    "$preview" settings-privacy "$out/settings-privacy-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" settings-privacy-dark "$out/settings-privacy-en.png" -AppleLanguages '(en)' -AppleLocale en_US
     "$preview" settings-general "$out/settings-general-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" settings-general-dark "$out/settings-general-en.png" -AppleLanguages '(en)' -AppleLocale en_US
     "$preview" settings-ignored-dark "$out/settings-apps-en.png" -AppleLanguages '(en)' -AppleLocale en_US
@@ -275,7 +293,7 @@ EXTRACT
     "$preview" issue-detail-light "$scratch/issue-detail-light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" issue-panel-dark "$scratch/issue-panel-dark.png" -AppleLanguages '(en)' -AppleLocale en_US
     "$preview" issue-detail-dark "$scratch/issue-detail-dark.png" -AppleLanguages '(en)' -AppleLocale en_US
-    board="$out/AppMixer-$version-行内异常详情离屏预览.png"
+    board="$out/MixGlide-$version-行内异常详情离屏预览.png"
     "$preview" compose-issue "$board" "$scratch/issue-panel-light.png" "$scratch/issue-detail-light.png" "$scratch/issue-panel-dark.png" "$scratch/issue-detail-dark.png"
     printf '%s\n' "$board"
     exit 0
@@ -288,7 +306,7 @@ EXTRACT
     "$preview" "system-available$menu_suffix-light" "$capture/available.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" "system-fixed$menu_suffix-dark" "$capture/fixed.png" -AppleLanguages '(en)' -AppleLocale en_US
     if [[ -n "${4:-}" ]]; then
-      board="$out/AppMixer-$version-系统输出离屏对照.png"
+      board="$out/MixGlide-$version-系统输出离屏对照.png"
       "$preview" compose-system-output "$board" "$4" "$capture"
       printf '%s\n' "$board"
     fi
@@ -304,7 +322,7 @@ EXTRACT
       done
     done
     if [[ -n "${4:-}" ]]; then
-      board="$out/AppMixer-$version-界面复盘前后对照.png"
+      board="$out/MixGlide-$version-界面复盘前后对照.png"
       "$preview" compose-review "$board" "$4" "$capture"
       printf '%s\n' "$board"
     fi
@@ -315,7 +333,7 @@ EXTRACT
     "$preview" review-scene-create-expanded-dark "$out/scene-expanded-en.png" -AppleLanguages '(en)' -AppleLocale en_US
     "$preview" scene-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" scene-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
-    board="$out/AppMixer-$version-音量场景离屏预览.png"
+    board="$out/MixGlide-$version-音量场景离屏预览.png"
     "$preview" compose-scenes "$board" "$scratch/light.png" "$scratch/dark.png"
     printf '%s\n' "$board"
     exit 0
@@ -323,14 +341,14 @@ EXTRACT
   if [[ "$1" == --activity ]]; then
     "$preview" activity-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" activity-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
-    board="$out/AppMixer-$version-音频流活动离屏预览.png"
+    board="$out/MixGlide-$version-音频流活动离屏预览.png"
     "$preview" compose-activity "$board" "$scratch/light.png" "$scratch/dark.png"
     printf '%s\n' "$board"
     exit 0
   fi
   "$preview" production-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
   "$preview" production-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
-  board="$out/AppMixer-$version-生产面板离屏预览.png"
+  board="$out/MixGlide-$version-生产面板离屏预览.png"
   "$preview" compose "$board" "$scratch/light.png" "$scratch/dark.png"
   printf '%s\n' "$board"
   exit 0
@@ -497,6 +515,6 @@ preview="$host/MacOS/DesignPreview"
 "$preview" leading-light "$scratch/leading-light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
 "$preview" prior-dark "$scratch/prior-dark.png" -AppleLanguages '(en)' -AppleLocale en_US
 "$preview" leading-dark "$scratch/leading-dark.png" -AppleLanguages '(en)' -AppleLocale en_US
-comparison="$out/AppMixer-Compact-行首图钉设计对照.png"
+comparison="$out/MixGlide-Compact-行首图钉设计对照.png"
 "$preview" compose "$comparison" "$scratch/prior-light.png" "$scratch/leading-light.png" "$scratch/prior-dark.png" "$scratch/leading-dark.png"
 printf '%s\n' "$comparison"

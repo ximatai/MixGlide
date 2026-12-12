@@ -319,8 +319,8 @@ struct PreviewHeader<Title: View, Actions: View>: View {
             }
             .buttonStyle(.borderless)
             .menuStyle(.borderlessButton)
-            .accessibilityLabel(L10n.text("AppMixer Actions"))
-            .help(L10n.text("AppMixer Actions"))
+            .accessibilityLabel(L10n.text("MixGlide Actions"))
+            .help(L10n.text("MixGlide Actions"))
             .padding(.trailing, 12)
         }
         .frame(minHeight: 32)
@@ -585,6 +585,12 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         NSApp.setActivationPolicy(.prohibited)
         let args = CommandLine.arguments
         #if PRODUCTION_PANEL
+        // This headless host never finishes launching. Load the compiled icon
+        // explicitly so the first frame can display it without a Dock session.
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: url) {
+            NSApp.applicationIconImage = icon
+        }
         if args[1] == "verify-first-click" {
             try verifyFirstMenuClick(args[2])
             return
@@ -600,7 +606,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 let menu = panel.previewMenu(for: app)
                 menu.update()
                 let result = menu.items.filter { !$0.isSeparatorItem }.map { $0.title }
-                print("Menu", app?.name ?? "AppMixer", result)
+                print("Menu", app?.name ?? "MixGlide", result)
                 return result
             }
             let header = titles(nil)
@@ -694,6 +700,11 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             let page: MixerSettingsView.Page = args[1].contains("general") ? .general :
                 (args[1].contains("ignored") ? .apps : .appearance)
             let settings = MixerSettingsView(model: model, options: options, showVolumeScenes: {}, copyDiagnostics: { false })
+            if args[1].contains("privacy") {
+                try render(settings.previewPrivacy.background(Color(nsColor: .windowBackgroundColor))
+                    .preferredColorScheme(dark ? .dark : .light), to: args[2], appearance: dark ? .darkAqua : .aqua)
+                return
+            }
             try render(settings.previewPage(page)
                 .preferredColorScheme(dark ? .dark : .light), to: args[2], appearance: dark ? .darkAqua : .aqua)
             return
@@ -708,7 +719,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 NSHostingView(rootView: issueFixture(warning: warning, volume: Double(step + 1) / 10)).fittingSize.height
             }
             guard let first = heights.first, first > 0, heights.allSatisfy({ $0 == first }) else {
-                throw NSError(domain: "AppMixer preview layout", code: 1, userInfo: ["heights": heights])
+                throw NSError(domain: "MixGlide preview layout", code: 1, userInfo: ["heights": heights])
             }
             print("PASS: fixed-height panel across five synthetic output-volume and issue states at \(first) pt")
             return
@@ -901,7 +912,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
     private static func issueBoard(_ images: [NSImage]) -> some View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("AppMixer · 应用行警告").font(.system(size: 30, weight: .semibold))
+                Text("MixGlide · 应用行警告").font(.system(size: 30, weight: .semibold))
                 Text("生产 SwiftUI 面板和详情弹层 · 模拟数据离屏渲染")
                     .font(.system(size: 14)).foregroundStyle(.secondary)
             }
@@ -922,7 +933,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         let cases = [("可调音量与静音 · 简体中文／浅色", "available"), ("固定电平输出 · English／深色", "fixed")]
         return VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("AppMixer · 选择系统输出").font(.system(size: 30, weight: .semibold))
+                Text("MixGlide · 选择系统输出").font(.system(size: 30, weight: .semibold))
                 Text("生产 SwiftUI 离屏渲染 · 模拟数据 · 展开的菜单为同数据示意")
                     .font(.system(size: 14)).foregroundStyle(.secondary)
             }
@@ -950,7 +961,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         ]
         return VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("AppMixer · 界面复盘").font(.system(size: 30, weight: .semibold))
+                Text("MixGlide · 界面复盘").font(.system(size: 30, weight: .semibold))
                 Text("生产 SwiftUI · 同组模拟数据离屏渲染 · 非运行截图")
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
@@ -980,7 +991,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         let title = scenes ? "音量场景" : activity ? "音频流活跃" : "Compact"
         return VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 7) {
-                Text("AppMixer · \(title)")
+                Text("MixGlide · \(title)")
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(Color(red: 0.12, green: 0.15, blue: 0.20))
                 Text(boardSubtitle)

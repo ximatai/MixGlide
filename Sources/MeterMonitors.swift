@@ -20,6 +20,7 @@ final class MeterMonitors {
     }
 
     var hasStream: Bool { !sessions.isEmpty }
+    var holdsAudioResources: Bool { hasStream || !pendingCleanup.isEmpty }
     var startFailed: Bool { failures.values.contains(where: \.audioStartFailed) }
 
     func takePeaks() -> [String: Float] {

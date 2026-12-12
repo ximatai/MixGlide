@@ -16,6 +16,8 @@ enum RouteAndDSPChecks {
         await checkDeviceRecovery()
         await checkRouteActivation()
         checkMixerStore()
+        try checkUpgrade()
+        try checkProcessOwners()
         await checkMixerExperience()
         checkScanCadenceAndObservations()
         try checkIssuePresentation()
@@ -49,6 +51,69 @@ enum RouteAndDSPChecks {
 
     private static let speaker = OutputDevice(id: 10, uid: "speaker", name: "Built-in Output")
     private static let headset = OutputDevice(id: 20, uid: "headset", name: "Headphones")
+
+    private static func checkUpgrade() throws {
+        let domain = "local.mixglide.upgrade." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let app = "test.music"
+        let scene = VolumeScene(id: UUID(), name: "Music", apps: [
+            VolumeSceneApp(id: app, name: "Music", volume: 28, muted: true)
+        ])
+        let encoder = JSONEncoder()
+        let route = Preference(volume: 33, muted: true, outputUID: "headphones", name: "Music")
+        let old: [String: Any] = [
+            "AppMixer.Preferences.v1": try encoder.encode([app: route]),
+            "AppMixer.DeviceVolumes.v1": try encoder.encode([app: ["headphones": 36.0]]),
+            "AppMixer.PinnedApplications.v1": try encoder.encode([app: PinnedApplication(name: "Music")]),
+            "AppMixer.PinnedOrder.v1": [app],
+            "AppMixer.IgnoredApplications.v1": ["test.ignore": "Ignore"],
+            "AppMixer.VolumeScenes.v1": try encoder.encode([scene]),
+            "AppMixer.Appearance.v1": ["layout": "classic", "palette": "dark", "percent": false],
+            "AppMixer.SoftwareVolume.v1": Data(#"{"dac":{"volume":0.24,"muted":true,"resume":true}}"#.utf8),
+            "AppMixer.PanelShortcutEnabled": true,
+            "AppMixer.IntroductionDismissed.v1": true,
+            "AppMixer.ProcessingEnabled": true,
+            "AppMixer.Unrelated": "skip"
+        ]
+        defaults.set(7, forKey: "OtherKey")
+        let count = try BetaHandoff.apply(old, to: defaults, domain: domain)
+        let store = MixerPreferencesStore(defaults: defaults)
+        try require(count == 9 && store.routes()[app] == route && store.loadPins().order.ids == [app]
+                    && store.ignoredApps["test.ignore"] == "Ignore" && store.scenes() == [scene]
+                    && store.deviceVolumes().volume(app, uid: "headphones") == 36
+                    && store.softwareVolumes["dac"]?.volume == 0.24 && store.softwareVolumes["dac"]?.muted == true
+                    && defaults.bool(forKey: "MixGlide.PanelShortcutEnabled")
+                    && store.appearance == MixerAppearance(layout: .classic, palette: .dark, showPercent: false),
+                    "Upgrade restores app, device, appearance, shortcut and scene preferences")
+        try require(defaults.integer(forKey: "OtherKey") == 7 && defaults.object(forKey: "MixGlide.Unrelated") == nil
+                    && !store.enabled && store.showIntroduction, "Do not infer consent or import unrelated keys")
+        store.saveRoutes([:])
+        let repeated = try BetaHandoff.apply(old, to: defaults, domain: domain)
+        try require(repeated == 0 && store.routes().isEmpty, "Reinstall must not resurrect removed settings")
+        let paused = try BetaHandoff.translated(["AppMixer.ProcessingEnabled": false])
+        try require(paused["MixGlide.ProcessingEnabled"] as? Bool == false, "Preserve explicit pause")
+        try require((try? BetaHandoff.translated(["AppMixer.PinnedOrder.v1": 0])) == nil,
+                    "Unexpected property list types must not be imported")
+        print("PASS: one-time sandbox preference handoff without processing consent, existing values protected")
+    }
+
+    private static func checkProcessOwners() throws {
+        let helper = URL(fileURLWithPath: "/Applications/Browser.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper")
+        let xpc = URL(fileURLWithPath: "/System/Library/Frameworks/WebKit.framework/XPCServices/WebKit.GPU.xpc")
+        try require(HAL.containingApp(helper)?.path == "/Applications/Browser.app" && HAL.containingApp(xpc) == nil,
+                    "Group nested helpers but never assign shared services by guessing their parent")
+        let web = HAL.owner(pid: 426, fallback: "com.apple.WebKit.GPU")
+        let row = AudioApp(id: web.0, name: web.1, url: web.2, processes: [426], active: true, sourceDevices: [])
+        try require(!row.controllable && web.2 == nil, "Shared WebKit must remain unassigned")
+        try require(AudioManagementPolicy.isMixerApp("local.appmixer.prototype")
+                    && AudioManagementPolicy.isMixerApp("com.aruistar.mixglide")
+                    && !AudioManagementPolicy.isMixerApp("com.aruistar.mixglide.test")
+                    && AudioManagementPolicy.isMixerOutput("local.appmixer.legacy")
+                    && AudioManagementPolicy.isMixerOutput("com.aruistar.mixglide.aggregate.current")
+                    && !AudioManagementPolicy.isMixerOutput("speakers"), "Exclude only the mixer's own devices and apps")
+        print("PASS: public owner lookup, unresolved WebKit, current and previous app exclusions")
+    }
 
     private static func checkMeterPermissionFeedback() throws {
         let now = ContinuousClock.now
@@ -569,7 +634,7 @@ enum RouteAndDSPChecks {
         try require(issue(current, rendering: true) == nil, "observed rendering clears the badge")
         try require(classifyMixerPermissionNotice(appDeclined: true, systemUnverified: false, globalError: false,
                                                  presentingConsent: false) == .appDeclined,
-                    "declining in AppMixer is a distinct signal")
+                    "declining in MixGlide is a distinct signal")
         try require(classifyMixerPermissionNotice(appDeclined: false, systemUnverified: true, globalError: false,
                                                  presentingConsent: false) == .systemUnverified,
                     "start error has unknown system authorization")
@@ -881,7 +946,7 @@ enum RouteAndDSPChecks {
     }
 
     private static func checkLocalDiagnosticPrivacy() throws {
-        let diagnostic = LocalDiagnostics(version: "0.1.3", build: "4", appMixerConsent: .declined,
+        let diagnostic = LocalDiagnostics(version: "0.1.3", build: "4", mixGlideConsent: .declined,
                                           processingEnabled: false, visibleOutputCount: 1,
                                           renderingRouteCount: 0, explicitRouteCount: 1,
                                           waitingExplicitRouteCount: 1, routeStateUncertain: true)
@@ -889,12 +954,12 @@ enum RouteAndDSPChecks {
               let json = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
             throw CheckFailure(description: "Diagnostic JSON is malformed.")
         }
-        let keys: Set<String> = ["version", "build", "appMixerConsent", "systemAudioPermission",
+        let keys: Set<String> = ["version", "build", "mixGlideConsent", "systemAudioPermission",
                                  "processingEnabled", "visibleOutputCount", "renderingRouteCount",
                                  "explicitRouteCount", "waitingExplicitRouteCount", "routeStateUncertain"]
         try require(Set(json.keys) == keys, "Only fixed fields and counters belong on the clipboard.")
         try require(json["systemAudioPermission"] as? String == "unknown"
-                    && json["appMixerConsent"] as? String == "declined",
+                    && json["mixGlideConsent"] as? String == "declined",
                     "In-app refusal must not be labelled as system denial.")
         try require(diagnosticRouteIsUncertain(currentRevision: 2, appliedRevision: 1, controllerUncertain: false),
                     "An older snapshot cannot certify counts after a pending edit or pause.")

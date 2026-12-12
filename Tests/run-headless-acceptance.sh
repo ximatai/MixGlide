@@ -2,8 +2,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-app=build/AppMixer.app
-binary="$app/Contents/MacOS/AppMixer"
+app=build/MixGlide.app
+binary="$app/Contents/MacOS/MixGlide"
 info="$app/Contents/Info.plist"
 
 require_plist_value() {
@@ -16,13 +16,13 @@ require_plist_value() {
 }
 
 if [[ ! -x "$binary" ]]; then
-    printf 'FAIL: build/AppMixer.app is missing. Run ./scripts/build.sh first.\n' >&2
+    printf 'FAIL: build/MixGlide.app is missing. Run ./scripts/build.sh first.\n' >&2
     exit 1
 fi
 
 plutil -lint "$info"
-codesign --verify --deep --strict "$app"
-require_plist_value CFBundleExecutable AppMixer
+python3 scripts/audit-bundle.py --beta "$app"
+require_plist_value CFBundleExecutable MixGlide
 require_plist_value CFBundlePackageType APPL
 require_plist_value CFBundleDevelopmentRegion en
 require_plist_value LSUIElement true

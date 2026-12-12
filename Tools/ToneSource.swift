@@ -1,4 +1,4 @@
-// Optional, independently authored local acceptance fixture. Never started by AppMixer.
+// Optional, independently authored local acceptance fixture. Never started by MixGlide.
 import SwiftUI
 import AVFoundation
 final class Tone: ObservableObject {

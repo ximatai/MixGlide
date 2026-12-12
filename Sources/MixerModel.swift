@@ -28,7 +28,8 @@ import Combine
     @Published private(set) var globalError: String?
     @Published private(set) var defaultID: AudioObjectID = 0
     @Published private(set) var softwareOutput: SoftwareOutputState?
-    private var softwareOutputSequence: UInt64 = 0
+    @Published private(set) var holdsAudioResources = false
+    private var resourceSequence: UInt64 = 0
     private let intent = RouteRevision()
     private let currentDefault: @Sendable () -> AudioObjectID
     private let controller: AudioController
@@ -62,7 +63,7 @@ import Combine
     private var pinnedOrder = PinnedOrder()
     @Published private var pinned: [String: PinnedApplication] = [:]
     private var discoveredApps: [AudioApp] = []
-    private var consent: AppMixerConsent = .notAsked
+    private var consent: MixGlideConsent = .notAsked
     private var visibility = PanelAppVisibility()
     private var discoveryKnown = false
     @Published private var audioChangeHistory = AudioChangeHistory()
@@ -656,7 +657,7 @@ import Combine
         let diagnostic = LocalDiagnostics(
             version: info?["CFBundleShortVersionString"] as? String ?? "unknown",
             build: info?["CFBundleVersion"] as? String ?? "unknown",
-            appMixerConsent: consent,
+            mixGlideConsent: consent,
             processingEnabled: enabled,
             visibleOutputCount: devices.count,
             renderingRouteCount: routes.rendering.count,
@@ -741,8 +742,9 @@ import Combine
     private func apply(_ snapshot:AudioSnapshot) {
         guard !closed else { return }
         defer { updateScanCadence() }
-        if snapshot.sequence > softwareOutputSequence {
-            softwareOutputSequence = snapshot.sequence
+        if snapshot.sequence > resourceSequence {
+            resourceSequence = snapshot.sequence
+            if holdsAudioResources != snapshot.holdsAudioResources { holdsAudioResources = snapshot.holdsAudioResources }
             if softwareOutput != snapshot.softwareOutput {
                 // Interruptions publish an unavailable state. Only an explicit
                 // stop clears the resume hint. An unsuccessful check saves nothing.

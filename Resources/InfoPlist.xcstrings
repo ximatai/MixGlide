@@ -8,13 +8,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer uses app audio in memory to display live levels when you enable them or to adjust playback for apps you choose. It doesn’t use the microphone, save recordings, or upload audio."
+            "value": "MixGlide processes system audio in memory when you adjust app playback, enable software volume, or display live levels. It doesn’t use the microphone, save recordings, or upload audio."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer 在内存中读取应用音频，用于按需显示实时电平，或调节你选择的应用的播放。它不使用麦克风，不保存录音，也不会上传音频。"
+            "value": "调节应用声音、启用软件音量或显示实时电平时，MixGlide 需要在内存中处理系统音频。它不使用麦克风，不保存录音，也不上传音频。"
           }
         }
       }
@@ -25,13 +25,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer"
+            "value": "MixGlide"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer"
+            "value": "MixGlide"
           }
         }
       }
@@ -42,13 +42,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer"
+            "value": "MixGlide"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer"
+            "value": "MixGlide"
           }
         }
       }

@@ -13,6 +13,7 @@ struct AudioSnapshot: Sendable {
     var sleeping: Bool
     var processOutputActivity: ProcessOutputActivity?
     var hasUnverifiedAudioStart: Bool
+    var holdsAudioResources: Bool
     var defaultID: AudioObjectID
     var routes: RouteObservations
     var softwareOutput: SoftwareOutputState?
@@ -91,7 +92,7 @@ actor AudioController {
     private var sequence:UInt64=0
     private var sink:(@MainActor @Sendable (AudioSnapshot)->Void)?
     private let hardwareScanQueued = Mutex(false)
-    private let notificationQueue=DispatchQueue(label:"local.appmixer.hal-notifications")
+    private let notificationQueue=DispatchQueue(label:"com.aruistar.mixglide.hal-notifications")
     private var listeners:[(AudioObjectPropertyAddress,AudioObjectPropertyListenerBlock)]=[]
 
     func start(monitorHardware: Bool = true, sink:@escaping @MainActor @Sendable (AudioSnapshot)->Void) {
@@ -355,7 +356,7 @@ actor AudioController {
         if !released {
             softwareCleanupFailure = (session, previous.uid, previous.phase == .active ? previous.gain : 1)
             softwareOutput = previous
-            softwareOutput?.phase = .releaseUnconfirmed(L10n.text("Software volume could not release the output. Quit AppMixer to restore normal playback."))
+            softwareOutput?.phase = .releaseUnconfirmed(L10n.text("Software volume could not release the output. Quit MixGlide to restore normal playback."))
         }
     }
     private func fenceApplicationOutput(uid: String) {
@@ -364,6 +365,7 @@ actor AudioController {
 
     func setMetersRequested(_ requested: Bool, generation: UInt64) {
         guard !closed, generation > meterGeneration else { return }
+        let previouslyInUse = holdsAudioResources
         // A rapid reopen can supersede the queued close before it reaches this actor.
         if requested && metersRequested {
             stopMeters()
@@ -372,6 +374,14 @@ actor AudioController {
         metersRequested = requested
         meterPermissionFeedback = MeterPermissionFeedback()
         reconcileMeters()
+        if previouslyInUse != holdsAudioResources { publish() }
+    }
+
+    // Count actual sessions, including held outputs and failed cleanup. A
+    // preference, a visible app or a request alone does not open a tap.
+    var holdsAudioResources: Bool {
+        !sessions.isEmpty || !quarantined.isEmpty || softwareSession != nil
+            || softwareCleanupFailure != nil || monitors.holdsAudioResources
     }
 
     func meterReadout(generation: UInt64) -> (peaks: [String: Float], showPermissionGuidance: Bool) {
@@ -444,7 +454,8 @@ actor AudioController {
                                      apps: includeInactiveDiscovery(apps, discovered: discoveredApps),
                                      devices: devices, outputInventoryKnown: outputInventoryKnown, sleeping: sleeping,
                                      processOutputActivity: processOutputActivity,
-                                     hasUnverifiedAudioStart: hasUnverifiedAudioStart, defaultID: defaultID,
+                                     hasUnverifiedAudioStart: hasUnverifiedAudioStart, holdsAudioResources: holdsAudioResources,
+                                     defaultID: defaultID,
                                      routes: publishedRoutes, softwareOutput: softwareOutput, error: fatalError ?? globalError,
                                      routeStateUncertain: uncertain)
         if let sink { Task { @MainActor in sink(snapshot) } }
@@ -513,7 +524,7 @@ actor AudioController {
             if quarantined.isEmpty { fatalError = nil }
         } else {
             quarantined[id]=session
-            fatalError=L10n.text("Audio cleanup could not be confirmed. Quit AppMixer before starting another route. %@",session.cleanupError?.localizedDescription ?? "")
+            fatalError=L10n.text("Audio cleanup could not be confirmed. Quit MixGlide before starting another route. %@",session.cleanupError?.localizedDescription ?? "")
         }
         previousFrames.removeValue(forKey:id); appliedLayouts.removeValue(forKey:id); idleSince.removeValue(forKey:id)
     }
@@ -701,7 +712,7 @@ actor AudioController {
         if session.cleanupError != nil {
             // Do not call close() here: it also destroys the source-muting tap.
             quarantined[id] = session
-            fatalError=L10n.text("Audio cleanup could not be confirmed. Quit AppMixer before starting another route. %@", session.cleanupError?.localizedDescription ?? "")
+            fatalError=L10n.text("Audio cleanup could not be confirmed. Quit MixGlide before starting another route. %@", session.cleanupError?.localizedDescription ?? "")
         }
         observations.notices[id] = .init(L10n.text("Processing and source mute failed: %@ Original playback may continue.", routeErrorDetail(error)),
                              display: .safetyDetail)

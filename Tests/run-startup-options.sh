@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-test_dir="$(mktemp -d "${TMPDIR:-/tmp}/appmixer-startup-tests.XXXXXX")"
+test_dir="$(mktemp -d "${TMPDIR:-/tmp}/mixglide-startup-tests.XXXXXX")"
 trap 'rm -rf "$test_dir"' EXIT
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx26.0 \
     Sources/StartupOptions.swift Sources/Localization.swift Tests/StartupOptionsChecks.swift \

@@ -47,10 +47,10 @@ struct MixerSurface: View {
 
     var body: some View {
         let dark = scheme == .dark
-        let top = dark ? Color(red: 0.18, green: 0.17, blue: 0.21) : Color(red: 0.994, green: 0.994, blue: 1)
-        let bottom = dark ? Color(red: 0.115, green: 0.11, blue: 0.14) : Color(red: 0.945, green: 0.955, blue: 0.985)
+        let top = dark ? Color(red: 0.145, green: 0.175, blue: 0.24) : Color(red: 0.994, green: 0.994, blue: 1)
+        let bottom = dark ? Color(red: 0.075, green: 0.09, blue: 0.135) : Color(red: 0.945, green: 0.955, blue: 0.985)
         LinearGradient(colors: [top, bottom], startPoint: .topLeading, endPoint: .bottomTrailing)
-            .opacity(opaque ? 1 : 0.78)
+            .opacity(opaque ? 1 : (dark ? 0.65 : 0.76))
             .background(.ultraThinMaterial)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -72,18 +72,20 @@ struct CapsuleRail: View {
         let edge = dark ? Color.white : Color.black
         let fill = dark ? Color.white : Color(red: 0.23, green: 0.30, blue: 0.44)
         GeometryReader { g in
-            shape.fill(dark ? Color.black.opacity(0.15) : Color.white.opacity(0.52))
+            shape.fill(dark ? Color.white.opacity(0.075) : Color.white.opacity(0.60))
                 .overlay {
-                    shape.fill(LinearGradient(colors: [fill.opacity(dark ? 0.22 : 0.21), fill.opacity(0.14)],
+                    // A rounded trailing edge echoes the icon while the outer
+                    // clip keeps even a 1% fill at its true width.
+                    shape.fill(LinearGradient(colors: [fill.opacity(dark ? 0.20 : 0.21), fill.opacity(0.14)],
                                               startPoint: .top, endPoint: .bottom))
-                        .mask(alignment: .leading) {
-                            Rectangle().frame(width: g.size.width * fraction)
-                        }
+                        .frame(width: g.size.width * min(1, max(0, fraction)))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .clipShape(shape)
                         .opacity(muted ? 0 : 1)
                 }
                 .overlay {
                     shape.strokeBorder(LinearGradient(
-                        colors: [edge.opacity(dark ? 0.18 : 0.09), edge.opacity(dark ? 0.09 : 0.05)],
+                        colors: [edge.opacity(dark ? 0.13 : 0.09), edge.opacity(dark ? 0.045 : 0.05)],
                         startPoint: .top, endPoint: .bottom), lineWidth: 0.85)
                 }
                 .overlay {

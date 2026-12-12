@@ -1,5 +1,13 @@
 # Architecture and retrospective
 
+## MixGlide · Build 51
+
+The Xcode target uses App Sandbox and Core Audio input for process taps. The public HAL bundle ID and NSRunningApplication identify direct clients. A helper's own code location can identify the containing app. Shared WebKit XPC clients remain isolated and read-only when the host cannot be established. The old private process lookup and process tree walk are gone.
+
+The local beta adds review and diagnostics commands with `LOCAL_BETA`. The upgrade script passes the predecessor's v1 preferences to this sandbox over stdin once, after normal shutdown. BetaHandoff filters and renames the fields, leaves an existing MixGlide domain alone, and excludes positive processing consent. The script verifies persistence in a second process. Only the local installer reads the legacy domain. Release archives do not include the handoff or screenshot commands.
+
+The menu bar dot reflects actual audio resources in AudioController. Held or quarantined routes and uncertain cleanup keep it visible. A request alone does not. The view subscribes to changes in a single flag so it can remain accurate while the popover is closed. Meter polling does not update the icon.
+
 ## 0.2.0 · Panel lifetime and routing retries
 
 AppDelegate opens and closes MixerPanelSession with the popover and closes it on shutdown. The session owns output observation and meter visibility. SwiftUI may release a previous panel after its successor opens. Its disappearance must leave the current session intact. Tests/LiveReadOnly.swift exercises this ordering with live output discovery and processing disabled.
@@ -12,8 +20,8 @@ AudioManagementPolicy retains bridge evidence for previously identified live pro
 
 ## 0.1.16 · Application routing and recovery
 
-- AppMixer.swift owns the application lifecycle. MixerPanel.swift owns the popover, focus and keyboard routing. AppRow.swift owns row controls, live levels and issue details.
-- MixerPreferencesStore preserves the original v1 keys and pin migration. MixerModel owns debouncing and shutdown flush. Its enabled preference expresses intent only.
+- MixGlide.swift owns the application lifecycle. MixerPanel.swift owns the popover, focus and keyboard routing. AppRow.swift owns row controls, live levels and issue details.
+- MixerPreferencesStore uses the MixGlide prefix and retains v1 data formats and pin migration. MixerModel owns debouncing and shutdown flush. Its enabled preference expresses intent only.
 - AudioController owns all application sessions. AudioRouteBackend supplies discovery, layout validation and application session creation. ApplicationAudioSession is synchronous and actor-confined. The C callback never crosses this interface. Hardware notifications, software master and monitoring taps still use Core Audio directly.
 - RouteRetry merges per-app IDs across queued work, with all-app requests taking precedence. RouteRecovery tracks failed and previously restarted apps. A scoped retry leaves unrelated unchanged attempts locked. A changed device or process list still triggers ordinary re-evaluation. Neither retry scope can remove quarantine entries.
 - The idle hold and stalled-render watchdog use a monotonic clock. Tests/ControllerChecks.swift injects synthetic devices, failures, stalled sessions and elapsed time. No listener registration or real system tap is required for these tests.
@@ -92,6 +100,6 @@ MixerPreferencesStore tracks introduction dismissal separately from processing c
 
 VolumeSceneSource resolves the observed output for previews and undo. VolumeScenePreview prepares replacements only when every changed row still matches its reviewed volume, mute and selected output. AudioController retains final authority over process, device and route validation before applying the batch.
 
-DeviceVolumeMemory stores a map of bundle IDs to per-output UID percentages under AppMixer.DeviceVolumes.v1. An empty inner map marks opt-in before a device is available. Ordinary volume edits and individual undo update the observed device record. Scene transactions, mute changes and route-only changes do not replace device values. Explicit device selection applies at most the current percentage; a separate named action revalidates the latest observation and pins the selected device before applying a recalled increase. Passive HAL changes do not change stored app gain. Clearing memory is independent of resetting the active route.
+DeviceVolumeMemory stores a map of bundle IDs to per-output UID percentages under MixGlide.DeviceVolumes.v1. An empty inner map marks opt-in before a device is available. Ordinary volume edits and individual undo update the observed device record. Scene transactions, mute changes and route-only changes do not replace device values. Explicit device selection applies at most the current percentage; a separate named action revalidates the latest observation and pins the selected device before applying a recalled increase. Passive HAL changes do not change stored app gain. Clearing memory is independent of resetting the active route.
 
 Tests run MixerModel against a simulated backend with hardware listeners disabled and an isolated UserDefaults domain. The design preview uses synthetic records and never registers a tap.

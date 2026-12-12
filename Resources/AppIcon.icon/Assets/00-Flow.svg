@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="glide" cx="57%" cy="65%" r="52%">
+      <stop offset="0" stop-color="#40C9FF"/>
+      <stop offset="0.42" stop-color="#1258D6"/>
+      <stop offset="1" stop-color="#001468"/>
+    </radialGradient>
+  </defs>
+  <path d="M-24 397 C240 194 461 286 775 -24 L-24 -24 Z" fill="url(#glide)"/>
+  <path d="M-24 397 C240 194 461 286 775 -24 L-24 -24 Z" fill="url(#glide)" transform="rotate(180 512 512)"/>
+</svg>

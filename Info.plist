@@ -2,15 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
-<key>CFBundleExecutable</key><string>AppMixer</string>
-<key>CFBundleIdentifier</key><string>local.appmixer.prototype</string>
-<key>CFBundleName</key><string>AppMixer</string>
-<key>CFBundleDisplayName</key><string>AppMixer</string>
+<key>CFBundleExecutable</key><string>MixGlide</string>
+<key>CFBundleIdentifier</key><string>com.aruistar.mixglide</string>
+<key>CFBundleName</key><string>MixGlide</string>
+<key>CFBundleDisplayName</key><string>MixGlide</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>50</string>
+<key>CFBundleVersion</key><string>52</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSAudioCaptureUsageDescription</key><string>AppMixer uses app audio in memory to display live levels when you enable them or to adjust playback for apps you choose. It doesn’t use the microphone, save recordings, or upload audio.</string>
+<key>NSAudioCaptureUsageDescription</key><string>MixGlide processes system audio in memory when you adjust app playback, enable software volume, or display live levels. It doesn’t use the microphone, save recordings, or upload audio.</string>
 </dict></plist>

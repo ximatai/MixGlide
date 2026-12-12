@@ -19,7 +19,7 @@ import Synchronization
     }
 
     private let epoch = Epoch()
-    private let queue = DispatchQueue(label: "local.appmixer.system-output")
+    private let queue = DispatchQueue(label: "com.aruistar.mixglide.system-output")
     private let system = AudioObjectID(kAudioObjectSystemObject)
     private var changed: (@MainActor @Sendable () -> Void)?
     private var systemListeners: [Listener] = []
@@ -56,7 +56,7 @@ import Synchronization
         let object = HAL.defaultOutput()
         guard object != 0,
               (try? HAL.value(object, kAudioDevicePropertyDeviceIsAlive, UInt32(0))) == 1,
-              let uid = try? HAL.string(object, kAudioDevicePropertyDeviceUID), !uid.isEmpty,
+              let uid = try? HAL.string(object, kAudioDevicePropertyDeviceUID), !uid.isEmpty, !AudioManagementPolicy.isMixerOutput(uid),
               let name = try? HAL.string(object, kAudioObjectPropertyName), !name.isEmpty else { return nil }
         let device = SystemOutputDevice(objectID: object, uid: uid)
         let transport = try? HAL.value(object, kAudioDevicePropertyTransportType, UInt32(0))
@@ -64,7 +64,7 @@ import Synchronization
         let unsupported: Set<UInt32> = [kAudioDeviceTransportTypeUnknown, kAudioDeviceTransportTypeVirtual,
                                         kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeAirPlay]
         let native = transport.map { !unsupported.contains($0) } == true
-            && streams?.isEmpty == false && AudioManagementPolicy.supportsVolumeControl(uid) && !uid.hasPrefix("local.appmixer.")
+            && streams?.isEmpty == false && AudioManagementPolicy.supportsVolumeControl(uid)
         let volume: Float32? = native ? try? readSettable(object, kAudioDevicePropertyVolumeScalar, Float32(0)) : nil
         let mute: UInt32? = native ? try? readSettable(object, kAudioDevicePropertyMute, UInt32(0)) : nil
         guard HAL.defaultOutput() == object else { return nil }
@@ -115,8 +115,7 @@ import Synchronization
                               scope: kAudioDevicePropertyScopeOutput)) == 1,
               let streams = try? HAL.ids(object, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput),
               !streams.isEmpty,
-              let uid = try? HAL.string(object, kAudioDevicePropertyDeviceUID), !uid.isEmpty,
-              !uid.hasPrefix("local.appmixer."),
+              let uid = try? HAL.string(object, kAudioDevicePropertyDeviceUID), !uid.isEmpty, !AudioManagementPolicy.isMixerOutput(uid),
               let name = try? HAL.string(object, kAudioObjectPropertyName), !name.isEmpty else { return nil }
         return SystemOutputOption(uid: uid, name: name)
     }

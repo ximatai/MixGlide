@@ -3,13 +3,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 if [[ $# -ne 2 ]]; then
-  print 'Usage: ./scripts/profile-idle.sh APPMIXER_PID OUTPUT_DIRECTORY (processing off, panel closed)'
+  print 'Usage: ./scripts/profile-idle.sh MIXGLIDE_PID OUTPUT_DIRECTORY (processing off, panel closed)'
   exit 2
 fi
 TARGET_PID="$1"
 DEST="$2"
 mkdir -p "$DEST"
-SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/appmixer-profile.XXXXXX")"
+SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/mixglide-profile.XXXXXX")"
 trap 'rm -rf "$SCRATCH"' EXIT
 python3 scripts/measure-idle.py "$TARGET_PID" 20 > "$DEST/idle.json"
 xcrun xctrace record --template 'Time Profiler' --attach "$TARGET_PID" --time-limit 8s --output "$SCRATCH/cpu.trace"

@@ -1,6 +1,142 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成"
+          }
+        }
+      }
+    },
+    "Pause processing, turn off software volume and live levels, or quit to stop all processing. Original playback may be louder. Revoke system audio access in System Settings under Privacy & Security.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause processing, turn off software volume and live levels, or quit to stop all processing. Original playback may be louder. Revoke system audio access in System Settings under Privacy & Security."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停应用调音并关闭软件音量和实时电平，或退出 MixGlide，即可停止全部处理。恢复原声后音量可能变大。你可在「系统设置 → 隐私与安全性」中撤销系统音频权限。"
+          }
+        }
+      }
+    },
+    "Your controls": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your controls"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如何停止处理"
+          }
+        }
+      }
+    },
+    "Your app and device identifiers, names, app paths, sound settings and scenes stay in local preferences until changed or removed. Only you can choose to copy a diagnostic summary. It contains no audio, app names or device names.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your app and device identifiers, names, app paths, sound settings and scenes stay in local preferences until changed or removed. Only you can choose to copy a diagnostic summary. It contains no audio, app names or device names."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用和设备的标识符、名称、应用路径、音量配置和场景都保存在本机，直到你修改或删除。只有你主动选择时才会复制诊断摘要，其中不含音频、应用名称或设备名称。"
+          }
+        }
+      }
+    },
+    "Settings and diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings and diagnostics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置与诊断"
+          }
+        }
+      }
+    },
+    "MixGlide reads app and output information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never uses the microphone, saves recordings, tracks you or sends data to a server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MixGlide reads app and output information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never uses the microphone, saves recordings, tracks you or sends data to a server."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MixGlide 读取应用和输出设备信息来显示调音面板。应用调音、软件音量和实时电平仅在内存中处理系统音频。MixGlide 不使用麦克风，不保存录音，不跟踪你，也不向服务器发送数据。"
+          }
+        }
+      }
+    },
+    "Audio stays on your Mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio stays on your Mac"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频只在本机处理"
+          }
+        }
+      }
+    },
+    "Privacy Policy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy Policy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐私政策"
+          }
+        }
+      }
+    },
     "%lld selected": {
       "extractionState": "manual",
       "localizations": {
@@ -698,19 +834,19 @@
         }
       }
     },
-    "Move AppMixer to Applications to manage launch at login.": {
+    "Move MixGlide to Applications to manage launch at login.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Move AppMixer to Applications to manage launch at login."
+            "value": "Move MixGlide to Applications to manage launch at login."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将 AppMixer 移到「应用程序」后，可设置登录时启动。"
+            "value": "将 MixGlide 移到「应用程序」后，可设置登录时启动。"
           }
         }
       }
@@ -732,19 +868,19 @@
         }
       }
     },
-    "The login item is unavailable for this copy of AppMixer.": {
+    "The login item is unavailable for this copy of MixGlide.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The login item is unavailable for this copy of AppMixer."
+            "value": "The login item is unavailable for this copy of MixGlide."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前这份 AppMixer 无法使用登录项。"
+            "value": "当前这份 MixGlide 无法使用登录项。"
           }
         }
       }
@@ -783,19 +919,19 @@
         }
       }
     },
-    "Quit AppMixer?": {
+    "Quit MixGlide?": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quit AppMixer?"
+            "value": "Quit MixGlide?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "退出 AppMixer？"
+            "value": "退出 MixGlide？"
           }
         }
       }
@@ -936,19 +1072,19 @@
         }
       }
     },
-    "Software volume could not release the output. Quit AppMixer to restore normal playback.": {
+    "Software volume could not release the output. Quit MixGlide to restore normal playback.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Software volume could not release the output. Quit AppMixer to restore normal playback."
+            "value": "Software volume could not release the output. Quit MixGlide to restore normal playback."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "软件音量未能释放输出。请退出 AppMixer 以恢复正常播放。"
+            "value": "软件音量未能释放输出。请退出 MixGlide 以恢复正常播放。"
           }
         }
       }
@@ -1072,19 +1208,36 @@
         }
       }
     },
-    "No audio signal received. If an app is playing, allow AppMixer to record system audio only.": {
+    "No signal. If audio is playing, check MixGlide in Privacy & Security → Screen & System Audio Recording.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No audio signal received. If an app is playing, allow AppMixer to record system audio only."
+            "value": "No signal. If audio is playing, check MixGlide in Privacy & Security → Screen & System Audio Recording."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "暂未收到音频信号。如果应用正在播放，请允许 AppMixer 仅录制系统音频。"
+            "value": "未收到信号。如果应用正在播放，请在「隐私与安全性 → 屏幕与系统音频录制」中检查 MixGlide 的权限。"
+          }
+        }
+      }
+    },
+    "System audio in use": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System audio in use"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用系统音频"
           }
         }
       }
@@ -1212,20 +1365,20 @@
         }
       }
     },
-    "Audio cleanup could not be confirmed. Quit AppMixer before starting another route. %@": {
+    "Audio cleanup could not be confirmed. Quit MixGlide before starting another route. %@": {
       "comment": "Panel-wide warning. The placeholder is a diagnostic about releasing Core Audio resources.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Audio cleanup could not be confirmed. Quit AppMixer before starting another route. %@"
+            "value": "Audio cleanup could not be confirmed. Quit MixGlide before starting another route. %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法确认音频资源已清理。请退出并重新打开 AppMixer，再切换输出。%@"
+            "value": "无法确认音频资源已清理。请退出并重新打开 MixGlide，再切换输出。%@"
           }
         }
       }
@@ -1310,7 +1463,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法注销音频回调，相关内存会保留到 AppMixer 退出"
+            "value": "无法注销音频回调，相关内存会保留到 MixGlide 退出"
           }
         }
       }
@@ -1484,7 +1637,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "宿主应用未知 · AppMixer 未接管此辅助进程"
+            "value": "宿主应用未知 · MixGlide 未接管此辅助进程"
           }
         }
       }
@@ -1506,19 +1659,19 @@
         }
       }
     },
-    "Let AppMixer process the audio of the apps you choose?": {
+    "Let MixGlide process the audio of the apps you choose?": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Let AppMixer process the audio of the apps you choose?"
+            "value": "Let MixGlide process the audio of the apps you choose?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许 AppMixer 处理所选应用的音频？"
+            "value": "允许 MixGlide 处理所选应用的音频？"
           }
         }
       }
@@ -1588,7 +1741,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅支持采样率一致的原生字节序紧凑 Float32 立体声，AppMixer 不会改动设备格式"
+            "value": "仅支持采样率一致的原生字节序紧凑 Float32 立体声，MixGlide 不会改动设备格式"
           }
         }
       }
@@ -1664,7 +1817,7 @@
       }
     },
     "Output: %1$@\n%2$@": {
-      "comment": "Output selector tooltip when AppMixer is not processing the app. First placeholder is the full device name or the selector's fallback label, second is the route status.",
+      "comment": "Output selector tooltip when MixGlide is not processing the app. First placeholder is the full device name or the selector's fallback label, second is the route status.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1751,19 +1904,19 @@
         }
       }
     },
-    "Quit AppMixer": {
+    "Quit MixGlide": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quit AppMixer"
+            "value": "Quit MixGlide"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "退出 AppMixer"
+            "value": "退出 MixGlide"
           }
         }
       }
@@ -2166,19 +2319,19 @@
         }
       }
     },
-    "macOS will ask for permission to record system audio. AppMixer adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow AppMixer in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app.": {
+    "macOS will ask for permission to record system audio. MixGlide adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow MixGlide in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS will ask for permission to record system audio. AppMixer adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow AppMixer in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."
+            "value": "macOS will ask for permission to record system audio. MixGlide adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow MixGlide in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS 会请求系统音频录制权限。AppMixer 仅在内存中处理音频，不使用麦克风，不保存录音，也不会上传音频。如果拒绝授权，可在「系统设置」的「隐私与安全性」→「屏幕与系统音频录制」中允许 AppMixer，然后退出并重新打开 AppMixer。"
+            "value": "macOS 会请求系统音频录制权限。MixGlide 仅在内存中处理音频，不使用麦克风，不保存录音，也不会上传音频。如果拒绝授权，可在「系统设置」的「隐私与安全性」→「屏幕与系统音频录制」中允许 MixGlide，然后退出并重新打开 MixGlide。"
           }
         }
       }
@@ -2322,19 +2475,19 @@
         }
       }
     },
-    "Audio could not start. If you denied System Audio Recording, allow AppMixer in System Settings, then reopen it": {
+    "Audio could not start. If you denied System Audio Recording, allow MixGlide in System Settings, then reopen it": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Audio could not start. If you denied System Audio Recording, allow AppMixer in System Settings, then reopen it"
+            "value": "Audio could not start. If you denied System Audio Recording, allow MixGlide in System Settings, then reopen it"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法启动音频。如果拒绝了系统音频录制权限，请在系统设置中允许 AppMixer，然后重新打开应用"
+            "value": "无法启动音频。如果拒绝了系统音频录制权限，请在系统设置中允许 MixGlide，然后重新打开应用"
           }
         }
       }
@@ -2391,7 +2544,7 @@
       }
     },
     "Copy Diagnostics": {
-      "comment": "Title context menu item. Copies an AppMixer diagnostic report to the clipboard.",
+      "comment": "Title context menu item. Copies an MixGlide diagnostic report to the clipboard.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2409,7 +2562,7 @@
       }
     },
     "Don't Enable": {
-      "comment": "Declines AppMixer's explanation dialog before any macOS audio permission prompt.",
+      "comment": "Declines MixGlide's explanation dialog before any macOS audio permission prompt.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2515,20 +2668,20 @@
         }
       }
     },
-    "AppMixer Actions": {
+    "MixGlide Actions": {
       "comment": "Accessibility label and tooltip of the header's native action menu.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer Actions"
+            "value": "MixGlide Actions"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer 操作"
+            "value": "MixGlide 操作"
           }
         }
       }
@@ -2606,7 +2759,7 @@
       }
     },
     "Output unavailable": {
-      "comment": "Short warning for a selected output absent from AppMixer’s current output list.",
+      "comment": "Short warning for a selected output absent from MixGlide’s current output list.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2677,20 +2830,20 @@
         }
       }
     },
-    "System audio permission could not be verified. If macOS denied access, allow AppMixer in System Settings and reopen it.": {
+    "System audio permission could not be verified. If macOS denied access, allow MixGlide in System Settings and reopen it.": {
       "comment": "Single global notice when a failure prevents verifying macOS system audio permission.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "System audio permission could not be verified. If macOS denied access, allow AppMixer in System Settings and reopen it."
+            "value": "System audio permission could not be verified. If macOS denied access, allow MixGlide in System Settings and reopen it."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法确认系统音频录制权限。如果 macOS 拒绝了访问，请在「系统设置」中允许 AppMixer，然后重新打开 AppMixer。"
+            "value": "无法确认系统音频录制权限。如果 macOS 拒绝了访问，请在「系统设置」中允许 MixGlide，然后重新打开 MixGlide。"
           }
         }
       }
@@ -2731,44 +2884,44 @@
         }
       }
     },
-    "%@ is not in AppMixer’s current output list.": {
+    "%@ is not in MixGlide’s current output list.": {
       "comment": "Reason for an unavailable output. %@ is the full device name; absence does not imply physical disconnection.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ is not in AppMixer’s current output list."
+            "value": "%@ is not in MixGlide’s current output list."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer 当前的输出清单中没有 %@。"
+            "value": "MixGlide 当前的输出清单中没有 %@。"
           }
         }
       }
     },
-    "%@ is not in AppMixer’s current output list. AppMixer requested source mute.": {
+    "%@ is not in MixGlide’s current output list. MixGlide requested source mute.": {
       "comment": "Details when a device is unavailable and source mute has been requested. %@ is the full device name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ is not in AppMixer’s current output list. AppMixer requested source mute."
+            "value": "%@ is not in MixGlide’s current output list. MixGlide requested source mute."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer 当前的输出清单中没有 %@。AppMixer 已请求将原始输出静音。"
+            "value": "MixGlide 当前的输出清单中没有 %@。MixGlide 已请求将原始输出静音。"
           }
         }
       }
     },
     "Check the device or choose an output from this app’s output menu.": {
-      "comment": "User-directed route troubleshooting shown in the detail popover. AppMixer does not take action here.",
+      "comment": "User-directed route troubleshooting shown in the detail popover. MixGlide does not take action here.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -3000,19 +3153,19 @@
         }
       }
     },
-    "AppMixer has not confirmed audio processing for this app.": {
+    "MixGlide has not confirmed audio processing for this app.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer has not confirmed audio processing for this app."
+            "value": "MixGlide has not confirmed audio processing for this app."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer 尚未确认此应用的音频处理状态。"
+            "value": "MixGlide 尚未确认此应用的音频处理状态。"
           }
         }
       }
@@ -3678,7 +3831,7 @@
       }
     },
     "Applying Scene…": {
-      "comment": "Shown while AppMixer checks the scene against the current audio state.",
+      "comment": "Shown while MixGlide checks the scene against the current audio state.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -3986,19 +4139,19 @@
         }
       }
     },
-    "AppMixer Settings": {
+    "MixGlide Settings": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer Settings"
+            "value": "MixGlide Settings"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AppMixer 设置"
+            "value": "MixGlide 设置"
           }
         }
       }
@@ -4360,19 +4513,19 @@
         }
       }
     },
-    "Play audio, then enable app processing. AppMixer needs system audio access to adjust volume locally. It never uses your microphone or saves recordings.": {
+    "MixGlide adjusts playback on this Mac using system audio access. No microphone or saved recordings.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Play audio, then enable app processing. AppMixer needs system audio access to adjust volume locally. It never uses your microphone or saves recordings."
+            "value": "MixGlide adjusts playback on this Mac using system audio access. No microphone or saved recordings."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "先播放一段音频，再启用应用调音。AppMixer 需要系统音频权限才能在本机调节音量，不使用麦克风，也不保存录音。"
+            "value": "MixGlide 需要系统音频权限来调节音量。仅在本机处理，不使用麦克风，不保存录音。"
           }
         }
       }
@@ -4649,19 +4802,19 @@
         }
       }
     },
-    "This device has no system volume slider. AppMixer can adjust playback using System Audio Recording permission.": {
+    "This device has no system volume slider. MixGlide can adjust playback using System Audio Recording permission.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device has no system volume slider. AppMixer can adjust playback using System Audio Recording permission."
+            "value": "This device has no system volume slider. MixGlide can adjust playback using System Audio Recording permission."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "系统无法直接调节这台设备的音量。允许录制系统音频后，AppMixer 可以调节此设备的播放音量。"
+            "value": "系统无法直接调节这台设备的音量。允许录制系统音频后，MixGlide 可以调节此设备的播放音量。"
           }
         }
       }

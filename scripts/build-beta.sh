@@ -15,7 +15,9 @@ if [[ -f "docs/BETA-$version.md" ]]; then
   mkdir "$dest/docs"
   cp "docs/BETA-$version.md" docs/五分钟真机验收.md "$dest/docs/"
 fi
-cp -R Info.plist Sources Tests Resources scripts Tools "$dest/verified/"
+cp -R Info.plist MixGlide.entitlements MixGlide.xcconfig Sources Tests Resources scripts Tools "$dest/verified/"
+mkdir "$dest/verified/MixGlide.xcodeproj"
+cp -R MixGlide.xcodeproj/project.pbxproj MixGlide.xcodeproj/xcshareddata "$dest/verified/MixGlide.xcodeproj/"
 cd "$dest/verified"
 ./scripts/check.sh 2>&1 | tee check.log
 ./Tests/run-headless-acceptance.sh 2>&1 | tee acceptance.log
@@ -27,16 +29,16 @@ for name in "Tone A" "Tone B"; do
   codesign --verify --deep --strict "build/$name.app"
   ditto "build/$name.app" "$dest/$name.app"
 done
-app=build/AppMixer.app
-[[ ! -e "$app/Contents/MacOS/AppMixer.dSYM" ]]
-ditto "$app" "$dest/AppMixer.app"
+app=build/MixGlide.app
+[[ ! -e "$app/Contents/MacOS/MixGlide.dSYM" ]]
+ditto "$app" "$dest/MixGlide.app"
 cd "$dest"
-archive="AppMixer-$version-beta.$number-arm64.zip"
-ditto -c -k --keepParent --norsrc AppMixer.app "$archive"
+archive="MixGlide-$version-beta.$number-arm64.zip"
+ditto -c -k --keepParent --norsrc MixGlide.app "$archive"
 ditto -x -k "$archive" verified/unpacked
-codesign --verify --deep --strict verified/unpacked/AppMixer.app
-diff -qr AppMixer.app verified/unpacked/AppMixer.app
-verified/unpacked/AppMixer.app/Contents/MacOS/AppMixer --self-test
+codesign --verify --deep --strict verified/unpacked/MixGlide.app
+diff -qr MixGlide.app verified/unpacked/MixGlide.app
+verified/unpacked/MixGlide.app/Contents/MacOS/MixGlide --self-test
 shasum -a 256 "$archive" > SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 printf 'Local candidate: %s/%s\n' "$dest" "$archive"

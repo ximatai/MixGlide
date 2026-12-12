@@ -83,7 +83,7 @@ enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailab
     func stop() { unregisterShortcut() }
 
     static func live(shortcut: PanelShortcut) -> StartupOptions {
-        let key = "AppMixer.PanelShortcutEnabled"
+        let key = "MixGlide.PanelShortcutEnabled"
         let service = SMAppService.mainApp
         let options = StartupOptions(canManageLogin: {
             installedInApplications(Bundle.main.bundleURL) &&
@@ -110,7 +110,7 @@ enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailab
 @MainActor final class PanelShortcut {
     static let label = "⌃⇧⌘M"
     private static let modifiers = UInt32(controlKey | shiftKey | cmdKey)
-    private static let signature: OSType = 0x41504D58 // APMX
+    private static let signature: OSType = 0x4D58474C // MXGL
     private let action: () -> Void
     private var handler: EventHandlerRef?
     private var registration: EventHotKeyRef?

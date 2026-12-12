@@ -61,7 +61,7 @@ func checkControllerRecovery() async {
 }
 
 func checkMixerStore() {
-    let domain = "local.appmixer.tests." + UUID().uuidString
+    let domain = "local.mixglide.tests." + UUID().uuidString
     let defaults = UserDefaults(suiteName: domain)!
     defer { defaults.removePersistentDomain(forName: domain) }
     let store = MixerPreferencesStore(defaults: defaults)
@@ -69,7 +69,7 @@ func checkMixerStore() {
     let classic = MixerAppearance(layout: .classic, palette: .dark, showPercent: false)
     store.appearance = classic
     precondition(MixerPreferencesStore(defaults: defaults).appearance == classic)
-    defaults.set(["layout": "future", "palette": "light"], forKey: "AppMixer.Appearance.v1")
+    defaults.set(["layout": "future", "palette": "light"], forKey: "MixGlide.Appearance.v1")
     precondition(store.appearance == MixerAppearance(layout: .capsule, palette: .light, showPercent: true))
     var state = SoftwareOutputState(uid: "A")
     state.phase = .active
@@ -80,7 +80,7 @@ func checkMixerStore() {
     precondition(saved["B"] == nil && saved["A"]?.resume == true)
     let next = SoftwareOutputState(uid: "A", preference: saved["A"])
     precondition(next.phase == .checking && next.volume == 0.36 && next.muted)
-    defaults.set(Data(#"{"A":{"volume":1.5,"muted":false,"resume":true}}"#.utf8), forKey: "AppMixer.SoftwareVolume.v1")
+    defaults.set(Data(#"{"A":{"volume":1.5,"muted":false,"resume":true}}"#.utf8), forKey: "MixGlide.SoftwareVolume.v1")
     precondition(store.softwareVolumes.isEmpty)
     print("PASS: device-specific software volume and mute reload only into verification, invalid level rejected")
     var drag = CapsuleAdjustment(volume: 35)
@@ -96,8 +96,8 @@ func checkMixerStore() {
     store.enabled = true
     store.saveRoutes(["1": Preference(volume: -5, name: "One"), "2": Preference(name: "Two")])
     precondition(store.enabled && store.routes() == ["1": Preference(volume: 0, name: "One")])
-    let key = "AppMixer.PinnedApplications.v1"
-    let order = "AppMixer.PinnedOrder.v1"
+    let key = "MixGlide.PinnedApplications.v1"
+    let order = "MixGlide.PinnedOrder.v1"
     defaults.set(Data(#"{"1":{"name":"One","path":"/legacy"}}"#.utf8), forKey: key)
     defaults.set(["2", "1", "1"], forKey: order)
     precondition(store.loadPins().order.ids == ["1"])
@@ -379,6 +379,8 @@ private func checkDiscoveryAndMeterRecovery() async {
     hardware.discoveryFails.withLock { $0 = true }
     await update(40, scan: true)
     await update(25, scan: false)
+    let holding = await controller.holdsAudioResources
+    precondition(holding, "The menu bar must still indicate a held tap after discovery fails")
     precondition(hardware.holds.withLock { $0 > 0 } && hardware.closes.withLock { $0 == 0 })
     hardware.discoveryFails.withLock { $0 = false }
     await update(25, scan: true)
@@ -397,6 +399,8 @@ private func checkDiscoveryAndMeterRecovery() async {
     await update(100, scan: true)
     await controller.setMetersRequested(true, generation: 1)
     await update(100, scan: true)
+    let afterFailure = await controller.holdsAudioResources
+    precondition(!afterFailure, "A failed request alone must not show an active audio session")
     precondition(attempts.withLock { $0 == 1 })
     await controller.setMetersRequested(true, generation: 3)
     await controller.setMetersRequested(false, generation: 2)
@@ -526,15 +530,21 @@ private func checkMeterLifecycle() async {
     precondition(probe.counts.withLock { $0 } == .init(created: 1000, closed: 1000, released: 1000))
 
     await controller.setMetersRequested(true, generation: 1001)
+    let monitoring = await controller.holdsAudioResources
+    precondition(monitoring)
     probe.failClose.withLock { $0 = true }
     await controller.setMetersRequested(false, generation: 1002)
+    let uncertain = await controller.holdsAudioResources
+    precondition(uncertain, "Keep indicating an audio session while teardown is unconfirmed")
     probe.failClose.withLock { $0 = false }
     await controller.setMetersRequested(true, generation: 1003)
     precondition(probe.counts.withLock { $0 } == .init(created: 1002, closed: 1002, released: 1000))
     await controller.shutdown()
     await controller.shutdown()
+    let released = await controller.holdsAudioResources
+    precondition(!released)
     precondition(probe.counts.withLock { $0 } == .init(created: 1002, closed: 1004, released: 1002))
-    print("PASS: 500 meter cycles, both failed closes retained and retried once at shutdown")
+    print("PASS: 500 meter cycles, status tracks pending cleanup and both failed closes retried once at shutdown")
 }
 
 func checkRouteActivation() async {
@@ -587,7 +597,7 @@ func checkRouteActivation() async {
 }
 
 @MainActor private func checkManagedApps() async {
-    let suite = "local.appmixer.managed." + UUID().uuidString
+    let suite = "local.mixglide.managed." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = MixerPreferencesStore(defaults: defaults)
@@ -632,7 +642,7 @@ func checkRouteActivation() async {
 
 @MainActor func checkMixerExperience() async {
     await checkManagedApps()
-    let suite = "local.appmixer.experience." + UUID().uuidString
+    let suite = "local.mixglide.experience." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = MixerPreferencesStore(defaults: defaults)

@@ -3,6 +3,18 @@ import CoreAudio
 /// A process tap covers every stream in its process. Protect the whole app
 /// when even one stream feeds a known microphone, including mixed paths.
 struct AudioManagementPolicy: Equatable, Sendable {
+    // Ignore both generations while upgrading or rolling back.
+    private static let mixerID = "com.aruistar.mixglide"
+    static let aggregatePrefix = mixerID + ".aggregate."
+
+    static func isMixerApp(_ id: String) -> Bool {
+        id == mixerID || id == "local.appmixer.prototype"
+    }
+
+    static func isMixerOutput(_ uid: String) -> Bool {
+        uid.hasPrefix(aggregatePrefix) || uid.hasPrefix("local.appmixer.")
+    }
+
     // Compatibility data only. SayAll reports USB and may start before its
     // device is visible. Neither transport nor duplex capability proves intent.
     private static let bridgeApps: Set<String> = ["com.hd838a.RemoteMic"]
@@ -11,7 +23,7 @@ struct AudioManagementPolicy: Equatable, Sendable {
     static func isProtectedApp(_ id: String) -> Bool { bridgeApps.contains(id) }
 
     static func supportsVolumeControl(_ uid: String) -> Bool {
-        !bridgeOutputs.contains(uid)
+        !bridgeOutputs.contains(uid) && !isMixerOutput(uid)
     }
 
     var ignored: Set<String> = []

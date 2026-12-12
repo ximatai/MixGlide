@@ -1,5 +1,5 @@
-#ifndef APPMIXER_DSP_H
-#define APPMIXER_DSP_H
+#ifndef MIXGLIDE_DSP_H
+#define MIXGLIDE_DSP_H
 #include <CoreAudio/CoreAudio.h>
 #include <stdbool.h>
 #include <stdint.h>

@@ -38,7 +38,7 @@ private final class ProfileBackend: AudioRouteBackend {
     static func main() async throws {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
-        let domain = "local.appmixer.profile." + UUID().uuidString
+        let domain = "local.mixglide.profile." + UUID().uuidString
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
         let store = MixerPreferencesStore(defaults: defaults)

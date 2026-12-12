@@ -211,7 +211,7 @@ import SwiftUI
             if case let .unavailable(message) = software?.phase {
                 Text(message)
             } else {
-                Text(L10n.text("This device has no system volume slider. AppMixer can adjust playback using System Audio Recording permission."))
+                Text(L10n.text("This device has no system volume slider. MixGlide can adjust playback using System Audio Recording permission."))
             }
             Text(L10n.text("Play audio on this output to verify it. Turning this off may restore full volume."))
                 .foregroundStyle(.secondary)

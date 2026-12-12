@@ -3,12 +3,12 @@ import Foundation
 /// Keep the v1 keys compatible with existing installs. Runtime route evidence is never persisted.
 struct MixerPreferencesStore {
     private let defaults: UserDefaults
-    private let ignoredKey = "AppMixer.IgnoredApplications.v1"
+    private let ignoredKey = "MixGlide.IgnoredApplications.v1"
     var ignoredApps: [String: String] {
         get { defaults.dictionary(forKey: ignoredKey) as? [String: String] ?? [:] }
         nonmutating set { defaults.set(newValue, forKey: ignoredKey) }
     }
-    private let softwareKey = "AppMixer.SoftwareVolume.v1"
+    private let softwareKey = "MixGlide.SoftwareVolume.v1"
     var softwareVolumes: [String: SoftwareVolumePreference] {
         get {
             let saved: [String: SoftwareVolumePreference] = read(softwareKey) ?? [:]
@@ -16,19 +16,19 @@ struct MixerPreferencesStore {
         }
         nonmutating set { write(newValue, key: softwareKey) }
     }
-    private let routesKey = "AppMixer.Preferences.v1"
-    private let pinsKey = "AppMixer.PinnedApplications.v1"
-    private let orderKey = "AppMixer.PinnedOrder.v1"
-    private let scenesKey = "AppMixer.VolumeScenes.v1"
-    private let memoryKey = "AppMixer.DeviceVolumes.v1"
-    private let guideKey = "AppMixer.IntroductionDismissed.v1"
-    private let enabledKey = "AppMixer.ProcessingEnabled"
+    private let routesKey = "MixGlide.Preferences.v1"
+    private let pinsKey = "MixGlide.PinnedApplications.v1"
+    private let orderKey = "MixGlide.PinnedOrder.v1"
+    private let scenesKey = "MixGlide.VolumeScenes.v1"
+    private let memoryKey = "MixGlide.DeviceVolumes.v1"
+    private let guideKey = "MixGlide.IntroductionDismissed.v1"
+    private let enabledKey = "MixGlide.ProcessingEnabled"
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     var appearance: MixerAppearance {
         get {
-            let values = defaults.dictionary(forKey: "AppMixer.Appearance.v1") ?? [:]
+            let values = defaults.dictionary(forKey: "MixGlide.Appearance.v1") ?? [:]
             return MixerAppearance(
                 layout: (values["layout"] as? String).flatMap(MixerAppearance.Layout.init(rawValue:)) ?? .capsule,
                 palette: (values["palette"] as? String).flatMap(MixerAppearance.Palette.init(rawValue:)) ?? .system,
@@ -36,7 +36,7 @@ struct MixerPreferencesStore {
         }
         nonmutating set {
             defaults.set(["layout": newValue.layout.rawValue, "palette": newValue.palette.rawValue,
-                          "percent": newValue.showPercent], forKey: "AppMixer.Appearance.v1")
+                          "percent": newValue.showPercent], forKey: "MixGlide.Appearance.v1")
         }
     }
 

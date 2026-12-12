@@ -639,9 +639,9 @@ private struct RowMenuAnchor: NSViewRepresentable {
         switch issue {
         case .outputUnavailable:
             if model.routeNotice(for: app)?.display == .missingOutputHeld {
-                return L10n.text("%@ is not in AppMixer’s current output list. AppMixer requested source mute.", outputLabel)
+                return L10n.text("%@ is not in MixGlide’s current output list. MixGlide requested source mute.", outputLabel)
             }
-            return L10n.text("%@ is not in AppMixer’s current output list.", outputLabel)
+            return L10n.text("%@ is not in MixGlide’s current output list.", outputLabel)
         case let .routingFailed(detail), let .safetyWarning(detail), let .status(detail):
             return detail
         }

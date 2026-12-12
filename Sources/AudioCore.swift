@@ -4,6 +4,7 @@ import CoreAudio
 import Darwin
 import Synchronization
 import OSLog
+import Security
 
 struct HALFailure: LocalizedError {
     let operation: String; let code: OSStatus
@@ -24,16 +25,6 @@ struct CachedProcessOwner {
     let owner:(String,String,URL?)
 }
 enum HAL {
-    private typealias ResponsiblePIDLookup = @convention(c) (pid_t) -> pid_t
-
-    // This macOS symbol is private and may be absent on a future system.
-    private static let responsiblePIDLookup: ResponsiblePIDLookup? = {
-        guard let handle = dlopen(nil, RTLD_LAZY) else { return nil }
-        defer { dlclose(handle) }
-        guard let symbol = dlsym(handle, "responsibility_get_pid_responsible_for_pid") else { return nil }
-        return unsafeBitCast(symbol, to: ResponsiblePIDLookup.self)
-    }()
-
     static func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
         .init(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     }
@@ -89,7 +80,7 @@ enum HAL {
         return 0
     }
 
-    private static let layoutLog = Logger(subsystem: "local.appmixer.prototype", category: "TapLayout")
+    private static let layoutLog = Logger(subsystem: "com.aruistar.mixglide", category: "TapLayout")
 
     static func configuredChannels(_ id:AudioObjectID,scope:AudioObjectPropertyScope) throws -> UInt32 {
         var a=address(kAudioDevicePropertyStreamConfiguration,scope); var size:UInt32=0
@@ -121,7 +112,7 @@ enum HAL {
     static func devices() throws -> [OutputDevice] {
         try ids(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices).compactMap { id in
             guard let streams = try? ids(id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput), !streams.isEmpty,
-                  let uid = try? string(id, kAudioDevicePropertyDeviceUID), !uid.isEmpty, !uid.hasPrefix("local.appmixer."),
+                  let uid = try? string(id, kAudioDevicePropertyDeviceUID), !uid.isEmpty, !AudioManagementPolicy.isMixerOutput(uid),
                   let transport = try? value(id, kAudioDevicePropertyTransportType, UInt32(0)), transport != kAudioDeviceTransportTypeAirPlay,
                   transport != kAudioDeviceTransportTypeAggregate,
                   (try? value(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0))) == 1 else { return nil }
@@ -130,41 +121,49 @@ enum HAL {
                                 profile: profile)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
+    // Some sandboxed helpers have no NSRunningApplication. Ask Security for
+    // that process's own code location only. An XPC service shared by several
+    // possible hosts isn't proof that any one of them is the source.
+    private static func codeURL(pid: pid_t) -> URL? {
+        var code: SecCode?
+        var staticCode: SecStaticCode?
+        var path: CFURL?
+        let attributes = [kSecGuestAttributePid as String: pid] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess,
+              let code, SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess,
+              let staticCode, SecCodeCopyPath(staticCode, [], &path) == errSecSuccess else { return nil }
+        return path as URL?
+    }
+
+    static func containingApp(_ url: URL) -> URL? {
+        guard url.isFileURL else { return nil }
+        let parts = url.standardizedFileURL.pathComponents
+        guard let index = parts.indices.first(where: {
+            parts[$0].hasSuffix(".app") && ($0 == parts.count - 1 || parts[$0 + 1] == "Contents")
+        }) else { return nil }
+        return URL(fileURLWithPath: NSString.path(withComponents: Array(parts[...index])), isDirectory: true)
+    }
+
     static func owner(pid: pid_t, fallback: String) -> (String, String, URL?) {
-        var current = pid
-        for _ in 0..<10 {
-            let running = NSRunningApplication(processIdentifier: current)
-            var path = [CChar](repeating: 0, count: 4096)
-            let length = proc_pidpath(current, &path, UInt32(path.count))
-            if length > 0 {
-                let url = URL(fileURLWithPath: String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern:$0) },as:UTF8.self))
-                // The first .app is the enclosing browser, rather than its nested helper .app.
-                if let index = url.pathComponents.firstIndex(where: { $0.hasSuffix(".app") }) {
-                    let appURL = URL(fileURLWithPath: NSString.path(withComponents: Array(url.pathComponents.prefix(index+1))))
-                    if let bundle = Bundle(url: appURL), let bid = bundle.bundleIdentifier {
-                        let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String) ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? appURL.deletingPathExtension().lastPathComponent
-                        return (bid, name, appURL)
-                    }
-                }
-            }
-            if let app = running, app.activationPolicy == .regular, let bid = app.bundleIdentifier { return (bid, app.localizedName ?? bid, app.bundleURL) }
-            var info = proc_bsdinfo()
-            let bytes = proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size))
-            guard bytes > 0, info.pbi_ppid > 1, pid_t(info.pbi_ppid) != current else { break }
-            current = pid_t(info.pbi_ppid)
-        }
         if fallback.hasPrefix("com.apple.WebKit.") {
-            // WebKit XPC services can be parented by launchd and live outside their host's app bundle.
-            if let hostPID = responsiblePIDLookup?(pid), hostPID > 1, hostPID != pid, hostPID != getpid(),
-               let app = NSRunningApplication(processIdentifier: hostPID), !app.isTerminated,
-               let url = app.bundleURL, url.pathExtension == "app",
-               let bundleID = app.bundleIdentifier, !bundleID.isEmpty, !bundleID.hasPrefix("com.apple.WebKit.") {
-                return (bundleID, app.localizedName ?? bundleID, url)
-            }
             return (fallback + ".unresolved.\(pid)", L10n.text("WebKit audio process (owner unknown)"), nil)
+        }
+        let app = NSRunningApplication(processIdentifier: pid)
+        if let location = app?.bundleURL ?? app?.executableURL ?? codeURL(pid: pid),
+           let url = containingApp(location), let bundle = Bundle(url: url),
+           let id = bundle.bundleIdentifier, !id.isEmpty,
+           !AudioManagementPolicy.isProtectedApp(fallback) || id == fallback {
+            let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? url.deletingPathExtension().lastPathComponent
+            return (id, name, url)
+        }
+        if let app, !app.isTerminated, app.bundleIdentifier == fallback {
+            return (fallback, app.localizedName ?? fallback, app.bundleURL)
         }
         return (fallback, fallback, nil)
     }
+
     static func apps() throws -> [AudioApp] {
         var cache: [AudioObjectID: CachedProcessOwner] = [:]
         var liveObjects: Set<AudioObjectID> = []
@@ -176,19 +175,17 @@ enum HAL {
         let valid=Set(objects); cache=cache.filter { valid.contains($0.key) }
         liveObjects = valid
         for object in objects {
-            guard let pid = try? value(object, kAudioProcessPropertyPID, pid_t(0)), pid != getpid(),
-                  let bundle = try? string(object, kAudioProcessPropertyBundleID), !bundle.isEmpty, bundle != "local.appmixer.prototype" else { continue }
+            guard let pid = try? value(object, kAudioProcessPropertyPID, pid_t(0)), pid > 0, pid != getpid(),
+                  let bundle = try? string(object, kAudioProcessPropertyBundleID), !bundle.isEmpty, !AudioManagementPolicy.isMixerApp(bundle) else { continue }
             let resolved:(String,String,URL?)
-            if bundle.hasPrefix("com.apple.WebKit.") {
-                // Recheck the host while the helper is registered, including when an earlier lookup failed.
-                resolved = owner(pid: pid, fallback: bundle)
-            } else if let old = cache[object], old.pid == pid, old.rawBundle == bundle {
+            if let old = cache[object], old.pid == pid, old.rawBundle == bundle {
                 resolved = old.owner
             } else {
                 resolved = owner(pid: pid, fallback: bundle)
                 cache[object] = CachedProcessOwner(pid: pid, rawBundle: bundle, owner: resolved)
             }
             let (bid,name,url)=resolved
+            guard !AudioManagementPolicy.isMixerApp(bid) else { continue }
             let active = (try? value(object, kAudioProcessPropertyIsRunningOutput, UInt32(0))) == 1
             let processDevices = try? ids(object, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput)
             var row = groups[bid] ?? AudioApp(id: bid, name: name, url: url, processes: [], active: false, sourceDevices: [])
@@ -264,12 +261,12 @@ func diagnosticRouteIsUncertain(currentRevision: UInt64, appliedRevision: UInt64
     currentRevision != appliedRevision || controllerUncertain
 }
 
-enum AppMixerConsent: String, Encodable { case notAsked, declined, enabled }
+enum MixGlideConsent: String, Encodable { case notAsked, declined, enabled }
 
 struct LocalDiagnostics: Encodable {
     let version: String
     let build: String
-    let appMixerConsent: AppMixerConsent
+    let mixGlideConsent: MixGlideConsent
     let processingEnabled: Bool
     let visibleOutputCount: Int
     let renderingRouteCount: Int
@@ -306,7 +303,7 @@ func holdRoute(fence: () -> Void, muteSource: () throws -> Void, stopOutput: () 
 }
 
 func audioStartFailure(_ code: OSStatus) -> HALFailure {
-    HALFailure(operation: L10n.text("Audio could not start. If you denied System Audio Recording, allow AppMixer in System Settings, then reopen it"), code: code,
+    HALFailure(operation: L10n.text("Audio could not start. If you denied System Audio Recording, allow MixGlide in System Settings, then reopen it"), code: code,
                presentationOperation: L10n.text("Audio could not start"))
 }
 
@@ -383,7 +380,7 @@ final class TapSession {
         self.processes = processes.sorted()
         self.description = description
         self.scopedOutputUID = scopedOutputUID
-        description.name="AppMixer private process tap"; description.isPrivate=true
+        description.name="MixGlide private process tap"; description.isPrivate=true
         try checked(AudioHardwareCreateProcessTap(description,&tap),L10n.text("Create process tap"))
     }
     func activateSoftwareOutput() throws {
@@ -397,8 +394,8 @@ final class TapSession {
         precondition(description.muteBehavior == .unmuted && aggregate == 0)
         let uid = try HAL.string(tap, kAudioTapPropertyUID)
         let dictionary: [String: Any] = [
-            kAudioAggregateDeviceUIDKey: "local.appmixer.\(UUID().uuidString)",
-            kAudioAggregateDeviceNameKey: "AppMixer level meter",
+            kAudioAggregateDeviceUIDKey: "\(AudioManagementPolicy.aggregatePrefix)\(UUID().uuidString)",
+            kAudioAggregateDeviceNameKey: "MixGlide level meter",
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: uid]],
             kAudioAggregateDeviceTapAutoStartKey: true
@@ -471,8 +468,8 @@ final class TapSession {
             try validateOutput(output)
             let uid=try HAL.string(tap,kAudioTapPropertyUID)
             let dictionary:[String:Any]=[
-                kAudioAggregateDeviceUIDKey:"local.appmixer.\(UUID().uuidString)",
-                kAudioAggregateDeviceNameKey:"AppMixer · \(output.name)",
+                kAudioAggregateDeviceUIDKey:"\(AudioManagementPolicy.aggregatePrefix)\(UUID().uuidString)",
+                kAudioAggregateDeviceNameKey:"MixGlide · \(output.name)",
                 kAudioAggregateDeviceIsPrivateKey:true,
                 kAudioAggregateDeviceIsStackedKey:false,
                 kAudioAggregateDeviceMainSubDeviceKey:output.uid,
