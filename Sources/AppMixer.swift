@@ -33,7 +33,7 @@ import ScreenCaptureKit
         }
     }
 
-    // Explicit local QA launch only. Limit capture to this instance's visible popover.
+    // Explicit local QA launch only. Only capture this instance's visible panel and optional settings window.
     private func reviewPanel() async {
         let folder = Bundle.main.bundleURL.deletingLastPathComponent()
         guard folder.deletingLastPathComponent().lastPathComponent == "build" else { return }
@@ -43,7 +43,17 @@ import ScreenCaptureKit
         guard let view = popover.contentViewController?.view, let window = view.window else { return }
         try? await Task.sleep(for: .milliseconds(850))
         guard popover.isShown, window.isVisible, view.window === window else { return }
-        let destination = folder.appendingPathComponent("Panel-\(UUID().uuidString)")
+        await captureReview(view, in: window, folder: folder, name: "Panel")
+        guard CommandLine.arguments.contains("--review-settings"), popover.isShown, settingsWindow == nil else { return }
+        openSettings()
+        try? await Task.sleep(for: .milliseconds(650))
+        guard let settingsWindow, let content = settingsWindow.contentView else { return }
+        await captureReview(content, in: settingsWindow, folder: folder, name: "Settings")
+    }
+
+    private func captureReview(_ view: NSView, in window: NSWindow, folder: URL, name: String) async {
+        guard window.isVisible, view.window === window else { return }
+        let destination = folder.appendingPathComponent("\(name)-\(UUID().uuidString)")
         do {
             let content = try await SCShareableContent.currentProcess
             guard let own = content.windows.first(where: {
@@ -101,7 +111,9 @@ import ScreenCaptureKit
         popover.performClose(nil)
         startupOptions.refreshLogin()
         if settingsWindow == nil {
-            let view = MixerSettingsView(model: model, options: startupOptions, copyDiagnostics: model.copyDiagnostics)
+            let view = MixerSettingsView(model: model, options: startupOptions,
+                                         showVolumeScenes: { [weak self] in self?.openVolumeScenes() },
+                                         copyDiagnostics: model.copyDiagnostics)
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.title = L10n.text("AppMixer Settings")
             window.styleMask = [.titled, .closable]
@@ -116,14 +128,18 @@ import ScreenCaptureKit
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
-        if window === scenesWindow { model?.setScenesVisible(false) }
+        if window === scenesWindow {
+            model?.setScenesVisible(false)
+            scenesWindow = nil
+        }
         if window === settingsWindow { settingsWindow = nil }
     }
 
     private func openVolumeScenes() {
         guard let model else { return }
         popover.performClose(nil)
-        if scenesWindow == nil {
+        // Preserve an in-progress draft only when bringing a visible window forward.
+        if scenesWindow?.isVisible != true {
             let controller = NSHostingController(rootView: VolumeScenesView(
                 model: model, closeAction: { [weak self] in self?.scenesWindow?.close() }))
             let window = NSWindow(contentViewController: controller)
@@ -131,11 +147,11 @@ import ScreenCaptureKit
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.delegate = self
+            window.center()
             scenesWindow = window
         }
         NSApp.activate()
         model.setScenesVisible(true)
-        scenesWindow?.center()
         scenesWindow?.makeKeyAndOrderFront(nil)
     }
 

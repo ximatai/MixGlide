@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import CoreAudio
 import Synchronization
 
@@ -110,6 +111,8 @@ func checkMixerStore() {
 private final class TestHardware: AudioRouteBackend {
     let defaultID = Mutex<AudioObjectID>(9)
     let discoveryFails = Mutex(false)
+    let scans = Mutex(0)
+    let onScan = Mutex<(@Sendable () -> Void)?>(nil)
     let closes = Mutex(0)
     let sameName = Mutex(false)
     let includeIdle = Mutex(false)
@@ -117,6 +120,7 @@ private final class TestHardware: AudioRouteBackend {
     let unresolvedPlayer = Mutex(false)
     let includeHelper = Mutex(false)
     let includeBridge = Mutex(false)
+    let playerOutputs = Mutex<Set<AudioObjectID>>([9])
     let opened = Mutex<[[AudioObjectID]]>([])
     let layout = Mutex<UInt64>(1)
     let switchDefaultOnStart = Mutex(false)
@@ -127,6 +131,12 @@ private final class TestHardware: AudioRouteBackend {
     let holds = Mutex(0)
     let clock = Mutex(ContinuousClock.now)
     func devices() -> [OutputDevice] {
+        scans.withLock { $0 += 1 }
+        let callback = onScan.withLock { action in
+            defer { action = nil }
+            return action
+        }
+        callback?()
         var devices = [OutputDevice(id: 9, uid: "speakers", name: "Speakers")]
         if includeBridge.withLock({ $0 }) {
             devices.append(OutputDevice(id: 105, uid: "MiRemoteV2ch_UID", name: "MiRemoteV 2ch", profile: .inputStreams))
@@ -150,7 +160,7 @@ private final class TestHardware: AudioRouteBackend {
                 processes.append(3)
             }
             if !processes.isEmpty {
-                result.append(AudioApp(id: "1", name: "One", processes: processes, active: true, sourceDevices: [9]))
+                result.append(AudioApp(id: "1", name: "One", processes: processes, active: true, sourceDevices: playerOutputs.withLock { $0 }))
             }
         }
         if includeBridge.withLock({ $0 }) {
@@ -232,10 +242,10 @@ func checkDeviceRecovery() async {
 }
 
 func checkScanCadenceAndObservations() {
-    for flags in 0..<16 {
+    for flags in 0..<32 {
         let cadence = ScanCadence.select(visible: flags & 1 != 0, processing: flags & 2 != 0,
-                                         softwareOutput: flags & 4 != 0, settled: flags & 8 == 0)
-        precondition(cadence == (flags == 0 ? .idle : .responsive))
+                                         hasCustomRoutes: flags & 16 != 0, softwareOutput: flags & 4 != 0, settled: flags & 8 == 0)
+        precondition(cadence == ([0, 2, 16].contains(flags) ? .idle : .responsive))
     }
     let warning = RouteNotice("mute unconfirmed",
                               display: .failure(revision: 2, selectedOutputUID: "old", evidence: .confirmedRoute),
@@ -256,7 +266,73 @@ func checkScanCadenceAndObservations() {
     precondition(state.rendering.isEmpty && state.notices["C"]?.display == .inventoryUnknown)
     precondition(state.issue(for: "B", revision: 4, appliedRevision: 4, enabled: true,
                              controllable: true, customized: true, unavailable: false, blocked: true) == issue)
-    print("PASS: 16 scan conditions, output transition, isolated rendering and retained safety evidence")
+    print("PASS: 32 scan conditions, output transition, isolated rendering and retained safety evidence")
+}
+
+private func checkTransientRouting() async {
+    let hardware = TestHardware()
+    let intent = RouteRevision()
+    let controller = AudioController(intent: intent, backend: hardware)
+    func update(scan: Bool = true) async {
+        await controller.update(preferences: ["1": Preference(volume: 30, name: "One")],
+                                enabled: true, revision: intent.advance(), scan: scan)
+    }
+    hardware.switchDefaultOnStart.withLock { $0 = true }
+    await update()
+    hardware.switchDefaultOnStart.withLock { $0 = false }
+    hardware.defaultID.withLock { $0 = 9 }
+    await update(scan: false)
+    precondition(hardware.activated.withLock { $0.isEmpty } && hardware.starts.withLock { $0 == [9] })
+    await update()
+    precondition(hardware.activated.withLock { $0 == [9] } && hardware.opened.withLock { $0 == [[1]] })
+    await controller.shutdown()
+
+    print("PASS: default returns before rescan, gain fenced until confirmed")
+}
+
+private func checkBridgeRecovery() async {
+    let intent = RouteRevision()
+    let bridge = TestHardware()
+    bridge.includeBridge.withLock { $0 = true }
+    let attempts = Mutex(0)
+    let mixer = AudioController(intent: intent, backend: bridge, makeMonitor: { _ in
+        attempts.withLock { $0 += 1 }
+        throw HALFailure(operation: "Simulated monitor failure", code: -1)
+    })
+    func observe(_ outputs: Set<AudioObjectID>) async {
+        bridge.playerOutputs.withLock { $0 = outputs }
+        await mixer.update(preferences: ["1": Preference(volume: 30, name: "One")],
+                           enabled: true, revision: intent.advance(), scan: true)
+    }
+    await observe([9, 105])
+    precondition(bridge.opened.withLock { $0.isEmpty })
+    bridge.unresolvedPlayer.withLock { $0 = true }
+    await observe([])
+    bridge.unresolvedPlayer.withLock { $0 = false }
+    await observe([])
+    bridge.includeBridge.withLock { $0 = false }
+    await observe([9, 105])
+    precondition(bridge.opened.withLock { $0.isEmpty })
+    await observe([9])
+    precondition(bridge.opened.withLock { $0 == [[1]] })
+    bridge.includeBridge.withLock { $0 = true }
+    await observe([105])
+    precondition(bridge.closes.withLock { $0 == 1 })
+    bridge.omitPlayer.withLock { $0 = true }
+    await observe([])
+    bridge.omitPlayer.withLock { $0 = false }
+    await observe([])
+    precondition(bridge.opened.withLock { $0.count == 2 })
+    await observe([105])
+    await mixer.setMetersRequested(true, generation: 1)
+    bridge.playerOutputs.withLock { $0 = [] }
+    await mixer.update(preferences: [:], enabled: false, revision: intent.advance(), scan: true)
+    precondition(attempts.withLock { $0 == 0 })
+    bridge.playerOutputs.withLock { $0 = [9] }
+    await mixer.update(preferences: [:], enabled: false, revision: intent.advance(), scan: true)
+    precondition(attempts.withLock { $0 == 1 })
+    print("PASS: bridge excluded from routing and meters through gaps, released on confirmed exit or normal output")
+    await mixer.shutdown()
 }
 
 private func checkUnresolvedPlayer() async {
@@ -343,7 +419,129 @@ private func checkDiscoveryAndMeterRecovery() async {
     print("PASS: failed discovery holds source mute across edits, reset/pause close, rapid reopen retries monitoring")
 }
 
+private extension AudioController {
+    // Holding the actor makes the queued burst deterministic without sleeps.
+    func queueBurst() -> Task<Void, Never> {
+        let first = enqueueHardwareScan()!
+        for _ in 1..<100 { precondition(enqueueHardwareScan() == nil) }
+        return first
+    }
+}
+
+private func checkHardwareScans() async {
+    let hardware = TestHardware()
+    let intent = RouteRevision()
+    let controller = AudioController(intent: intent, backend: hardware)
+    let followUp = Mutex<Task<Void, Never>?>(nil)
+    hardware.onScan.withLock { action in
+        action = {
+            followUp.withLock { $0 = controller.enqueueHardwareScan() }
+        }
+    }
+    let first = await controller.queueBurst()
+    await first.value
+    let next = followUp.withLock { $0 }!
+    await next.value
+    precondition(hardware.scans.withLock { $0 } == 2)
+
+    await controller.setSleeping(true)
+    await controller.queueBurst().value
+    await controller.update(preferences: [:], enabled: true, revision: intent.advance(), scan: true)
+    precondition(hardware.scans.withLock { $0 } == 2)
+    await controller.setSleeping(false)
+    precondition(hardware.scans.withLock { $0 } == 3)
+    await controller.shutdown()
+    await controller.queueBurst().value
+    precondition(hardware.scans.withLock { $0 } == 3)
+    print("PASS: 100 queued HAL events coalesce, mid-scan change retained, sleep/wake and shutdown fenced")
+}
+
+private final class MeterProbe: Sendable {
+    struct Counts: Equatable {
+        var created = 0
+        var closed = 0
+        var released = 0
+    }
+    let counts = Mutex(Counts())
+    let failClose = Mutex(false)
+}
+
+private final class TestMeter: MeterSession {
+    let processes: [AudioObjectID]
+    let probe: MeterProbe
+    init(_ processes: [AudioObjectID], _ probe: MeterProbe) {
+        self.processes = processes
+        self.probe = probe
+        probe.counts.withLock { $0.created += 1 }
+    }
+    func startMonitoring() {}
+    func takeInputPeak() -> Float? { 0.5 }
+    func close() -> Bool {
+        probe.counts.withLock { $0.closed += 1 }
+        return !probe.failClose.withLock { $0 }
+    }
+    deinit { probe.counts.withLock { $0.released += 1 } }
+}
+
+private func checkMeterBoundaries() {
+    var subscription = MeterSubscription()
+    precondition(!subscription.update(enabled: false, visible: true))
+    precondition(!subscription.update(enabled: true, visible: false))
+    precondition(subscription.update(enabled: true, visible: true))
+    precondition(!subscription.update(enabled: true, visible: true))
+    precondition(subscription.requested && subscription.generation == 1)
+    precondition(subscription.update(enabled: true, visible: false))
+    precondition(!subscription.update(enabled: false, visible: false))
+    precondition(!subscription.requested && subscription.generation == 2)
+
+    let probe = MeterProbe()
+    let monitors = MeterMonitors { TestMeter($0, probe) }
+    var app = AudioApp(id: "1", name: "Player", processes: [1, 2], active: true, sourceDevices: [9])
+    monitors.reconcile([app], excluding: [])
+    app.processes.reverse()
+    monitors.reconcile([app], excluding: [])
+    precondition(monitors.takePeaks() == ["1": 0.5])
+    precondition(probe.counts.withLock { $0.created } == 1)
+    app.processes = [1, 3]
+    monitors.reconcile([app], excluding: [])
+    precondition(probe.counts.withLock { $0 } == .init(created: 2, closed: 1, released: 1))
+    monitors.reconcile([app], excluding: [3])
+    precondition(!monitors.hasStream && monitors.takePeaks().isEmpty)
+    precondition(probe.counts.withLock { $0 } == .init(created: 2, closed: 2, released: 2))
+    monitors.shutdown()
+    print("PASS: meter demand transitions, process reordering, replacement and partial route overlap")
+}
+
+private func checkMeterLifecycle() async {
+    checkMeterBoundaries()
+    let probe = MeterProbe()
+    let intent = RouteRevision()
+    let controller = AudioController(intent: intent, backend: FailingRoutes(),
+                                     makeMonitor: { TestMeter($0, probe) })
+    await controller.update(preferences: [:], enabled: true, revision: intent.advance(), scan: true)
+    for cycle in UInt64(1)...500 {
+        await controller.setMetersRequested(true, generation: 2 * cycle - 1)
+        await controller.setMetersRequested(false, generation: 2 * cycle)
+    }
+    precondition(probe.counts.withLock { $0 } == .init(created: 1000, closed: 1000, released: 1000))
+
+    await controller.setMetersRequested(true, generation: 1001)
+    probe.failClose.withLock { $0 = true }
+    await controller.setMetersRequested(false, generation: 1002)
+    probe.failClose.withLock { $0 = false }
+    await controller.setMetersRequested(true, generation: 1003)
+    precondition(probe.counts.withLock { $0 } == .init(created: 1002, closed: 1002, released: 1000))
+    await controller.shutdown()
+    await controller.shutdown()
+    precondition(probe.counts.withLock { $0 } == .init(created: 1002, closed: 1004, released: 1002))
+    print("PASS: 500 meter cycles, both failed closes retained and retried once at shutdown")
+}
+
 func checkRouteActivation() async {
+    await checkMeterLifecycle()
+    await checkHardwareScans()
+    await checkTransientRouting()
+    await checkBridgeRecovery()
     await checkUnresolvedPlayer()
     await checkDiscoveryAndMeterRecovery()
     let intent = RouteRevision()
@@ -388,7 +586,52 @@ func checkRouteActivation() async {
     print("PASS: silent stale default, format change on watchdog restart, 50 simulated sleep/wake cycles")
 }
 
+@MainActor private func checkManagedApps() async {
+    let suite = "local.appmixer.managed." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = MixerPreferencesStore(defaults: defaults)
+    let hardware = TestHardware()
+    hardware.omitPlayer.withLock { $0 = true }
+    let first = "org.example.first", second = "org.example.second"
+    store.savePins([first: PinnedApplication(name: "Same"), second: PinnedApplication(name: "Same")])
+    store.saveOrder(PinnedOrder(saved: [second, first], pins: store.loadPins().pins))
+    store.ignoredApps = [first: "Same"]
+    store.saveDeviceVolumes(DeviceVolumeMemory([first: ["speakers": 20], "memory.only": [:]]))
+    store.saveRoutes([first: Preference(volume: 32, muted: true, outputUID: "speakers", name: "Same", outputName: "Old"),
+                      "output.only": Preference(outputUID: "usb", name: "Player"),
+                      "volume.only": Preference(volume: 30, name: "Other")])
+    let model = MixerModel(store: store, backend: hardware)
+    let rows = model.managedApps
+    precondition(rows.count == 4 && rows.filter { $0.name == "Same" }.map(\.id) == [first, second])
+    guard let row = rows.first(where: { $0.id == first }) else { preconditionFailure() }
+    precondition(row.ignored && row.remembersVolume && row.pinned && row.outputUID == "speakers")
+    model.followSystemForSavedApp(first, replacing: "stale")
+    precondition(model.preferences[first]?.outputUID == "speakers")
+    model.unpinSavedApp(first)
+    model.unpinSavedApp(first)
+    precondition(store.loadPins().order.ids == [second])
+    model.followSystemForSavedApp(first, replacing: "speakers")
+    precondition(store.deviceVolumes().volume(first, uid: "speakers") == 20)
+    model.forgetSavedVolumes(first)
+    model.followSystemForSavedApp("output.only", replacing: "usb")
+    precondition(model.managedApps.first { $0.id == first }?.ignored == true)
+    precondition(model.managedApps.contains { $0.id == "memory.only" && $0.name == $0.id })
+    await model.shutdown()
+    let saved = store.routes()
+    precondition(saved[first] == Preference(volume: 32, muted: true, name: "Same"))
+    precondition(saved["output.only"] == nil && saved["volume.only"]?.volume == 30)
+    precondition(!store.deviceVolumes().enabled(first) && store.deviceVolumes().enabled("memory.only"))
+    let reopened = MixerModel(store: store, backend: hardware)
+    reopened.restoreIgnoredApp(first)
+    precondition(Set(reopened.managedApps.map(\.id)) == [second, "memory.only"])
+    await reopened.shutdown()
+    precondition(hardware.opened.withLock { $0.isEmpty })
+    print("PASS: offline settings merge, duplicate names, stale output, selective removal and restart")
+}
+
 @MainActor func checkMixerExperience() async {
+    await checkManagedApps()
     let suite = "local.appmixer.experience." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -404,6 +647,15 @@ func checkRouteActivation() async {
         preconditionFailure("Timed out waiting for mixer snapshot")
     }
     await waitFor { model.outputInventoryKnown && model.apps.count == 1 }
+    var peakUpdates = 0
+    let subscription = model.meterPeaks.dropFirst().sink { _ in peakUpdates += 1 }
+    for _ in 0..<100 {
+        model.setMeterPanelVisible(true)
+        model.setMeterPanelVisible(false)
+    }
+    subscription.cancel()
+    precondition(peakUpdates == 0)
+    print("PASS: 100 panel cycles with meters disabled publish no empty peak updates")
     let app = model.apps[0], speaker = model.devices[0], headphones = model.devices[1]
     precondition(speaker.name == headphones.name && headphones.uid != speaker.uid)
     precondition(speaker.menuName(in: model.devices) != headphones.menuName(in: model.devices))
@@ -436,12 +688,27 @@ func checkRouteActivation() async {
     let saved = store.deviceVolumes()
     precondition(saved.volume(app.id, uid: speaker.uid) == 75 && saved.volume(app.id, uid: headphones.uid) == 25)
     precondition(saved.volume("other", uid: speaker.uid) == nil && saved.volume(app.id, uid: "other") == nil)
+    precondition(store.routes()[app.id]?.volume == 46)
     let reopened = MixerModel(store: store, backend: hardware)
     await waitFor { reopened.outputInventoryKnown }
     precondition(!reopened.showIntroduction && reopened.remembersVolume(for: app))
+    for volume in 10...35 { reopened.setVolume(for: app, to: Double(volume)) }
     reopened.toggleMemory(for: app)
+    precondition(store.deviceVolumes().entries.isEmpty)
     await reopened.shutdown()
+    precondition(store.routes()[app.id]?.volume == 35)
     precondition(store.deviceVolumes().entries.isEmpty && hardware.starts.withLock { $0.isEmpty })
+    let writer = MixerPreferenceWriter(store: store)
+    let memory = DeviceVolumeMemory([app.id: [speaker.uid: 42]])
+    writer.schedule(routes: [:], changedMemory: memory)
+    let finalRoutes = [app.id: Preference(volume: 42, muted: true, name: app.name)]
+    writer.schedule(routes: finalRoutes)
+    await waitFor { store.routes() == finalRoutes && store.deviceVolumes() == memory }
+    writer.schedule(routes: [:])
+    writer.flush()
+    precondition(store.routes().isEmpty && store.deviceVolumes() == memory)
+    writer.saveMemoryNow(DeviceVolumeMemory())
+    print("PASS: delayed edit then mute, immediate opt-out, rapid edits and final shutdown flush")
     // An inactive routed application has an informational detail. Each wheel tick on
     // the first app must leave the second row intact before AND after publication.
     let pair = TestHardware()
@@ -531,10 +798,23 @@ func checkRouteActivation() async {
     var policy = AudioManagementPolicy()
     var mixed = other
     mixed.sourceDevices = [9, 105]
-    policy.observe([mixed], devices: bridge.devices())
-    precondition(policy.excludes(mixed.id))
-    policy.observe([other], devices: bridge.devices())
-    precondition(!policy.excludes(other.id))
+    policy.observe([mixed], devices: bridge.devices(), live: [3])
+    precondition(policy.excludes(mixed.id) && policy.excludedProcesses == [3])
+    policy.observe([], devices: bridge.devices(), live: [3])
+    precondition(policy.excludes(mixed.id) && policy.excludedProcesses == [3])
+    var incomplete = other
+    incomplete.sourceDevicesKnown = false
+    policy.observe([incomplete], devices: bridge.devices(), live: [3])
+    precondition(policy.excludes(other.id))
+    policy.observe([other], devices: bridge.devices(), live: [3])
+    precondition(!policy.excludes(other.id) && policy.excludedProcesses.isEmpty)
+    policy.ignored = [other.id]
+    policy.observe([other], devices: bridge.devices(), live: [3])
+    policy.observe([], devices: bridge.devices(), live: [3])
+    precondition(policy.excludedProcesses == [3])
+    policy.observe([], devices: bridge.devices(), live: [])
+    precondition(policy.excludedProcesses.isEmpty)
+    print("PASS: software master exclusions survive unreadable owners and expire on exit")
     print("PASS: ignore survives restart, skips scenes and stale edits, restore keeps pin and volume, mixed bridge protected")
     print("PASS: RemoteMic bridge excluded despite old pin and 52% volume, only normal playback tapped")
     store.enabled = false

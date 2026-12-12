@@ -1,5 +1,6 @@
 import Foundation
 import CoreAudio
+import Synchronization
 
 struct AudioSnapshot: Sendable {
     var revision: UInt64
@@ -26,10 +27,6 @@ private struct AttemptKey: Equatable {
     var layout:[UInt64]
     var active:Bool
 }
-private struct MeterAttemptFailure {
-    let processes: [AudioObjectID]
-    let audioStartFailed: Bool
-}
 // The only owner of listeners, device discovery, routing state and all tap/aggregate handles.
 // Resource transitions contain no await; a transition cannot interleave with another transition.
 actor AudioController {
@@ -37,15 +34,15 @@ actor AudioController {
 
     private let backend: any AudioRouteBackend
 
-    private let makeMonitor: @Sendable ([AudioObjectID]) throws -> TapSession
+    private let monitors: MeterMonitors
     private let now: @Sendable () -> ContinuousClock.Instant
 
     init(intent: RouteRevision, backend: any AudioRouteBackend = CoreAudioRouteBackend(),
-         makeMonitor: @escaping @Sendable ([AudioObjectID]) throws -> TapSession = {
+         makeMonitor: @escaping @Sendable ([AudioObjectID]) throws -> any MeterSession = {
              try TapSession(processes: $0, monitoringOnly: true)
          },
          now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
-        self.makeMonitor = makeMonitor
+        self.monitors = MeterMonitors(makeMonitor: makeMonitor)
         self.now = now
         self.intent = intent
         self.backend = backend
@@ -53,7 +50,6 @@ actor AudioController {
 
     private var apps:[AudioApp]=[]
     private var policy = AudioManagementPolicy()
-    private var excludedProcesses: Set<AudioObjectID> = []
     private var discoveredApps:[AudioApp]=[]
     private var processOutputActivity: ProcessOutputActivity?
     private var ownerCache:[AudioObjectID:CachedProcessOwner]=[:]
@@ -63,6 +59,7 @@ actor AudioController {
     private var observations = RouteObservations()
     private var enabled=false
     private var defaultID:AudioObjectID=0
+    private var awaitingDefaultScan = false
     private var liveObjects: Set<AudioObjectID>?
     private var topologyKnown = false
     private var sourceMembershipUnknown = false
@@ -78,10 +75,7 @@ actor AudioController {
     private var softwareProgressAt: ContinuousClock.Instant = .now
     private var metersRequested = false
     private var meterGeneration: UInt64 = 0
-    private var meterSessions: [String: TapSession] = [:]
-    private var failedMeters: [String: MeterAttemptFailure] = [:]
     private var meterPermissionFeedback = MeterPermissionFeedback()
-    private var meterCleanupFailure: TapSession?
     private var quarantined:[String: any ApplicationAudioSession]=[:]
     private var recovery = RouteRecovery()
     private var attempts:[String:AttemptKey]=[:]
@@ -96,6 +90,7 @@ actor AudioController {
     private var revision:UInt64=0
     private var sequence:UInt64=0
     private var sink:(@MainActor @Sendable (AudioSnapshot)->Void)?
+    private let hardwareScanQueued = Mutex(false)
     private let notificationQueue=DispatchQueue(label:"local.appmixer.hal-notifications")
     private var listeners:[(AudioObjectPropertyAddress,AudioObjectPropertyListenerBlock)]=[]
 
@@ -106,7 +101,7 @@ actor AudioController {
             var address=HAL.address(selector)
             let block:AudioObjectPropertyListenerBlock={ [weak self] _,_ in
                 // This is a HAL property-notification callback, not the realtime IO callback.
-                Task { await self?.hardwareChanged() }
+                self?.enqueueHardwareScan()
             }
             if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject),&address,notificationQueue,block)==noErr { listeners.append((address,block)) }
         }
@@ -199,7 +194,29 @@ actor AudioController {
         return true
     }
 
-    private func hardwareChanged() { guard !closed else { return }; refresh(); publish() }
+    // All three HAL notifications require the same full inventory. Coalesce
+    // only while queued, with no delay on the first notification.
+    @discardableResult
+    nonisolated func enqueueHardwareScan() -> Task<Void, Never>? {
+        let schedule = hardwareScanQueued.withLock { queued in
+            guard !queued else { return false }
+            queued = true
+            return true
+        }
+        guard schedule else { return nil }
+        return Task { [weak self] in
+            guard let self else { return }
+            await self.hardwareChanged()
+        }
+    }
+
+    private func hardwareChanged() {
+        // Clear before reading HAL so a change during enumeration gets a follow-up.
+        hardwareScanQueued.withLock { $0 = false }
+        guard !closed, !sleeping else { return }
+        refresh()
+        publish()
+    }
 
     func enableSoftwareOutput(uid: String, preference: SoftwareVolumePreference?) {
         guard !closed, softwareSession == nil, !sleeping, softwareCleanupFailure == nil else { return }
@@ -258,7 +275,7 @@ actor AudioController {
     private func softwareExclusions(adding processes: [AudioObjectID] = []) -> [AudioObjectID] {
         Set(sessions.values.flatMap(\.processes))
             .union(quarantined.values.flatMap(\.processes))
-            .union(excludedProcesses)
+            .union(policy.excludedProcesses)
             .union(softwareSelfProcess.map { [$0] } ?? [])
             .union(processes).sorted()
     }
@@ -350,7 +367,6 @@ actor AudioController {
         // A rapid reopen can supersede the queued close before it reaches this actor.
         if requested && metersRequested {
             stopMeters()
-            failedMeters.removeAll()
         }
         meterGeneration = generation
         metersRequested = requested
@@ -360,14 +376,14 @@ actor AudioController {
 
     func meterReadout(generation: UInt64) -> (peaks: [String: Float], showPermissionGuidance: Bool) {
         guard !closed, !sleeping, metersRequested, generation == meterGeneration else { return ([:], false) }
-        var peaks = meterSessions.compactMapValues { $0.takeInputPeak() }
+        var peaks = monitors.takePeaks()
         for (id, session) in sessions where observations.rendering.contains(id) && quarantined[id] == nil {
             session.setMetering(true)
             peaks[id] = session.takeInputPeak()
         }
         let showPermissionGuidance = meterPermissionFeedback.needsGuidance(
-            hasMonitoringStream: !meterSessions.isEmpty,
-            startFailed: failedMeters.values.contains(where: \.audioStartFailed) || hasUnverifiedAudioStart,
+            hasMonitoringStream: monitors.hasStream,
+            startFailed: monitors.startFailed || hasUnverifiedAudioStart,
             hasSignal: peaks.values.contains { $0 > 0 }, at: .now
         )
         return (peaks, showPermissionGuidance)
@@ -376,47 +392,17 @@ actor AudioController {
     private func reconcileMeters() {
         guard metersRequested, !sleeping, topologyKnown else {
             stopMeters()
-            failedMeters.removeAll()
             return
         }
         let routedProcesses = Set(discoveredApps.lazy.filter {
             self.enabled && self.preferences[$0.id]?.customized == true
         }.flatMap(\.processes)).union(sessions.values.flatMap(\.processes))
                                 .union(quarantined.values.flatMap(\.processes))
-        let candidates = Dictionary(uniqueKeysWithValues: discoveredApps.compactMap { app -> (String, [AudioObjectID])? in
-            guard app.active, app.controllable, !app.processes.isEmpty,
-                  routedProcesses.isDisjoint(with: app.processes) else { return nil }
-            return (app.id, app.processes.sorted())
-        })
-        for (id, session) in meterSessions where candidates[id] != session.processes {
-            meterSessions.removeValue(forKey: id)
-            if !session.close() { meterCleanupFailure = session }
-        }
-        failedMeters = failedMeters.filter { candidates[$0.key] == $0.value.processes }
-        for (id, processes) in candidates where meterSessions[id] == nil && failedMeters[id] == nil {
-            guard meterCleanupFailure == nil else { break }
-            do {
-                let session = try makeMonitor(processes)
-                do {
-                    try session.startMonitoring()
-                    meterSessions[id] = session
-                } catch {
-                    if !session.close() { meterCleanupFailure = session }
-                    throw error
-                }
-            } catch {
-                // A failed monitor falls back to activity status. Retry on a new panel session or process list.
-                failedMeters[id] = MeterAttemptFailure(processes: processes,
-                                                         audioStartFailed: (error as? HALFailure)?.presentationOperation != nil)
-            }
-        }
+        monitors.reconcile(discoveredApps, excluding: routedProcesses)
     }
 
     private func stopMeters() {
-        for session in meterSessions.values {
-            if !session.close() { meterCleanupFailure = session }
-        }
-        meterSessions.removeAll()
+        monitors.stop()
         for session in sessions.values { session.setMetering(false) }
     }
 
@@ -447,7 +433,7 @@ actor AudioController {
 
     private func publish() {
         sequence &+= 1
-        let uncertain = !topologyKnown || sourceMembershipUnknown || fatalError != nil
+        let uncertain = !topologyKnown || awaitingDefaultScan || sourceMembershipUnknown || fatalError != nil
             || recovery.failed.contains(where: { id in preferences[id]?.customized == true })
             || sessions.contains(where: { id, session in session.outputID != 0 && !observations.rendering.contains(id) })
         // Do not erase the failure revision, output identity or authorization
@@ -464,6 +450,8 @@ actor AudioController {
         if let sink { Task { @MainActor in sink(snapshot) } }
     }
     private func refresh() {
+        // Wake always reads a fresh inventory before resuming held routes.
+        guard !sleeping else { return }
         outputInventoryKnown = false
         do {
             let outputs = try backend.devices()
@@ -474,14 +462,16 @@ actor AudioController {
             var observedObjects: Set<AudioObjectID> = []
             let observationBegan = ContinuousClock.now
             let inventory = try backend.apps(cache: &ownerCache, liveObjects: &observedObjects)
-            policy.observe(inventory, devices: outputs)
-            excludedProcesses = Set(inventory.filter { policy.excludes($0.id) }.flatMap(\.processes))
+            policy.observe(inventory, devices: outputs, live: observedObjects)
+            awaitingDefaultScan = false
             let discovered = inventory.filter { !policy.excludes($0.id) }
             // A confirmed protected path is different from a missing process.
             for id in Array(sessions.keys) where policy.excludes(id) { retire(id) }
-            processOutputActivity = sleeping ? nil : ProcessOutputActivity(apps: discovered, observedAt: observationBegan)
+            processOutputActivity = ProcessOutputActivity(apps: discovered, observedAt: observationBegan)
             discoveredApps = discovered
-            liveObjects = observedObjects
+            // A process now assigned to an excluded owner is no longer a
+            // missing member of its previous app's tap.
+            liveObjects = observedObjects.subtracting(policy.excludedProcesses)
             topologyKnown = true
             refreshRoutingRows()
             reconcile()
@@ -537,15 +527,26 @@ actor AudioController {
         }
         try session.start(output: output)
         guard session.outputID == output.id, session.outputUID == output.uid,
-              session.sourceMuteRequested, try backend.fingerprint(output) == layout,
-              !followsSystem || backend.defaultOutput() == output.id else {
+              session.sourceMuteRequested, try backend.fingerprint(output) == layout else {
             throw HALFailure(operation: L10n.text("Output changed during audio startup"), code: -34)
+        }
+        if followsSystem && backend.defaultOutput() != output.id {
+            // Default changes are transient. Recording a failure here would
+            // lock this route if the same device returns before the next scan.
+            try holdForDefaultScan(session, id: id)
+            return false
         }
         guard try intent.finishPreparation(revision, activate: { session.setGain(gain) },
                                            discard: { try session.hold() }) else { return false }
         appliedLayouts[id] = layout
         previousFrames[id] = (0, now())
         return true
+    }
+
+    private func holdForDefaultScan(_ session: any ApplicationAudioSession, id: String) throws {
+        awaitingDefaultScan = true
+        try session.hold()
+        observations.notices[id] = .init(L10n.text("Switching output · playback is not verified"), display: .transition)
     }
 
     private func reconcile() {
@@ -645,11 +646,10 @@ actor AudioController {
                     }
                     continue
                 }
-                if p.outputUID == nil && backend.defaultOutput() != output.id {
+                if p.outputUID == nil && (awaitingDefaultScan || backend.defaultOutput() != output.id) {
                     // A slider edit can run before the default-output notification.
                     // Fence the old endpoint until a fresh scan resolves the new one.
-                    try s.hold()
-                    observations.notices[app.id] = .init(L10n.text("Switching output · playback is not verified"), display: .transition)
+                    try holdForDefaultScan(s, id: app.id)
                     continue
                 }
                 let currentLayout = try layout.get()
@@ -752,7 +752,8 @@ actor AudioController {
             fenceApplicationOutput(uid: cleanup.uid)
             _ = cleanup.session.close()
         }
-        stopMeters()
+        monitors.shutdown()
+        for session in sessions.values { session.setMetering(false) }
         for (var address,block) in listeners { AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject),&address,notificationQueue,block) }
         listeners.removeAll(); sink=nil
         for id in Array(sessions.keys) { retire(id) }

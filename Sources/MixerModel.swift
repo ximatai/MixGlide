@@ -5,7 +5,14 @@ import Combine
 
 @MainActor final class MixerModel: ObservableObject {
     @Published private(set) var apps: [AudioApp] = []
-    @Published private(set) var processOutputActivity: ProcessOutputActivity?
+    private(set) var processOutputActivity: ProcessOutputActivity? {
+        willSet {
+            guard meterPanelVisible else { return }
+            if newValue?.refreshesBadges(after: processOutputActivity, at: .now) ?? (processOutputActivity != nil) {
+                objectWillChange.send()
+            }
+        }
+    }
     @Published private(set) var devices: [OutputDevice] = []
     @Published private(set) var outputInventoryKnown = false
     @Published private(set) var preferences: [String: Preference] = [:]
@@ -16,7 +23,7 @@ import Combine
     let meterPeaks = CurrentValueSubject<[String: Float], Never>([:])
     private var meterPanelVisible = false
     private var meterTask: Task<Void, Never>?
-    private var meterGeneration: UInt64 = 0
+    private var meterSubscription = MeterSubscription()
     @Published var needsConsent = false
     @Published private(set) var globalError: String?
     @Published private(set) var defaultID: AudioObjectID = 0
@@ -40,7 +47,7 @@ import Combine
     private var closed=false
     private var timer:Timer?
     private var observers:[NSObjectProtocol]=[]
-    private var saveTask:Task<Void,Never>?
+    private let preferenceWriter: MixerPreferenceWriter
     @Published private(set) var showIntroduction = false
     @Published private(set) var softwareVolumes: [String: SoftwareVolumePreference] = [:]
     @Published private var memory = DeviceVolumeMemory()
@@ -65,6 +72,7 @@ import Combine
         controller = AudioController(intent: intent, backend: routeBackend)
         let monitorHardware = backend == nil
         self.store = store
+        preferenceWriter = MixerPreferenceWriter(store: store)
         appearance = store.appearance
         memory = store.deviceVolumes()
         softwareVolumes = store.softwareVolumes
@@ -104,8 +112,14 @@ import Combine
 
     private func updateScanCadence() {
         guard !closed else { return }
+        if activityFeed.sleeping {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
         let cadence = ScanCadence.select(visible: meterPanelVisible || scenesVisible,
-                                         processing: enabled, softwareOutput: softwareOutput != nil,
+                                         processing: enabled, hasCustomRoutes: !preferences.isEmpty,
+                                         softwareOutput: softwareOutput != nil,
                                          settled: appliedRevision == revision && !controllerRouteUncertain)
         guard timer?.timeInterval != cadence.rawValue else { return }
         timer?.invalidate()
@@ -302,14 +316,7 @@ import Combine
         guard let current = previewVolumeScene(preview.sceneID), current == preview else { return .stale }
         guard sceneRoutingIsCurrent, !current.changes.isEmpty else { return .unavailable }
 
-        var updates: [String: Preference] = [:]
-        for change in current.changes {
-            guard var updated = preferences[change.id] else { return .stale }
-            updated.volume = change.afterVolume
-            updated.muted = change.afterMuted
-            guard updated.customized else { return .stale }
-            updates[change.id] = updated
-        }
+        guard let updates = current.replacements(in: preferences) else { return .stale }
         guard await commitScenePreferences(updates, routes: current.routes, restoring: false) else { return .stale }
         audioChangeHistory.recordScene(VolumeSceneUndo(current))
         return .applied
@@ -325,23 +332,10 @@ import Combine
         var sources: [String: VolumeSceneSource] = [:]
         let canVerify = sceneTopologyIsCurrent && (!requireRendering || enabled)
         for app in discoveredApps where ids.contains(app.id) && !policy.excludes(app.id) {
-            let current = preference(app)
-            let route: VolumeSceneRoute?
-            if canVerify && (!requireRendering || (app.active && routes.rendering.contains(app.id))) {
-                let decision = decideRoute(current, devices: devices, defaultID: defaultID)
-                switch decision {
-                case let .follow(id), let .explicit(id):
-                    route = devices.first { $0.id == id }.map {
-                        VolumeSceneRoute(processes: app.processes.sorted(), selectedOutputUID: current.outputUID,
-                                         outputID: id, outputUID: $0.uid)
-                    }
-                case .wait:
-                    route = nil
-                }
-            } else {
-                route = nil
-            }
-            sources[app.id] = VolumeSceneSource(app: app, preference: current, route: route)
+            let rendered = app.active && routes.rendering.contains(app.id)
+            sources[app.id] = .observed(app, preference: preference(app),
+                                        canVerify: canVerify && (!requireRendering || rendered),
+                                        devices: devices, defaultID: defaultID)
         }
         for id in ids where sources[id] == nil {
             let saved = preferences[id] ?? Preference(name: id)
@@ -386,7 +380,7 @@ import Combine
         if accepted {
             // The audio owner accepted the whole batch. No local preferences are changed on rejection.
             preferences.merge(replacements) { _, replacement in replacement }
-            schedulePreferenceSave()
+            preferenceWriter.schedule(routes: preferences)
         } else {
             // Reconcile the unchanged preferences with the new revision after a rejected attempt.
             request(scan: true)
@@ -406,22 +400,28 @@ import Combine
         change(&p)
         p.name = app.name
         if !isPinned(app) { p.appPath = app.url?.path ?? p.appPath }
+        applyPreference(p, replacing: previous, id: app.id, preserveAudioHistory: preserveAudioHistory,
+                        promptForConsent: promptForConsent && !app.processes.isEmpty)
+    }
+
+    private func applyPreference(_ p: Preference, replacing previous: Preference, id: String,
+                                 preserveAudioHistory: Bool, promptForConsent: Bool) {
         guard p != previous else { return }
         if !preserveAudioHistory {
             var history = audioChangeHistory
-            history.invalidateEdit(for: app.id, before: previous, after: p)
+            history.invalidateEdit(for: id, before: previous, after: p)
             if history != audioChangeHistory { audioChangeHistory = history }
         }
-        if previous.volume != p.volume && previous.outputUID == p.outputUID && memory.enabled(app.id) {
-            memory.record(p.volume, appID: app.id, uid: memoryUID(for: p))
-        }
-        if p.customized { preferences[app.id]=p } else { preferences.removeValue(forKey:app.id) }
+        let target = memory.recordingTarget(appID: id, before: previous, after: p,
+                                            confirmedUID: memoryUID(for: p))
+        if let target { memory.record(p.volume, appID: id, uid: target) }
+        if p.customized { preferences[id]=p } else { preferences.removeValue(forKey:id) }
         if previous.outputUID != p.outputUID {
-            routes.switchingOutput(for: app.id)
+            routes.switchingOutput(for: id)
         }
-        schedulePreferenceSave()
-        if promptForConsent && !app.processes.isEmpty && p.customized && !enabled && consent == .notAsked && showIntroduction { needsConsent=true }
-        request(scan: false, editedAppID: app.id)
+        preferenceWriter.schedule(routes: preferences, changedMemory: target == nil ? nil : memory)
+        if promptForConsent && p.customized && !enabled && consent == .notAsked && showIntroduction { needsConsent=true }
+        request(scan: false, editedAppID: id)
     }
     func reset(_ app: AudioApp) {
         guard !closed, !sceneChangePending, canManage(app) else { return }
@@ -452,7 +452,7 @@ import Combine
         if memory.enabled(app.id), appliedRevision == revision {
             memory.record(pref.volume, appID: app.id, uid: memoryUID(for: pref))
         }
-        store.saveDeviceVolumes(memory)
+        preferenceWriter.saveMemoryNow(memory)
     }
 
     func rememberedVolume(for app: AudioApp, on device: OutputDevice) -> Double? {
@@ -517,12 +517,51 @@ import Combine
         request(scan: false) // Advance intent immediately. The controller rescans on policy changes.
     }
 
+    var managedApps: [ManagedApp] {
+        let ids = Set(pinned.keys).union(ignoredApps.keys).union(memory.entries.keys)
+            .union(preferences.compactMap { $0.value.outputUID == nil ? nil : $0.key })
+        let names = Dictionary(discoveredApps.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return ManagedApp.sorted(ids.map { id in
+            let pref = preferences[id]
+            let name = names[id] ?? ignoredApps[id] ?? pinned[id]?.name ?? pref?.name ?? id
+            let device = pref?.outputUID.flatMap { uid in devices.first { $0.uid == uid } }
+            return ManagedApp(id: id, name: name.isEmpty ? id : name, ignored: ignoredApps[id] != nil,
+                              pinned: pinned[id] != nil, remembersVolume: memory.enabled(id),
+                              outputUID: pref?.outputUID, outputName: device?.menuName(in: devices) ?? pref?.outputName)
+        })
+    }
+
+    func unpinSavedApp(_ id: String) {
+        guard !closed, !sceneChangePending, pinned.removeValue(forKey: id) != nil else { return }
+        persistPins()
+    }
+
+    func forgetSavedVolumes(_ id: String) {
+        guard !closed, !sceneChangePending, memory.enabled(id) else { return }
+        memory.setEnabled(false, appID: id)
+        preferenceWriter.saveMemoryNow(memory)
+    }
+
+    func followSystemForSavedApp(_ id: String, replacing uid: String) {
+        guard !closed, !sceneChangePending, let previous = preferences[id],
+              previous.outputUID == uid else { return }
+        var next = previous
+        next.outputUID = nil
+        next.outputName = nil
+        // Only edit the stored selection. Ignored and protected apps stay excluded.
+        applyPreference(next, replacing: previous, id: id, preserveAudioHistory: false, promptForConsent: false)
+    }
+
     func isPinned(_ app: AudioApp) -> Bool { pinned[app.id] != nil }
 
     func togglePinned(_ app: AudioApp) {
         guard !closed, app.controllable, apps.contains(where: { $0.id == app.id }) else { return }
         if isPinned(app) { pinned.removeValue(forKey: app.id) }
         else { pinned[app.id] = PinnedApplication(app) }
+        persistPins()
+    }
+
+    private func persistPins() {
         pinnedOrder = PinnedOrder(saved: pinnedOrder.ids, pins: pinned)
         store.savePins(pinned)
         store.saveOrder(pinnedOrder)
@@ -557,13 +596,13 @@ import Combine
     }
 
     private func updateMeterSubscription() {
-        meterGeneration &+= 1
-        let generation = meterGeneration
-        let requested = liveMetersEnabled && meterPanelVisible
+        guard meterSubscription.update(enabled: liveMetersEnabled, visible: meterPanelVisible) else { return }
+        let generation = meterSubscription.generation
+        let requested = meterSubscription.requested
         let controller = controller
         meterTask?.cancel()
-        meterPeaks.send([:])
-        showMeterPermissionGuidance = false
+        if !meterPeaks.value.isEmpty { meterPeaks.send([:]) }
+        if showMeterPermissionGuidance { showMeterPermissionGuidance = false }
         meterTask = Task { [weak self] in
             guard !Task.isCancelled else { return }
             await controller.setMetersRequested(requested, generation: generation)
@@ -689,6 +728,7 @@ import Combine
     private func updateSleepState(_ sleeping: Bool) async {
         guard !closed else { return }
         activityFeed.setSleeping(sleeping, at: .now)
+        updateScanCadence()
         if processOutputActivity != nil { processOutputActivity = nil }
         await controller.setSleeping(sleeping)
     }
@@ -733,23 +773,13 @@ import Combine
         if globalError != snapshot.error { globalError=snapshot.error }
         refreshVisibleApps()
     }
-    private func schedulePreferenceSave() {
-        saveTask?.cancel()
-        saveTask=Task { [weak self] in
-            do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
-            self?.save()
-        }
-    }
-    private func save() {
-        store.saveRoutes(preferences)
-        store.saveDeviceVolumes(memory)
-    }
     func shutdown() async {
         guard !closed else { return }; closed=true
         meterTask?.cancel()
         meterPeaks.send([:])
         _ = intent.advance()
-        timer?.invalidate(); timer=nil; saveTask?.cancel(); save()
+        timer?.invalidate(); timer=nil
+        preferenceWriter.flush()
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }; observers.removeAll()
         await controller.shutdown()
     }

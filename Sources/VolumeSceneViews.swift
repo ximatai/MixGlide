@@ -38,6 +38,7 @@ let volumeScenesWindowID = "volume-scenes"
         }
         .padding(20)
         .frame(width: 460)
+        .preferredColorScheme(model.appearance.palette.scheme)
         .disabled(applying)
         .onChange(of: model.volumeScenes.map(\.id), initial: true) { _, ids in
             if !ids.contains(where: { $0 == selectedSceneID }) { selectedSceneID = ids.first }

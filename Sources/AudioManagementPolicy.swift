@@ -15,14 +15,40 @@ struct AudioManagementPolicy: Sendable {
     }
 
     var ignored: Set<String> = []
-    private(set) var protectedSources: Set<String> = []
+    private(set) var excludedProcesses: Set<AudioObjectID> = []
+    private var protectedProcesses: [String: Set<AudioObjectID>] = [:]
 
     func excludes(_ id: String) -> Bool {
-        Self.isProtectedApp(id) || ignored.contains(id) || protectedSources.contains(id)
+        Self.isProtectedApp(id) || ignored.contains(id) || protectedProcesses[id] != nil
     }
 
-    mutating func observe(_ apps: [AudioApp], devices: [OutputDevice]) {
+    // Missing device or owner observations do not prove a bridge stopped.
+    // Keep evidence only for live processes, never across a confirmed exit.
+    mutating func observe(_ apps: [AudioApp], devices: [OutputDevice], live: Set<AudioObjectID>) {
         let bridges = Set(devices.filter { !Self.supportsVolumeControl($0.uid) }.map(\.id))
-        protectedSources = Set(apps.filter { !$0.sourceDevices.isDisjoint(with: bridges) }.map(\.id))
+        let knownOutputs = Set(devices.map(\.id))
+        let unclassified = live.subtracting(apps.filter(\.hasResolvedOwner).flatMap(\.processes))
+        var next: [String: Set<AudioObjectID>] = [:]
+        for (id, processes) in protectedProcesses {
+            let missing = processes.intersection(unclassified)
+            if !missing.isEmpty { next[id] = missing }
+        }
+        for app in apps {
+            let isBridge = !app.sourceDevices.isDisjoint(with: bridges)
+            let incomplete = !app.sourceDevicesKnown || app.sourceDevices.isEmpty ||
+                !app.sourceDevices.isSubset(of: knownOutputs)
+            let wasProtected = protectedProcesses[app.id]?.isDisjoint(with: app.processes) == false
+            if isBridge || (wasProtected && incomplete) {
+                next[app.id, default: []].formUnion(app.processes)
+            }
+        }
+        protectedProcesses = next
+
+        // Keep the software master off excluded processes until we can
+        // identify their owner again or confirm that the process exited.
+        excludedProcesses.formIntersection(unclassified)
+        for app in apps where excludes(app.id) {
+            excludedProcesses.formUnion(app.processes)
+        }
     }
 }

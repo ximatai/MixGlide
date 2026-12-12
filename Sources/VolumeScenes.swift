@@ -196,3 +196,44 @@ struct VolumeSceneUndo: Equatable {
         return restored.isEmpty ? nil : restored
     }
 }
+
+extension VolumeSceneSource {
+    /// Preview and undo use the same route evidence. Paused undo may resolve
+    /// a known output without requiring an active renderer.
+    static func observed(_ app: AudioApp, preference: Preference, canVerify: Bool,
+                         devices: [OutputDevice], defaultID: AudioObjectID) -> Self {
+        let output: OutputDevice?
+        if canVerify {
+            switch decideRoute(preference, devices: devices, defaultID: defaultID) {
+            case let .follow(id), let .explicit(id):
+                output = devices.first { $0.id == id }
+            case .wait:
+                output = nil
+            }
+        } else {
+            output = nil
+        }
+        let route = output.map {
+            VolumeSceneRoute(processes: app.processes.sorted(), selectedOutputUID: preference.outputUID,
+                             outputID: $0.id, outputUID: $0.uid)
+        }
+        return Self(app: app, preference: preference, route: route)
+    }
+}
+
+extension VolumeScenePreview {
+    func replacements(in preferences: [String: Preference]) -> [String: Preference]? {
+        var updates: [String: Preference] = [:]
+        for change in changes {
+            guard var updated = preferences[change.id],
+                  updated.volume == change.beforeVolume, updated.muted == change.beforeMuted,
+                  let route = routes[change.id], updated.outputUID == route.selectedOutputUID
+            else { return nil }
+            updated.volume = change.afterVolume
+            updated.muted = change.afterMuted
+            guard updated.customized else { return nil }
+            updates[change.id] = updated
+        }
+        return updates
+    }
+}

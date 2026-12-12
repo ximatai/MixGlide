@@ -27,7 +27,12 @@ func swap(_ a: URL, _ b: URL) throws {
 }
 func launch(_ app: URL, review: Bool) async throws -> NSRunningApplication {
     let config = NSWorkspace.OpenConfiguration()
-    config.arguments = review ? ["--review-panel"] : []
+    if review {
+        config.arguments = ["--review-panel"]
+        if ProcessInfo.processInfo.environment["APPMIXER_REVIEW_SETTINGS"] == "1" {
+            config.arguments.append("--review-settings")
+        }
+    }
     return try await NSWorkspace.shared.openApplication(at: app, configuration: config)
 }
 

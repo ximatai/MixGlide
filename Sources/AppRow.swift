@@ -2,6 +2,31 @@ import SwiftUI
 import Accessibility
 import AppKit
 
+// Keep a single menu button and focus target as the available width changes.
+private struct ClassicIdentityLayout: Layout {
+    let canStack: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? subviews.reduce(CGFloat(0)) { $0 + $1.sizeThatFits(.unspecified).width } + 8
+        return CGSize(width: width, height: MixerAppearance.Layout.classic.controlHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let name = subviews[0], menu = subviews[1]
+        let available = max(0, bounds.width - menu.sizeThatFits(.unspecified).width - 8)
+        if canStack && name.sizeThatFits(.unspecified).width > available {
+            name.place(at: CGPoint(x: bounds.minX, y: bounds.midY - 12), anchor: .leading,
+                       proposal: ProposedViewSize(width: bounds.width, height: 21))
+            menu.place(at: CGPoint(x: bounds.minX, y: bounds.midY + 10), anchor: .leading, proposal: .unspecified)
+        } else {
+            name.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                       proposal: ProposedViewSize(width: available, height: bounds.height))
+            menu.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+        }
+    }
+}
+
 @MainActor private struct AppLevelMeter: View {
     let model: MixerModel
     let appID: String
@@ -81,7 +106,7 @@ private struct RowMenuAnchor: NSViewRepresentable {
             switch self {
             case .forget: L10n.text("Device memory will turn off. Current volume and output will stay the same.")
             case .restore: L10n.text("This app will follow the system output, unmute at 100%, and forget its saved device volumes.")
-            case .ignore: L10n.text("Original playback may resume at full volume. Your settings are kept. Restore this app in Settings → Ignored Apps.")
+            case .ignore: L10n.text("Original playback may resume at full volume. Your settings are kept. Restore this app in Settings → Apps.")
             }
         }
     }
@@ -206,7 +231,13 @@ private struct RowMenuAnchor: NSViewRepresentable {
 
     private func identity(_ state: MixerRowState, issue: MixerRowIssue?) -> some View {
         let warning = state == .attention || state == .paused || state == .unavailable
-        return HStack(spacing: 5) {
+        // An unmanaged app may be playing through a different device of its own.
+        let independentSource = !preference.customized && app.sourceDevices.count == 1 &&
+            !app.sourceDevices.contains(model.defaultID) && model.devices.contains { app.sourceDevices.contains($0.id) }
+        let followsSystem = preference.outputUID == nil && !independentSource
+        let layout = capsule ? AnyLayout(HStackLayout(spacing: 5))
+            : AnyLayout(ClassicIdentityLayout(canStack: !warning && !followsSystem))
+        return layout {
             VStack(alignment: .leading, spacing: 0) {
                 Text(app.name)
                     .font(.system(size: capsule ? 16 : 17, weight: capsule ? .medium : .semibold))
@@ -226,8 +257,8 @@ private struct RowMenuAnchor: NSViewRepresentable {
 
             // Reserve the trailing controls even at rest so revealing them never
             // moves the name, track, or percentage.
-            Spacer(minLength: 0)
-            outputMenu(issue: issue)
+            if capsule { Spacer(minLength: 0) }
+            outputMenu(issue: issue, followsSystem: followsSystem, warning: warning)
                 .fixedSize()
                 .layoutPriority(1)
         }
@@ -661,8 +692,6 @@ private struct RowMenuAnchor: NSViewRepresentable {
     // Both entry points use the same actions, availability and confirmation rules.
     @ViewBuilder private var appActions: some View {
         pinMenuItem
-        Button(L10n.text("Ignore This App…")) { resetRequest = .ignore }
-            .disabled(model.sceneChangePending)
         Divider()
         if model.isSelectedOutputUnavailable(for: app) {
             Text(L10n.text("%@ · unavailable", outputLabel))
@@ -691,23 +720,16 @@ private struct RowMenuAnchor: NSViewRepresentable {
             Button(L10n.text("Restore App Defaults…")) { resetRequest = .restore }
                 .disabled(model.sceneChangePending)
         }
+        Divider()
+        Button(L10n.text("Ignore This App…")) { resetRequest = .ignore }
+            .disabled(model.sceneChangePending)
     }
 
-    private func outputMenu(issue: MixerRowIssue?) -> some View {
+    private func outputMenu(issue: MixerRowIssue?, followsSystem: Bool, warning: Bool) -> some View {
         let output = outputLabel
-        // An unmanaged app may be playing through a different device of its own.
-        let independentSource = !preference.customized && app.sourceDevices.count == 1 &&
-            !app.sourceDevices.contains(model.defaultID) && model.devices.contains { app.sourceDevices.contains($0.id) }
-        let followsSystem = preference.outputUID == nil && !independentSource
         let systemName = model.devices.first { $0.id == model.defaultID }?.menuName(in: model.devices)
         let missing = model.isSelectedOutputUnavailable(for: app)
-        // Keep the trailing menu aligned and let longer device names grow to the left.
-        let maxBadgeWidth: CGFloat = capsule ? 124 : 110
-        let title = followsSystem ? "" : (missing ? L10n.text("Unavailable") : shortOutputTitle(output, width: maxBadgeWidth - 16))
-        let font = NSFont.systemFont(ofSize: capsule ? 11 : 12, weight: .medium)
-        let labelWidth = followsSystem ? 0 : ceil((title as NSString).size(withAttributes: [.font: font]).width)
-        let badgeWidth = min(maxBadgeWidth, max(64, labelWidth + 18))
-        let width: CGFloat = followsSystem ? 24 : badgeWidth + 26
+        let title = missing ? L10n.text("Unavailable") : shortOutputTitle(output)
         let accessibilityOutput = missing ? L10n.text("%@ · unavailable", output) : output
         let notice = model.routeNotice(for: app)
         let safetyMessage = notice?.safetyMessage
@@ -733,30 +755,22 @@ private struct RowMenuAnchor: NSViewRepresentable {
             let bottom = anchor.isFlipped ? anchor.bounds.maxY : anchor.bounds.minY
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bottom), in: anchor)
         } label: {
-            // The badge and ellipsis open the same menu with one keyboard stop.
-            Image(systemName: "ellipsis")
-                .frame(width: 24, height: 24)
-                .opacity(revealActions ? (menuHovered ? 1 : 0.72) : 0)
-                .frame(width: width, alignment: .trailing)
-                .contentShape(Rectangle())
+            Group {
+                if followsSystem {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 24, height: 24)
+                        .opacity(revealActions ? (menuHovered ? 1 : 0.72) : 0)
+                } else {
+                    outputBadge(title, missing: missing, warning: warning)
+                }
+            }
+            .frame(height: 24)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .allowsWindowActivationEvents(true)
         .focused(focusedControl, equals: .row(app.id, .output))
-        .frame(width: width, height: 24)
         .background { RowMenuAnchor(reference: menuAnchor).allowsHitTesting(false) }
-        .overlay(alignment: .leading) {
-            if !followsSystem {
-                Text(title)
-                    .font(.system(size: capsule ? 11 : 12, weight: .medium)).lineLimit(1)
-                    .foregroundStyle(missing ? Color.orange : scheme == .dark ? .white : .accentColor)
-                    .frame(width: badgeWidth, height: capsule ? 20 : 24)
-                    .background(Capsule().fill((missing ? Color.orange : scheme == .dark ? Color.white : Color.accentColor).opacity(0.12)))
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(capsule ? 0.05 : 0.12), lineWidth: 0.6))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
         .disabled(!app.controllable)
         // The row already supplies hover feedback. Keep the device pill as the only surface here.
         .onHover { menuHovered = $0 }
@@ -776,19 +790,36 @@ private struct RowMenuAnchor: NSViewRepresentable {
         return model.devices.first(where: { $0.id == model.defaultID })?.name ?? L10n.text("Follow System")
     }
 
-    private func shortOutputTitle(_ name: String, width: CGFloat) -> String {
-        // The macOS menu renderer can size its title independently of the label frame.
+    private func outputBadge(_ title: String, missing: Bool, warning: Bool) -> some View {
+        let tint: Color = missing ? .orange : (scheme == .dark ? .white : .accentColor)
+        let reveal = revealActions && app.controllable
+        // Reserve the same hit target at rest. Only the pill background extends
+        // around the menu glyph, keeping the text and neighbouring controls still.
+        let indicator: CGFloat = 15
+        return Text(title)
+            .font(.system(size: capsule ? 11 : 12, weight: .medium))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(minWidth: 42, maxWidth: capsule ? 108 : (warning ? 82 : 144))
+            .padding(.horizontal, 8)
+            .padding(.trailing, indicator)
+            .frame(height: capsule ? 20 : 22)
+            .overlay(alignment: .trailing) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .padding(.trailing, 7)
+                    .opacity(reveal ? 1 : 0)
+            }
+            .foregroundStyle(tint)
+            .background {
+                Capsule().fill(tint.opacity(menuHovered ? 0.20 : 0.12))
+                    .padding(.trailing, reveal ? 0 : indicator)
+            }
+    }
+
+    private func shortOutputTitle(_ name: String) -> String {
         let suffix = [" 扬声器", "扬声器", " Speakers"].first { name.hasSuffix($0) && name.count > $0.count }
-        let name = suffix.map { String(name.dropLast($0.count)) } ?? name
-        let font = [NSAttributedString.Key.font: NSFont.systemFont(ofSize: capsule ? 11 : 12, weight: .medium)]
-        guard (name as NSString).size(withAttributes: font).width > width else { return name }
-        var prefix = ""
-        for character in name {
-            let candidate = prefix + String(character)
-            if ((candidate + "…") as NSString).size(withAttributes: font).width > width { break }
-            prefix = candidate
-        }
-        return prefix.trimmingCharacters(in: .whitespaces) + "…"
+        return suffix.map { String(name.dropLast($0.count)) } ?? name
     }
 }
 

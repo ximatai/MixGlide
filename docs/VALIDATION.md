@@ -2,6 +2,41 @@
 
 The user confirmed that Tone A switched from DELL U2520DR to the Mac mini speakers on [0.2.0 Build 20](阶段复核.md). The user also confirmed that per-device volume memory and device disconnection and reconnection worked as expected. Sleep/wake recovery still needs hardware validation.
 
+## Build 49 · Settings and offline configuration
+
+Run `./Tools/DesignPreview/render.sh --settings` to inspect appearance, general, saved apps and the empty list in English and Simplified Chinese. The fixtures use synthetic apps and inactive login/shortcut backends. `checkManagedApps` uses an isolated defaults suite and an empty process inventory to check overlapping records, duplicate names, missing names, stale output confirmations, selective removal and persistence.
+
+For local window inspection, prefix the normal verified replacement command with `APPMIXER_REVIEW_SETTINGS=1`. The development launch first captures its own panel, then opens and captures its own settings window. Check for new Panel and Settings PNG files in the running directory. Neither screenshot proves a menu click. Exercise the application list and open the scene library without applying changes. Close a blank creation form and check that reopening shows the library.
+
+On Build 49 the live settings window showed the stored output for an offline app. The accessibility tree exposed names for both the shortcut and level toggles. Opening the scene library, entering a blank draft, pressing Escape, closing from the library and reopening returned to the library. The sharing overlay obscured the native close control in the draft. Direct draft closure remains a manual check. No saved scene or actual audio preference was changed.
+
+## Build 45 · Session teardown
+
+The route tests use two simulated monitors per cycle. All 1,000 instances were released over 500 open/close cycles. When both closes failed, neither monitor was replaced or lost. Shutdown retried both successfully after the injected fault cleared. Actual HAL teardown failures remain untested.
+
+The performance command below also opens and closes 100 offscreen hosts alternating layouts. Weak references showed zero live hosts after each batch of 25 on both builds. Process footprint in KiB at cycles 25, 50, 75 and 100 was 27152, 27216, 27328, 27408 on Build 44 and 27216, 27328, 27408, 27264 on Build 45. The meter was disabled throughout this panel test. These short measurements cannot establish long-term memory use or a reduction in memory use.
+
+## Build 42 · Quiet panel benchmark
+
+Run `./Tests/run-live-readonly.sh --performance` separately from the normal five-cycle check. The benchmark uses fresh defaults, processing enabled with no saved routes, four fixed synthetic active applications, live read-only device discovery and an offscreen SwiftUI view. The backend rejects application taps. Each phase has a two-second warmup and a requested 16-second sample. Use elapsed times for comparisons because macOS can coalesce wakes.
+
+The two harnesses ran concurrently on the same Mac. CPU is a percentage of one core, computed from Mach ticks converted with the host timebase. Notifications count model `objectWillChange` events.
+
+| Phase | Build | Seconds | Scans | Notifications | CPU | Interrupt wakeups | Footprint, KiB (start → end) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Closed | 41 | 16.77 | 23 | 23 | 0.205% | 26 | 7728 → 7728 |
+| Closed | 42 | 16.77 | 3 | 0 | 0.029% | 7 | 8016 → 7904 |
+| Open offscreen | 41 | 16.68 | 23 | 23 | 1.156% | 29 | 21920 → 21936 |
+| Open offscreen | 42 | 16.47 | 22 | 0 | 0.244% | 31 | 21568 → 21568 |
+
+These short samples exclude real playback, meters and compositing. They do not establish energy savings or a memory trend. A separate 25-second sample of the running Build 42 process measured 1.54% of one core and about 31.6 MiB physical footprint. The user's saved settings were left intact. The slower cadence does not apply when enabled with saved custom routes.
+
+## Build 41 · Simulated route transitions
+
+Run `./Tests/run-route-dsp.sh`. In the controller tests the default changes during startup and returns before the next scan. An intervening volume edit must leave the route silent. The scan must restore gain using the original tap. A second test follows a mixed bridge path through an unreadable owner, missing output data, confirmed ordinary playback and process exit. It checks application tap and monitor attempts. Separate policy assertions check the process exclusions supplied to software volume.
+
+These tests simulate HAL observations. Hardware checks still need to cover the timing of real device changes, microphone continuity and audible playback.
+
 The environment and inventory below describe the earlier run.
 
 ## 2026-12-03

@@ -113,6 +113,14 @@ enum RouteAndDSPChecks {
                     && observed?.currentAppIDs(at: now.advanced(by: .seconds(3))).isEmpty == true,
                     "A scan expires at its deadline without requiring another controller response.")
 
+        let renewed = ProcessOutputActivity(apps: [grouped], observedAt: now.advanced(by: .seconds(2)))!
+        try require(!renewed.refreshesBadges(after: observed, at: renewed.observedAt)
+                    && renewed.currentAppIDs(at: now.advanced(by: .seconds(4))) == [grouped.id],
+                    "Renewal must extend the badge lifetime without a redraw.")
+        try require(renewed.refreshesBadges(after: observed, at: now.advanced(by: .seconds(3)))
+                    && renewed.refreshesBadges(after: nil, at: renewed.observedAt),
+                    "First activity and renewed activity after expiry must redraw.")
+
         var feed = ProcessOutputActivityFeed(startedAt: now)
         feed.accept(observed, sequence: 1)
         try require(feed.latest == observed, "A positive scan is visible without an applied routing revision.")
@@ -386,6 +394,23 @@ enum RouteAndDSPChecks {
         ]
         let preview = makeVolumeScenePreview(scene, sources: before)
         try require(preview.changes.map(\.id) == [lower.id, mute.id], "Only confirmed non-increasing changes appear, by Bundle ID.")
+        let preferences = before.mapValues { $0.preference }
+        let replacements = preview.replacements(in: preferences)
+        try require(replacements?.count == 2 && replacements?[lower.id]?.volume == 25 &&
+                    replacements?[mute.id]?.muted == true && replacements?[lower.id]?.outputUID == headset.uid,
+                    "Scene changes preserve the selected output and skip unconfirmed rows.")
+        var stale = preferences
+        stale[mute.id]?.volume = 69
+        try require(preview.replacements(in: stale) == nil, "A stale row rejects the whole batch.")
+        stale = preferences
+        stale[lower.id]?.outputUID = nil
+        try require(preview.replacements(in: stale) == nil, "Changing output invalidates a scene batch.")
+        let row = before[lower.id]!
+        for verified in [false, true] {
+            let observed = VolumeSceneSource.observed(row.app, preference: row.preference, canVerify: verified,
+                                                      devices: [speaker, headset], defaultID: speaker.id)
+            try require(observed.route == (verified ? row.route : nil), "Only verified routes provide scene evidence.")
+        }
         let skips = Dictionary(uniqueKeysWithValues: preview.skips.map { ($0.id, $0.reason) })
         try require(skips == [offline.id: .offline, unknown.id: .unconfirmed, raised.id: .wouldIncrease,
                               unmuted.id: .wouldIncrease, paused.id: .unconfirmed, needsTakeover.id: .unconfirmed],

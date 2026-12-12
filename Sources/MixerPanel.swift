@@ -129,15 +129,19 @@ struct MixerVolumeDraft {
 
     private func expireActivity(at deadline: ContinuousClock.Instant) async {
         let clock = ContinuousClock()
-        if clock.now < deadline {
-            do {
-                try await clock.sleep(until: deadline, tolerance: .zero)
-            } catch {
+        // A stable stream renews its deadline without invalidating the view.
+        // Re-read it on wake before clearing a badge.
+        var next = deadline
+        while !Task.isCancelled {
+            do { try await clock.sleep(until: next, tolerance: .zero) }
+            catch { return }
+            guard !Task.isCancelled, let latest = activityDeadline else { return }
+            if latest <= clock.now {
+                expiredActivityDeadline = latest
                 return
             }
+            next = latest
         }
-        guard !Task.isCancelled, activityDeadline == deadline else { return }
-        expiredActivityDeadline = deadline
     }
 
     private func panelDidActivate() {
@@ -393,6 +397,16 @@ struct MixerVolumeDraft {
         }
     }
 
+    private var showRetryAll: Bool {
+        if model.globalError != nil || model.permissionNotice == .systemUnverified { return true }
+        return model.apps.contains { app in
+            switch model.rowIssue(for: app) {
+            case .routingFailed, .safetyWarning, .outputUnavailable: return true
+            case .status, nil: return false
+            }
+        }
+    }
+
     @ViewBuilder private var headerActions: some View {
         Button(model.isSceneUndoPending ? L10n.text("Undo Volume Scene") : L10n.text("Undo Volume or Mute Change")) {
             volumeDraft = nil
@@ -420,8 +434,10 @@ struct MixerVolumeDraft {
             }
         }
         .disabled(model.sceneChangePending)
-        Button(L10n.text("Retry All")) { model.retryAll() }
-            .disabled(model.sceneChangePending)
+        if showRetryAll {
+            Button(L10n.text("Retry All")) { model.retryAll() }
+                .disabled(model.sceneChangePending)
+        }
         Divider()
         Button(L10n.text("Settings…")) {
             cancelVolumeInput()

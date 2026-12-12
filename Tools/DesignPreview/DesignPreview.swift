@@ -73,7 +73,7 @@ struct Preference {
     init(previewOutputName: String? = nil, reference: Bool = false, longDevice: Bool = false) {
         #if PRODUCTION_PANEL
         let chinese = Bundle.main.preferredLocalizations.first == "zh-Hans"
-        let music = longDevice ? "无线麦" : (chinese ? "音乐" : "Music")
+        let music = longDevice ? (chinese ? "音乐制作工作台" : "Studio Player") : (chinese ? "音乐" : "Music")
         let archive = chinese ? "媒体归档工作台与很长的应用名" : "Archive Workspace with a Very Long Name"
         let speakers = chinese ? "Mac mini 扬声器" : "Mac mini Speakers"
         #else
@@ -99,7 +99,7 @@ struct Preference {
         #endif
         devices = [OutputDevice(id: 1, uid: previewOutputName == nil ? "speaker" : "preview-display",
                                 name: previewOutputName ?? speakers)]
-                  + (previewOutputName == "DELL U2520DR" ? [OutputDevice(id: 2, uid: "speaker", name: longDevice ? "MiRemoteV 2ch" : speakers)] : [])
+                  + (previewOutputName == "DELL U2520DR" ? [OutputDevice(id: 2, uid: "speaker", name: longDevice ? "Studio Monitor USB 2" : speakers)] : [])
     }
 
     #if PRODUCTION_PANEL
@@ -190,7 +190,21 @@ struct Preference {
     #if PRODUCTION_PANEL
     let canUndoAudioChange = false
     let isSceneUndoPending = false
-    let ignoredApps = ["com.example.Player": "Music Player", "org.example.Stream": "Stream"]
+    var ignoredApps = ["com.example.Player": "Music Player", "org.example.Stream": "Stream"]
+    var managedApps: [ManagedApp] {
+        guard !ignoredApps.isEmpty else { return [] }
+        return ManagedApp.sorted([
+            ManagedApp(id: "com.apple.Safari", name: "Safari", ignored: false, pinned: true,
+                       remembersVolume: true, outputUID: "usb", outputName: "Studio Monitor USB 2"),
+            ManagedApp(id: "com.apple.Music", name: "Music", ignored: false, pinned: false,
+                       remembersVolume: true, outputUID: nil, outputName: nil),
+            ManagedApp(id: "org.example.Stream", name: "Stream", ignored: true, pinned: false,
+                       remembersVolume: false, outputUID: nil, outputName: nil)
+        ])
+    }
+    func unpinSavedApp(_ id: String) {}
+    func forgetSavedVolumes(_ id: String) {}
+    func followSystemForSavedApp(_ id: String, replacing uid: String) {}
     func restoreIgnoredApp(_ id: String) {}
     func ignore(_ app: AudioApp) {}
     let sceneChangePending = false
@@ -354,10 +368,14 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
     // Each target gets a fresh host and exactly one click, without a mouseMoved
     // event or a warm-up click. Cancel native tracking before any item can run.
     private static func verifyFirstMenuClick(_ target: String) throws {
-        let model = MixerModel()
+        let stacked = target == "classic-long-badge"
+        let badge = target.hasSuffix("badge")
+        let model = MixerModel(previewOutputName: badge ? "DELL U2520DR" : nil, reference: badge, longDevice: stacked)
+        if stacked { model.toggleLiveMeters() }
         model.enabled = true
         model.showRouteIssues = false
-        if target == "classic" { model.appearance.layout = .classic }
+        model.showOutputComparison = badge
+        if target.hasPrefix("classic") { model.appearance.layout = .classic }
         let reading = SystemOutputReading(device: SystemOutputDevice(objectID: 1, uid: "speaker"),
                                           name: "Speakers", volume: 0.42, muted: false)
         let output = SystemOutputModel(backend: PreviewSystemOutputBackend(reading: reading, options: [
@@ -380,6 +398,11 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         let point: CGPoint
         switch target {
         case "row", "classic": point = CGPoint(x: target == "classic" ? 253 : size.width - 94, y: model.appearance.layout.verticalInset + 1.5 * model.appearance.layout.rowHeight)
+        case "classic-long-badge":
+            point = CGPoint(x: 120, y: model.appearance.layout.verticalInset + 2.5 * model.appearance.layout.rowHeight - 10)
+        case "badge", "classic-badge":
+            point = CGPoint(x: target == "badge" ? 315 : 210,
+                            y: model.appearance.layout.verticalInset + 2.5 * model.appearance.layout.rowHeight)
         case "output": point = CGPoint(x: 86, y: size.height - 26)
         default: point = CGPoint(x: size.width - 30, y: size.height - 26)
         }
@@ -583,7 +606,10 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                   !header.contains(L10n.text("Arrange Favorite Apps")),
                   pinned.first == L10n.text("Unpin App"), routed.first == L10n.text("Pin App"),
                   !pinned.contains(L10n.text("Restore App Defaults…")),
-                  routed.last == L10n.text("Restore App Defaults…"),
+                  routed.dropLast().last == L10n.text("Restore App Defaults…"),
+                  pinned.last == L10n.text("Ignore This App…"),
+                  routed.last == L10n.text("Ignore This App…"),
+                  routed.dropFirst().first == L10n.text("Follow System"),
                   routed.contains(L10n.text("Remember Volume by Device")),
                   routed.contains(L10n.text("Reset Volume")) else {
                 print("FAIL: menu hierarchy"); exit(1)
@@ -593,10 +619,14 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             let withOrder = titles(nil)
             let withMemory = titles(model.apps[0])
             guard withOrder == header, !header.contains(L10n.text("Add Favorite App…")),
-                  withMemory.last == L10n.text("Restore App Defaults…") else {
+                  withMemory.dropLast().last == L10n.text("Restore App Defaults…") else {
                 print("FAIL: stable header and memory actions"); exit(1)
             }
-            print("PASS: native header, pinned, routed and memory menus")
+            model.showRouteIssues = true
+            guard !header.contains(L10n.text("Retry All")), titles(nil).contains(L10n.text("Retry All")) else {
+                print("FAIL: contextual retry action"); exit(1)
+            }
+            print("PASS: native header, contextual retry, pinned, routed and memory menus")
             return
         }
         if args[1] == "verify-hover-pairs" {
@@ -643,15 +673,24 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             return
         }
         if args[1].hasPrefix("settings-") {
-            let dark = args[1] == "settings-dark"
+            let dark = args[1].hasSuffix("-dark")
             let options = StartupOptions(canManageLogin: { dark },
                 readLogin: { dark ? .approvalRequired : .off },
                 changeLogin: { _ in fatalError("Preview must not change login items") },
                 registerShortcut: { .conflict }, unregisterShortcut: {}, saveShortcut: { _ in })
             options.refreshLogin()
             options.restoreShortcut(enabled: dark)
-            let settings = MixerSettingsView(model: MixerModel(), options: options, copyDiagnostics: { false })
-            try render((args[1] == "settings-ignored" ? settings.previewIgnoredApps() : settings)
+            let model = MixerModel()
+            if dark {
+                model.appearance.layout = .classic
+                model.appearance.showPercent = false
+                model.toggleLiveMeters()
+            }
+            if args[1].contains("empty") { model.ignoredApps = [:] }
+            let page: MixerSettingsView.Page = args[1].contains("general") ? .general :
+                (args[1].contains("ignored") ? .apps : .appearance)
+            let settings = MixerSettingsView(model: model, options: options, showVolumeScenes: {}, copyDiagnostics: { false })
+            try render(settings.previewPage(page)
                 .preferredColorScheme(dark ? .dark : .light), to: args[2], appearance: dark ? .darkAqua : .aqua)
             return
         }

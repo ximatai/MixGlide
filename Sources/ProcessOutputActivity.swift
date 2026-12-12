@@ -35,6 +35,13 @@ struct ProcessOutputActivity: Equatable, Sendable {
         self.observedAt = observedAt
     }
 
+    // A fresh sample for the same active apps only extends the expiry.
+    // After a gap the same IDs must be allowed to light up again.
+    func refreshesBadges(after previous: Self?, at now: ContinuousClock.Instant) -> Bool {
+        guard let previous, previous.appIDs == appIDs else { return true }
+        return previous.expiresAt <= now && expiresAt > now
+    }
+
     func currentAppIDs(at now: ContinuousClock.Instant) -> Set<String> {
         now < expiresAt ? appIDs : []
     }
@@ -43,7 +50,7 @@ struct ProcessOutputActivity: Equatable, Sendable {
 // Handles delivery order independently of routing preferences.
 struct ProcessOutputActivityFeed {
     private var sequence: UInt64 = 0
-    private var sleeping = false
+    private(set) var sleeping = false
     private var notBefore: ContinuousClock.Instant
     private(set) var latest: ProcessOutputActivity?
 

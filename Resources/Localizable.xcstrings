@@ -1,6 +1,159 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Use system output for %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use system output for %@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让「%@」跟随系统输出？"
+          }
+        }
+      }
+    },
+    "Until quit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Until quit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅本次运行"
+          }
+        }
+      }
+    },
+    "Playback may switch to speakers. Volume and mute settings will stay the same.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playback may switch to speakers. Volume and mute settings will stay the same."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "声音可能切换到扬声器。音量和静音设置保持不变。"
+          }
+        }
+      }
+    },
+    "Music": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Music"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音乐"
+          }
+        }
+      }
+    },
+    "Messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Messages"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "信息"
+          }
+        }
+      }
+    },
+    "Ignored": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignored"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已忽略"
+          }
+        }
+      }
+    },
+    "Device Memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Memory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备音量记忆"
+          }
+        }
+      }
+    },
+    "Apps appear here when you pin, ignore, remember volume or choose an output for them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apps appear here when you pin, ignore, remember volume or choose an output for them."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在混音面板中置顶、忽略应用，开启设备音量记忆或指定输出后，可在这里管理。"
+          }
+        }
+      }
+    },
+    "App Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用配置"
+          }
+        }
+      }
+    },
     "Forget saved volumes for %@?": {
       "extractionState": "manual",
       "localizations": {
@@ -3782,23 +3935,6 @@
         }
       }
     },
-    "Diagnostics": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Diagnostics"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "诊断"
-          }
-        }
-      }
-    },
     "Copies version, processing status and route counts. No app names, device names or audio are included.": {
       "extractionState": "manual",
       "localizations": {
@@ -4224,53 +4360,19 @@
         }
       }
     },
-    "Original playback may resume at full volume. Your settings are kept. Restore this app in Settings → Ignored Apps.": {
+    "Original playback may resume at full volume. Your settings are kept. Restore this app in Settings → Apps.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Original playback may resume at full volume. Your settings are kept. Restore this app in Settings → Ignored Apps."
+            "value": "Original playback may resume at full volume. Your settings are kept. Restore this app in Settings → Apps."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "应用可能恢复原声并以全音量播放。当前设置会保留，可在「设置 → 已忽略的应用」中恢复。"
-          }
-        }
-      }
-    },
-    "Ignored Apps": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ignored Apps"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已忽略的应用"
-          }
-        }
-      }
-    },
-    "No ignored apps. Choose Ignore This App from an app’s … menu.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No ignored apps. Choose Ignore This App from an app’s … menu."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无已忽略的应用。可在应用行的「…」菜单中选择「忽略此应用」。"
+            "value": "应用可能恢复原声并以全音量播放。当前设置会保留，可在「设置 → 应用」中恢复。"
           }
         }
       }
@@ -4322,6 +4424,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "恢复后会重新应用已保存的音量和输出设备。"
+          }
+        }
+      }
+    },
+    "Apps": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用"
           }
         }
       }

@@ -190,10 +190,15 @@ enum HAL {
             }
             let (bid,name,url)=resolved
             let active = (try? value(object, kAudioProcessPropertyIsRunningOutput, UInt32(0))) == 1
-            let processDevices = (try? ids(object, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput)) ?? []
+            let processDevices = try? ids(object, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput)
             var row = groups[bid] ?? AudioApp(id: bid, name: name, url: url, processes: [], active: false, sourceDevices: [])
             row.processes.append(object); row.active = row.active || active
-            row.sourceDevices.formUnion(processDevices)
+            if let processDevices {
+                row.sourceDevices.formUnion(processDevices)
+                if active && processDevices.isEmpty { row.sourceDevicesKnown = false }
+            } else {
+                row.sourceDevicesKnown = false
+            }
             groups[bid] = row
         }
         return Array(groups.values)
@@ -201,7 +206,9 @@ enum HAL {
 }
 struct AudioApp: Identifiable, Equatable, Sendable {
     let id: String; var name: String; var url: URL?; var processes: [AudioObjectID]; var active: Bool; var sourceDevices: Set<AudioObjectID>
-    var controllable: Bool { !AudioManagementPolicy.isProtectedApp(id) && !id.contains(".unresolved.") }
+    var sourceDevicesKnown = true
+    var hasResolvedOwner: Bool { !id.contains(".unresolved.") }
+    var controllable: Bool { hasResolvedOwner && !AudioManagementPolicy.isProtectedApp(id) }
 }
 struct Preference: Codable, Equatable, Sendable {
     var volume: Double = 100; var muted = false; var outputUID: String?; var name: String; var appPath: String?

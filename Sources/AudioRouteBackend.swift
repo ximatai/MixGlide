@@ -54,4 +54,12 @@ protocol ApplicationAudioSession: AnyObject {
     func takeInputPeak() -> Float?
 }
 
-extension TapSession: ApplicationAudioSession {}
+/// Read-only level monitors never control gain, output or source mute.
+protocol MeterSession: AnyObject {
+    var processes: [AudioObjectID] { get }
+    func startMonitoring() throws
+    func takeInputPeak() -> Float?
+    func close() -> Bool
+}
+
+extension TapSession: ApplicationAudioSession, MeterSession {}

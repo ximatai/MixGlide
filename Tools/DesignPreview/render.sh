@@ -46,6 +46,8 @@ fi
 if [[ "${1:-}" == --meters || "${1:-}" == --volume || "${1:-}" == --first-click || "${1:-}" == --production || "${1:-}" == --scenes || "${1:-}" == --activity || "${1:-}" == --review-capture || "${1:-}" == --system-output-capture || "${1:-}" == --issue-review || "${1:-}" == --settings || "${1:-}" == --experience ]]; then
   version="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$host/Info.plist"
+  buildNumber="$(plutil -extract CFBundleVersion raw -o - Info.plist)"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $buildNumber" "$host/Info.plist"
   ref="${3:-}"
   python3 - "$scratch" "$ref" <<'EXTRACT'
 from pathlib import Path
@@ -200,7 +202,7 @@ EXTRACT
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
-    Sources/Localization.swift Sources/OutputProfile.swift Sources/StartupOptions.swift Sources/MixerSettingsView.swift -framework Carbon -framework ServiceManagement Sources/VolumePercent.swift Sources/ProcessOutputActivity.swift Sources/MixerAppearance.swift Sources/CapsuleWheel.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
+    Sources/Localization.swift Sources/OutputProfile.swift Sources/StartupOptions.swift Sources/ManagedApp.swift Sources/MixerSettingsView.swift -framework Carbon -framework ServiceManagement Sources/VolumePercent.swift Sources/ProcessOutputActivity.swift Sources/MixerAppearance.swift Sources/CapsuleWheel.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
   if [[ "$1" == --meters ]]; then
     for layout in classic capsule; do
       for style in dark light; do
@@ -222,7 +224,7 @@ EXTRACT
   fi
   if [[ "$1" == --first-click ]]; then
     result=0
-    for target in row classic header output; do
+    for target in row classic badge classic-badge classic-long-badge header output; do
       "$preview" verify-first-click "$target" || result=1
     done
     exit "$result"
@@ -238,6 +240,8 @@ EXTRACT
     "$preview" verify-menus - -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" verify-menus - -AppleLanguages '(en)' -AppleLocale en_US
     "$preview" system-fixed-comparison-reference-classic-longdevice-devicehover-dark "$out/classic-device-hover-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" system-fixed-comparison-reference-meters-classic-longdevice-devicehover-light "$out/classic-long-en.png" -AppleLanguages '(en)' -AppleLocale en_US
+    "$preview" system-fixed-comparison-reference-meters-longdevice-devicehover-dark "$out/capsule-long-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" system-fixed-comparison-classic-light "$out/classic-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" system-fixed-comparison-classic-dark "$out/classic-en.png" -AppleLanguages '(en)' -AppleLocale en_US
     "$preview" system-ready-minimal-light "$out/minimal-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
@@ -250,6 +254,10 @@ EXTRACT
     exit 0
   fi
   if [[ "$1" == --settings ]]; then
+    "$preview" settings-general "$out/settings-general-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" settings-general-dark "$out/settings-general-en.png" -AppleLanguages '(en)' -AppleLocale en_US
+    "$preview" settings-ignored-dark "$out/settings-apps-en.png" -AppleLanguages '(en)' -AppleLocale en_US
+    "$preview" settings-ignored-empty-dark "$out/settings-empty-en.png" -AppleLanguages '(en)' -AppleLocale en_US
     "$preview" settings-light "$out/settings-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" settings-dark "$out/settings-en.png" -AppleLanguages '(en)' -AppleLocale en_US
     "$preview" settings-ignored "$out/settings-ignored.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN

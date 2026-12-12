@@ -85,3 +85,40 @@ struct MixerPreferencesStore {
     func savePins(_ pins: [String: PinnedApplication]) { write(pins, key: pinsKey) }
     func saveOrder(_ order: PinnedOrder) { defaults.set(order.ids, forKey: orderKey) }
 }
+
+/// Coalesce edits on the main actor. A route-only edit must neither erase a
+/// pending memory update nor rewrite an unchanged device-volume table.
+@MainActor final class MixerPreferenceWriter {
+    private let store: MixerPreferencesStore
+    private var task: Task<Void, Never>?
+    private var pendingRoutes: [String: Preference]?
+    private var pendingMemory: DeviceVolumeMemory?
+
+    init(store: MixerPreferencesStore) { self.store = store }
+
+    func schedule(routes: [String: Preference], changedMemory: DeviceVolumeMemory? = nil) {
+        pendingRoutes = routes
+        if let changedMemory { pendingMemory = changedMemory }
+        task?.cancel()
+        task = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            self?.flush()
+        }
+    }
+
+    func saveMemoryNow(_ memory: DeviceVolumeMemory) {
+        pendingMemory = nil
+        store.saveDeviceVolumes(memory)
+    }
+
+    func flush() {
+        task?.cancel()
+        task = nil
+        let routes = pendingRoutes
+        let memory = pendingMemory
+        pendingRoutes = nil
+        pendingMemory = nil
+        if let routes { store.saveRoutes(routes) }
+        if let memory { store.saveDeviceVolumes(memory) }
+    }
+}

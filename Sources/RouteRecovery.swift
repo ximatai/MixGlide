@@ -56,14 +56,14 @@ struct RouteRecovery {
     mutating func recordAttempt(_ id: String) { attempted.insert(id) }
 }
 
-/// Hardware listeners remain active at both rates. Only an idle, disabled
-/// mixer can use the slow fallback. Software master has its own watchdog.
+/// Hardware listeners stay active. Even an offline saved route keeps the
+/// fast fallback when enabled, so relaunch and reconnect latency is unchanged.
 enum ScanCadence: TimeInterval {
     case responsive = 0.75
     case idle = 5
 
-    static func select(visible: Bool, processing: Bool, softwareOutput: Bool,
+    static func select(visible: Bool, processing: Bool, hasCustomRoutes: Bool, softwareOutput: Bool,
                        settled: Bool) -> Self {
-        visible || processing || softwareOutput || !settled ? .responsive : .idle
+        visible || (processing && hasCustomRoutes) || softwareOutput || !settled ? .responsive : .idle
     }
 }

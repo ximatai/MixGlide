@@ -22,6 +22,16 @@ struct DeviceVolumeMemory: Equatable {
         entries[appID]?[uid] = volume
     }
 
+    // Changing output can recall a quieter value. Only a manual edit on
+    // the same selection may replace an existing device memory.
+    func recordingTarget(appID: String, before: Preference, after: Preference,
+                         confirmedUID: @autoclosure () -> String?) -> String? {
+        guard enabled(appID), before.volume != after.volume, before.outputUID == after.outputUID,
+              let uid = confirmedUID(), !uid.isEmpty, volume(appID, uid: uid) != after.volume
+        else { return nil }
+        return uid
+    }
+
     func volume(_ appID: String, uid: String) -> Double? { entries[appID]?[uid] }
 
     func selectionVolume(_ appID: String, uid: String, current: Double) -> Double {
