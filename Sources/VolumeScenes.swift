@@ -8,6 +8,27 @@ struct VolumeSceneApp: Codable, Equatable, Identifiable {
     let muted: Bool
 }
 
+struct SceneAppList {
+    let primary: [VolumeSceneApp]
+    let others: [VolumeSceneApp]
+    var all: [VolumeSceneApp] { primary + others }
+
+    init(candidates: [VolumeSceneApp], primaryIDs: Set<String>) {
+        primary = candidates.filter { primaryIDs.contains($0.id) }
+        others = candidates.filter { !primaryIDs.contains($0.id) }.sorted {
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
+
+    func rows(expanded: Bool, selected: Set<String>, query: String) -> [VolumeSceneApp] {
+        guard expanded else { return primary + others.filter { selected.contains($0.id) } }
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return all }
+        return all.filter { $0.name.localizedStandardContains(term) || $0.id.localizedStandardContains(term) }
+    }
+}
+
 struct VolumeScene: Codable, Equatable, Identifiable {
     static let maxCount = 3
 

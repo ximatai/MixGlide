@@ -2,7 +2,7 @@ import CoreAudio
 
 /// A process tap covers every stream in its process. Protect the whole app
 /// when even one stream feeds a known microphone, including mixed paths.
-struct AudioManagementPolicy: Sendable {
+struct AudioManagementPolicy: Equatable, Sendable {
     // Compatibility data only. SayAll reports USB and may start before its
     // device is visible. Neither transport nor duplex capability proves intent.
     private static let bridgeApps: Set<String> = ["com.hd838a.RemoteMic"]

@@ -298,6 +298,15 @@ enum RouteAndDSPChecks {
         let a = VolumeSceneApp(id: "local.tests.scene.a", name: "Same", volume: 20, muted: false)
         let b = VolumeSceneApp(id: "local.tests.scene.b", name: "Same", volume: 42, muted: true)
         let invalid = VolumeSceneApp(id: "local.tests.scene.invalid", name: "Invalid", volume: 101, muted: false)
+        let list = SceneAppList(candidates: [b, a], primaryIDs: [a.id, "offline"])
+        try require(list.rows(expanded: false, selected: [], query: "") == [a],
+                    "Only eligible primary apps appear initially.")
+        try require(list.rows(expanded: true, selected: [], query: " SaME ") == [a, b]
+                    && list.rows(expanded: true, selected: [], query: "SCENE.B") == [b],
+                    "Search matches names and distinguishes identical names by ID.")
+        try require(list.rows(expanded: true, selected: [b.id], query: "missing").isEmpty
+                    && list.rows(expanded: false, selected: [b.id, "offline"], query: "missing") == [a, b],
+                    "Folding restores checked available rows even after an empty search.")
         let candidates = [a, b, invalid]
         guard let first = VolumeScene.create(name: "  Work  day  ", appIDs: [b.id], candidates: candidates, existing: []) else {
             throw CheckFailure(description: "Could not create a scene with one selected application.")

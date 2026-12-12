@@ -647,6 +647,17 @@ func checkRouteActivation() async {
         preconditionFailure("Timed out waiting for mixer snapshot")
     }
     await waitFor { model.outputInventoryKnown && model.apps.count == 1 }
+    hardware.includeIdle.withLock { $0 = true }
+    model.setScenesVisible(true)
+    await waitFor { model.sceneAppList.others.map(\.id) == ["2"] }
+    precondition(model.sceneAppList.primary.map(\.id) == ["1"])
+    model.setScenesVisible(false)
+    hardware.includeIdle.withLock { $0 = false }
+    model.setScenesVisible(true)
+    await waitFor { model.sceneAppList.others.isEmpty }
+    precondition(!model.saveVolumeScene(name: "Unavailable", appIDs: ["2"]))
+    model.setScenesVisible(false)
+    print("PASS: scene list separates idle apps and rejects a departed selection")
     var peakUpdates = 0
     let subscription = model.meterPeaks.dropFirst().sink { _ in peakUpdates += 1 }
     for _ in 0..<100 {

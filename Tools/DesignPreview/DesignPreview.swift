@@ -210,6 +210,10 @@ struct Preference {
     let sceneChangePending = false
     let canRetryCurrentRowIssue = false
 
+    var sceneAppList: SceneAppList {
+        SceneAppList(candidates: sceneCandidates, primaryIDs: ["music", "safari"])
+    }
+
     var sceneCandidates: [VolumeSceneApp] {
         apps.map { app in
             let p = preference(app)
@@ -759,7 +763,8 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         }
         #if PRODUCTION_PANEL
         if args[1].hasPrefix("review-scene-create") {
-            let content = VolumeScenesView(previewModel: model, name: model.fixtureSceneName, appIDs: ["safari", "music"])
+            let content = VolumeScenesView(previewModel: model, name: model.fixtureSceneName,
+                                           appIDs: ["safari", "music"], expanded: args[1].contains("-expanded"))
                 .background(Color(nsColor: .windowBackgroundColor))
                 .preferredColorScheme(dark ? .dark : .light)
             try render(content, to: args[2], appearance: dark ? .darkAqua : .aqua)

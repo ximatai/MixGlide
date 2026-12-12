@@ -178,7 +178,7 @@ assert marker, "Cannot locate the production scene presentation boundary"
 views = production("Sources/VolumeSceneViews.swift")
 views += """
 extension VolumeScenesView {
-    init(previewModel: MixerModel, name: String, appIDs: Set<String>) {
+    init(previewModel: MixerModel, name: String, appIDs: Set<String>, expanded: Bool) {
         _model = ObservedObject(wrappedValue: previewModel)
         _page = State(initialValue: .create)
         _name = State(initialValue: name)
@@ -191,6 +191,8 @@ extension VolumeScenesView {
     }
 }
 """
+if "var showAll =" in views:
+    views = views.replace("_name = State(initialValue: name)", "_name = State(initialValue: name)\n        _showAll = State(initialValue: expanded)")
 (scratch / "ProductionSceneView.swift").write_text(views)
 EXTRACT
   catalog=Resources/Localizable.xcstrings
@@ -309,6 +311,8 @@ EXTRACT
     exit 0
   fi
   if [[ "$1" == --scenes ]]; then
+    "$preview" review-scene-create-light "$out/scene-create-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" review-scene-create-expanded-dark "$out/scene-expanded-en.png" -AppleLanguages '(en)' -AppleLocale en_US
     "$preview" scene-light "$scratch/light.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" scene-dark "$scratch/dark.png" -AppleLanguages '(en)' -AppleLocale en_US
     board="$out/AppMixer-$version-音量场景离屏预览.png"

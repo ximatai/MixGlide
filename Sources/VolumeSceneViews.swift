@@ -10,6 +10,8 @@ let volumeScenesWindowID = "volume-scenes"
     @State private var page: Page = .library
     @State private var selectedSceneID: UUID?
     @State private var name = ""
+    @State private var showAll = false
+    @State private var query = ""
     @State private var selectedAppIDs: Set<String> = []
     @State private var notice: String?
     @State private var refreshRequired = false
@@ -87,7 +89,11 @@ let volumeScenesWindowID = "volume-scenes"
     }
 
     private var createScene: some View {
-        let candidates = model.sceneCandidates
+        let list = model.sceneAppList
+        let candidates = list.all
+        let rows = list.rows(expanded: showAll, selected: selectedAppIDs, query: query)
+        // Keep the window steady while typing, even for an empty result.
+        let capacity = showAll ? candidates.count : rows.count
         let duplicateNames = duplicateNames(in: candidates.map(\.name))
         let candidateIDs = Set(candidates.map(\.id))
         let nameValid = VolumeScene.hasValidName(name)
@@ -98,7 +104,17 @@ let volumeScenesWindowID = "volume-scenes"
             && model.volumeScenes.count < VolumeScene.maxCount
 
         return VStack(alignment: .leading, spacing: 12) {
-            heading(L10n.text("New Volume Scene"))
+            HStack {
+                heading(L10n.text("New Volume Scene"))
+                Spacer()
+                if showAll || !list.others.isEmpty {
+                    Button(showAll ? L10n.text("Collapse") : L10n.text("Show All")) {
+                        showAll.toggle()
+                        query = ""
+                    }
+                    .buttonStyle(.link)
+                }
+            }
             TextField(L10n.text("Scene Name"), text: $name)
                 .focused($nameFocused)
                 .accessibilityLabel(L10n.text("Scene Name"))
@@ -107,18 +123,25 @@ let volumeScenesWindowID = "volume-scenes"
             } else if !name.isEmpty && !nameValid {
                 Text(L10n.text("Enter a valid scene name.")).foregroundStyle(.secondary)
             }
+            if showAll {
+                TextField(L10n.text("Search by app name or identifier"), text: $query)
+                    .textFieldStyle(.roundedBorder)
+            }
             if candidates.isEmpty {
                 Text(L10n.text("No known or pinned apps to save."))
                     .foregroundStyle(.secondary)
+            } else if !showAll && rows.isEmpty {
+                Text(L10n.text("Choose Show All to browse other audio processes."))
+                    .foregroundStyle(.secondary)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(candidates) { app in
+                    LazyVStack(alignment: .leading, spacing: 5) {
+                        ForEach(rows) { app in
                             let title = appTitle(app.name, id: app.id, duplicateNames: duplicateNames)
                             let setting = currentSetting(app)
                             Toggle(isOn: selected(app.id)) {
                                 HStack {
-                                    Text(title)
+                                    Text(title).lineLimit(1).truncationMode(.middle).help(title)
                                     Spacer()
                                     Text(setting)
                                         .foregroundStyle(.secondary)
@@ -126,18 +149,25 @@ let volumeScenesWindowID = "volume-scenes"
                                 }
                             }
                             .toggleStyle(.checkbox)
+                            .frame(height: 22)
                             .accessibilityLabel(L10n.text("%1$@: %2$@", title, setting))
                         }
                     }
                     .padding(.horizontal, 2)
                     .padding(.vertical, 4)
                 }
-                .frame(height: min(240, CGFloat(candidates.count) * 28 + 8))
+                .frame(height: min(220, CGFloat(capacity) * 27 + 3))
+                .overlay {
+                    if rows.isEmpty { Text(L10n.text("No matching apps.")).foregroundStyle(.secondary) }
+                }
             }
             if let notice { Text(notice).foregroundStyle(.secondary) }
             HStack {
                 Button(L10n.text("Back"), action: showLibrary).keyboardShortcut(.cancelAction)
                 Spacer()
+                if !selectedAppIDs.isEmpty {
+                    Text(L10n.text("%lld selected", Int64(selectedAppIDs.count))).foregroundStyle(.secondary)
+                }
                 Button(L10n.text("Save Scene")) {
                     if model.saveVolumeScene(name: name, appIDs: selectedAppIDs) {
                         selectedSceneID = model.volumeScenes.last?.id
@@ -307,6 +337,8 @@ let volumeScenesWindowID = "volume-scenes"
     private func beginCreation() {
         name = ""
         selectedAppIDs = []
+        showAll = false
+        query = ""
         notice = nil
         page = .create
     }

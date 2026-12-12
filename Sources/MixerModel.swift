@@ -282,6 +282,11 @@ import Combine
                                sourceOnline: sourceOnline)
     }
 
+    var sceneAppList: SceneAppList {
+        let primary = Set(apps.map(\.id)).union(preferences.keys).union(memory.entries.keys)
+        return SceneAppList(candidates: sceneCandidates, primaryIDs: primary)
+    }
+
     var sceneCandidates: [VolumeSceneApp] {
         var seen: Set<String> = []
         return (apps + discoveredApps).compactMap { app in
@@ -764,6 +769,10 @@ import Combine
         if hasUnverifiedAudioStart != snapshot.hasUnverifiedAudioStart { hasUnverifiedAudioStart = snapshot.hasUnverifiedAudioStart }
         controllerRouteUncertain = snapshot.routeStateUncertain
         if routes != snapshot.routes { routes = snapshot.routes }
+        // Idle candidates can change without a published mixer row changing.
+        if scenesVisible && (discoveredApps != snapshot.apps || policy != snapshot.policy) {
+            objectWillChange.send()
+        }
         policy = snapshot.policy
         discoveryKnown = snapshot.discoveryKnown
         discoveredApps = snapshot.apps
