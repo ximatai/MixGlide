@@ -1,3 +1,9 @@
+# MixGlide 正式发版
+
+- 默认走 [GitHub Actions 云端发布](docs/CLOUD-RELEASE.md#release)。先核对上游仓库、Actions 权限、目标版本及已有发布进度。发起云端任务无需本机 Xcode、私钥或替换应用。
+- 按[变更范围验收](docs/RELEASE.md#before-tagging)，说明验证结果和未测风险。仅准备版本时不发布。需要安装验收用 `draft`，明确授权直接上线才用 `publish`。
+- 提供运行链接、提交 SHA、标签和模式，提醒维护者审批 `production` 和后续的 `github-pages`。不要绕过审批或索取私钥。核对公开下载和线上更新源后汇报结果。
+
 # AppMixer 本机交付
 
 用户已授权在每次应用改动完成后自动替换本机正在运行的 AppMixer。不要只给出新目录，让用户自行切换。

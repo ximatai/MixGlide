@@ -69,6 +69,6 @@ This builds an ad hoc signed local beta with diagnostic commands. For the regula
 ## Development
 
 - [Contributing and tests](CONTRIBUTING.md) · [Architecture](docs/ARCHITECTURE.md) · [Validation](docs/VALIDATION.md)
-- [Release process](docs/RELEASE.md) · [Report a problem](https://github.com/ximatai/MixGlide/issues/new) · [中文验收指南](docs/BETA-0.3.0.md)
+- [Release process](docs/CLOUD-RELEASE.md#release) · [Report a problem](https://github.com/ximatai/MixGlide/issues/new) · [双音源验收](docs/五分钟真机验收.md)
 
 MixGlide is licensed under the [GNU General Public License, version 3 only](LICENSE).
