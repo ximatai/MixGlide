@@ -184,18 +184,12 @@ import ServiceManagement
             Toggle(L10n.text("Show Percentages"), isOn: $model.appearance.showPercent)
             Toggle(L10n.text("Show System Audio Processes"), isOn: $model.appearance.showSystemAudioProcesses)
                 .help(L10n.text("Show background services such as system sounds and Control Center in the panel."))
-            Toggle(isOn: Binding(
+            Toggle(L10n.text("Live Levels"), isOn: Binding(
                 get: { model.liveMetersEnabled },
                 set: { if $0 != model.liveMetersEnabled { model.toggleLiveMeters() } }
-            )) {
-                HStack {
-                    Text(L10n.text("Live Levels"))
-                    Spacer()
-                    Text(L10n.text("Until quit")).font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            .accessibilityLabel(L10n.text("Live Levels"))
-            .accessibilityHint(L10n.text("Until quit"))
+            ))
+            .help(L10n.text("Monitor live levels only while the mixer panel is open."))
+            .accessibilityHint(L10n.text("Monitor live levels only while the mixer panel is open."))
             if model.appearance.layout == .capsule {
                 MeterStylePicker(selection: $model.appearance.meterStyle)
             }

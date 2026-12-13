@@ -19,7 +19,7 @@ import Combine
     @Published private(set) var preferences: [String: Preference] = [:]
     @Published private var routes = RouteObservations()
     @Published private(set) var enabled = false
-    @Published private(set) var liveMetersEnabled = false
+    @Published private(set) var liveMetersEnabled: Bool
     @Published private(set) var showMeterPermissionGuidance = false
     let meterBands = CurrentValueSubject<[String: [Float]], Never>([:])
     let meterPeaks = CurrentValueSubject<[String: Float], Never>([:])
@@ -73,14 +73,18 @@ import Combine
     private var visibility = PanelAppVisibility()
     private var discoveryKnown = false
     @Published private var audioChangeHistory = AudioChangeHistory()
-    init(store: MixerPreferencesStore = MixerPreferencesStore(), backend: (any AudioRouteBackend)? = nil) {
+    init(store: MixerPreferencesStore = MixerPreferencesStore(), backend: (any AudioRouteBackend)? = nil,
+         makeController: (RouteRevision, any AudioRouteBackend) -> AudioController = {
+             AudioController(intent: $0, backend: $1)
+         }) {
         let routeBackend = backend ?? CoreAudioRouteBackend()
         currentDefault = { routeBackend.defaultOutput() }
-        controller = AudioController(intent: intent, backend: routeBackend)
+        controller = makeController(intent, routeBackend)
         let monitorHardware = backend == nil
         self.store = store
         preferenceWriter = MixerPreferenceWriter(store: store)
         appearance = store.appearance
+        liveMetersEnabled = store.liveMetersEnabled
         memory = store.deviceVolumes()
         softwareVolumes = store.softwareVolumes
         showIntroduction = store.showIntroduction
@@ -596,6 +600,7 @@ import Combine
     func toggleLiveMeters() {
         guard !closed else { return }
         liveMetersEnabled.toggle()
+        store.liveMetersEnabled = liveMetersEnabled
         updateMeterSubscription()
     }
 

@@ -324,19 +324,19 @@
         }
       }
     },
-    "Until quit": {
+    "Monitor live levels only while the mixer panel is open.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Until quit"
+            "value": "Monitor live levels only while the mixer panel is open."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅本次运行"
+            "value": "仅在音量面板打开时监测实时电平。"
           }
         }
       }

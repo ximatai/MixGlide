@@ -1041,7 +1041,59 @@ func checkRouteActivation() async {
     print("PASS: offline settings merge, duplicate names, stale output, selective removal and restart")
 }
 
+@MainActor private func waitForMixer(_ condition: () -> Bool) async {
+    for _ in 0..<200 {
+        if condition() { return }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    preconditionFailure("Timed out waiting for mixer snapshot")
+}
+
+@MainActor private func checkLiveMeterPreference() async {
+    let suite = "local.mixglide.meters." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = MixerPreferencesStore(defaults: defaults)
+    let hardware = TestHardware()
+    let probe = MeterProbe()
+    func launch() -> MixerModel {
+        MixerModel(store: MixerPreferencesStore(defaults: defaults), backend: hardware) { intent, backend in
+            AudioController(intent: intent, backend: backend, makeMonitor: { TestMeter($0, probe) })
+        }
+    }
+    store.appearance = MixerAppearance(meterStyle: .waveform)
+    let first = launch()
+    precondition(!first.liveMetersEnabled)
+    first.toggleLiveMeters()
+    precondition(store.liveMetersEnabled && !first.holdsAudioResources)
+    await first.shutdown()
+
+    let restored = launch()
+    await waitForMixer { restored.outputInventoryKnown && restored.apps.count == 1 }
+    precondition(probe.counts.withLock { $0 } == .init())
+    precondition(restored.liveMetersEnabled && !restored.enabled && !restored.holdsAudioResources)
+    restored.setMeterPanelVisible(true)
+    await waitForMixer { restored.holdsAudioResources && restored.meterPeaks.value["1"] == 0.5 }
+    precondition(probe.counts.withLock { $0 } == .init(created: 1))
+    restored.setMeterPanelVisible(false)
+    await waitForMixer { !restored.holdsAudioResources && restored.meterPeaks.value.isEmpty }
+    precondition(probe.counts.withLock { $0 } == .init(created: 1, closed: 1, released: 1))
+    precondition(restored.liveMetersEnabled && store.liveMetersEnabled)
+    restored.toggleLiveMeters()
+    await restored.shutdown()
+
+    let disabled = launch()
+    precondition(!disabled.liveMetersEnabled && !store.liveMetersEnabled)
+    precondition(disabled.appearance == MixerAppearance(meterStyle: .waveform))
+    disabled.setMeterPanelVisible(true)
+    await waitForMixer { disabled.outputInventoryKnown && disabled.apps.count == 1 }
+    await disabled.shutdown()
+    precondition(probe.counts.withLock { $0.created } == 1)
+    print("PASS: restored meters start on panel open, publish peaks, release on close and stay off after opt-out")
+}
+
 @MainActor func checkMixerExperience() async {
+    await checkLiveMeterPreference()
     await checkManagedApps()
     let suite = "local.mixglide.experience." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!
@@ -1050,22 +1102,15 @@ func checkRouteActivation() async {
     let hardware = TestHardware()
     hardware.sameName.withLock { $0 = true }
     let model = MixerModel(store: store, backend: hardware)
-    func waitFor(_ condition: () -> Bool) async {
-        for _ in 0..<200 {
-            if condition() { return }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        preconditionFailure("Timed out waiting for mixer snapshot")
-    }
-    await waitFor { model.outputInventoryKnown && model.apps.count == 1 }
+    await waitForMixer { model.outputInventoryKnown && model.apps.count == 1 }
     hardware.includeIdle.withLock { $0 = true }
     model.setScenesVisible(true)
-    await waitFor { model.sceneAppList.others.map(\.id) == ["2"] }
+    await waitForMixer { model.sceneAppList.others.map(\.id) == ["2"] }
     precondition(model.sceneAppList.primary.map(\.id) == ["1"])
     model.setScenesVisible(false)
     hardware.includeIdle.withLock { $0 = false }
     model.setScenesVisible(true)
-    await waitFor { model.sceneAppList.others.isEmpty }
+    await waitForMixer { model.sceneAppList.others.isEmpty }
     precondition(!model.saveVolumeScene(name: "Unavailable", appIDs: ["2"]))
     model.setScenesVisible(false)
     print("PASS: scene list separates idle apps and rejects a departed selection")
@@ -1093,7 +1138,7 @@ func checkRouteActivation() async {
     model.setVolume(for: app, to: 25)
     model.selectOutput(speaker, for: app)
     precondition(model.preference(app).volume == 25 && model.preference(app).muted)
-    await waitFor { model.recallOption(for: app)?.volume == 75 }
+    await waitForMixer { model.recallOption(for: app)?.volume == 75 }
     model.recall(headphones, volume: 75, for: app)
     precondition(model.preference(app).volume == 25)
     model.recall(speaker, volume: 75, for: app)
@@ -1104,7 +1149,7 @@ func checkRouteActivation() async {
     hardware.defaultID.withLock { $0 = 10 }
     model.setVolume(for: app, to: 46)
     model.setScenesVisible(true)
-    await waitFor { model.defaultID == 10 }
+    await waitForMixer { model.defaultID == 10 }
     precondition(model.preference(app).volume == 46 && model.preference(app).outputUID == nil)
     await model.shutdown()
     let saved = store.deviceVolumes()
@@ -1112,7 +1157,7 @@ func checkRouteActivation() async {
     precondition(saved.volume("other", uid: speaker.uid) == nil && saved.volume(app.id, uid: "other") == nil)
     precondition(store.routes()[app.id]?.volume == 46)
     let reopened = MixerModel(store: store, backend: hardware)
-    await waitFor { reopened.outputInventoryKnown }
+    await waitForMixer { reopened.outputInventoryKnown }
     precondition(!reopened.showIntroduction && reopened.remembersVolume(for: app))
     for volume in 10...35 { reopened.setVolume(for: app, to: Double(volume)) }
     reopened.toggleMemory(for: app)
@@ -1125,7 +1170,7 @@ func checkRouteActivation() async {
     writer.schedule(routes: [:], changedMemory: memory)
     let finalRoutes = [app.id: Preference(volume: 42, muted: true, name: app.name)]
     writer.schedule(routes: finalRoutes)
-    await waitFor { store.routes() == finalRoutes && store.deviceVolumes() == memory }
+    await waitForMixer { store.routes() == finalRoutes && store.deviceVolumes() == memory }
     writer.schedule(routes: [:])
     writer.flush()
     precondition(store.routes().isEmpty && store.deviceVolumes() == memory)
@@ -1139,7 +1184,7 @@ func checkRouteActivation() async {
     store.saveRoutes(["2": Preference(volume: 71, outputUID: "speakers", name: "Idle")])
     store.savePins(["2": PinnedApplication(name: "Idle")])
     let mixer = MixerModel(store: store, backend: pair)
-    await waitFor { mixer.outputInventoryKnown && mixer.apps.count == 2 && mixer.canRetryCurrentRowIssue }
+    await waitForMixer { mixer.outputInventoryKnown && mixer.apps.count == 2 && mixer.canRetryCurrentRowIssue }
     let first = mixer.apps.first { $0.id == "1" }!
     let idle = mixer.apps.first { $0.id == "2" }!
     let info = mixer.rowIssue(for: idle)
@@ -1149,7 +1194,7 @@ func checkRouteActivation() async {
     for tick in 1...12 {
         mixer.setVolume(for: first, to: Double(100 - tick * 2), gesture: token)
         if mixer.rowIssue(for: idle) != info { dropped += 1 }
-        await waitFor { mixer.canRetryCurrentRowIssue }
+        await waitForMixer { mixer.canRetryCurrentRowIssue }
         precondition(mixer.rowIssue(for: idle) == info)
     }
     mixer.endVolumeGesture(token)
@@ -1161,7 +1206,7 @@ func checkRouteActivation() async {
     mixer.retryAll()
     mixer.setVolume(for: first, to: 60)
     precondition(mixer.rowIssue(for: idle) == nil)
-    await waitFor { mixer.canRetryCurrentRowIssue }
+    await waitForMixer { mixer.canRetryCurrentRowIssue }
     precondition(mixer.rowIssue(for: idle) == info)
     mixer.selectOutput(nil, for: idle)
     mixer.setVolume(for: first, to: 50)
@@ -1180,40 +1225,40 @@ func checkRouteActivation() async {
     let bridge = TestHardware()
     bridge.includeBridge.withLock { $0 = true }
     let protectedMixer = MixerModel(store: store, backend: bridge)
-    await waitFor { protectedMixer.outputInventoryKnown && protectedMixer.canRetryCurrentRowIssue }
+    await waitForMixer { protectedMixer.outputInventoryKnown && protectedMixer.canRetryCurrentRowIssue }
     precondition(protectedMixer.apps.map(\.id) == ["1"])
     precondition(!protectedMixer.devices.contains { $0.uid == "MiRemoteV2ch_UID" })
     protectedMixer.setVolume(for: protectedMixer.apps[0], to: 62)
-    await waitFor { protectedMixer.canRetryCurrentRowIssue && bridge.starts.withLock { !$0.isEmpty } }
+    await waitForMixer { protectedMixer.canRetryCurrentRowIssue && bridge.starts.withLock { !$0.isEmpty } }
     precondition(bridge.opened.withLock { $0 == [[1]] })
     let one = protectedMixer.apps[0]
     protectedMixer.togglePinned(one)
     protectedMixer.ignore(one)
-    await waitFor { protectedMixer.canRetryCurrentRowIssue && bridge.closes.withLock { $0 == 1 } }
+    await waitForMixer { protectedMixer.canRetryCurrentRowIssue && bridge.closes.withLock { $0 == 1 } }
     protectedMixer.setVolume(for: one, to: 90)
     precondition(protectedMixer.apps.isEmpty && protectedMixer.sceneCandidates.isEmpty)
     precondition(protectedMixer.preference(one).volume == 62)
     await protectedMixer.shutdown()
     let restored = MixerModel(store: store, backend: bridge)
-    await waitFor { restored.outputInventoryKnown && restored.canRetryCurrentRowIssue }
+    await waitForMixer { restored.outputInventoryKnown && restored.canRetryCurrentRowIssue }
     precondition(restored.apps.isEmpty && restored.ignoredApps == ["1": "One"])
     precondition(bridge.opened.withLock { $0 == [[1]] })
     restored.restoreIgnoredApp("1")
-    await waitFor { restored.canRetryCurrentRowIssue && restored.apps.count == 1 }
+    await waitForMixer { restored.canRetryCurrentRowIssue && restored.apps.count == 1 }
     precondition(restored.isPinned(one) && restored.preference(one).volume == 62)
     precondition(store.ignoredApps.isEmpty && bridge.opened.withLock { $0 == [[1], [1]] })
     bridge.discoveryFails.withLock { $0 = true }
     restored.retryAll()
-    await waitFor { restored.globalError != nil }
+    await waitForMixer { restored.globalError != nil }
     precondition(restored.apps.map(\.id) == ["1"] && restored.apps[0].processes.isEmpty)
     bridge.omitPlayer.withLock { $0 = true }
     bridge.discoveryFails.withLock { $0 = false }
     restored.retryAll()
-    await waitFor { restored.globalError == nil && restored.apps.isEmpty }
+    await waitForMixer { restored.globalError == nil && restored.apps.isEmpty }
     precondition(restored.isPinned(one) && restored.preference(one).volume == 62)
     bridge.omitPlayer.withLock { $0 = false }
     restored.retryAll()
-    await waitFor { restored.apps.map(\.id) == ["1"] }
+    await waitForMixer { restored.apps.map(\.id) == ["1"] }
     precondition(restored.isPinned(one) && restored.preference(one).volume == 62)
     print("PASS: failed scan keeps identity, confirmed exit hides pin, relaunch keeps volume and pin")
     await restored.shutdown()

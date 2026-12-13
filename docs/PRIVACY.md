@@ -1,10 +1,10 @@
 # MixGlide 隐私政策
 
-更新于 2026 年 12 月 12 日，适用于 macOS 版 MixGlide 0.3.0。
+更新于 2026 年 12 月 13 日，适用于 macOS 版 MixGlide 0.3.0。
 
 ## 音频留在你的 Mac 上
 
-MixGlide 读取可用音频输出、应用标识和播放状态来显示面板。调节应用音量、静音、分配输出、启用软件音量或查看实时电平时，MixGlide 通过 macOS 的系统音频接口在内存中处理音频。软件音量涉及所选设备的输出，实时电平涉及面板打开时可监测的应用。MixGlide 不读取麦克风，不保存录音，不上传音频。
+MixGlide 读取可用音频输出、应用标识和播放状态来显示面板。调节应用音量、静音、分配输出、启用软件音量或查看实时电平时，MixGlide 通过 macOS 的系统音频接口在内存中处理音频。软件音量涉及所选设备的输出。实时电平默认关闭，开关状态保存在本机。开启后，仅在音量面板打开时监测符合条件的应用的电平。MixGlide 不读取麦克风，不保存录音，不上传音频。
 
 网页音频可能由共享进程播放。MixGlide 在本机核对该进程与所属应用的关系，不读取标签页标题、网址或网页内容。
 
@@ -24,9 +24,9 @@ MixGlide 读取可用音频输出、应用标识和播放状态来显示面板�
 
 ## Local processing and storage
 
-Updated December 12, 2026 for MixGlide 0.3.0 on macOS.
+Updated December 13, 2026 for MixGlide 0.3.0 on macOS.
 
-MixGlide reads output devices, app identities and playback activity to display its mixer. When you use per-app volume, mute, routing, software volume or live levels, the app processes system audio in memory. Software volume covers the selected output. Live levels monitor eligible apps while the panel is visible. MixGlide never uses the microphone, saves recordings or uploads audio.
+MixGlide reads output devices, app identities and playback activity to display its mixer. When you use per-app volume, mute, routing, software volume or live levels, the app processes system audio in memory. Software volume covers the selected output. Live levels are off by default. MixGlide saves your choice locally and monitors levels for eligible apps only while the mixer panel is open. MixGlide never uses the microphone, saves recordings or uploads audio.
 
 For shared web audio processes, MixGlide checks the host app locally. It does not read tab titles, URLs or page contents.
 

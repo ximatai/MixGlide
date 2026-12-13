@@ -54,6 +54,11 @@ struct MixerPreferencesStore {
     }
     func saveDeviceVolumes(_ memory: DeviceVolumeMemory) { write(memory.entries, key: memoryKey) }
 
+    var liveMetersEnabled: Bool {
+        get { defaults.bool(forKey: "MixGlide.LiveMetersEnabled") }
+        nonmutating set { defaults.set(newValue, forKey: "MixGlide.LiveMetersEnabled") }
+    }
+
     var enabled: Bool {
         get { defaults.bool(forKey: enabledKey) }
         nonmutating set { defaults.set(newValue, forKey: enabledKey) }
