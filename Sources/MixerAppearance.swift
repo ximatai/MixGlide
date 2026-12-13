@@ -102,10 +102,15 @@ struct MeterLights {
         mutating func update(_ target: CGFloat, elapsed dt: TimeInterval, reduceMotion: Bool, style: MixerAppearance.MeterStyle?) {
             if reduceMotion {
                 height = target
+            } else if let response = style?.smoothing {
+                let duration = target > height ? response.attack : response.release
+                height += (target - height) * (1 - exp(-log(10.0) * dt / duration))
+                // Settle sub-pixel tails so idle rows stop requesting frames.
+                if abs(target - height) < 0.005 { height = target }
             } else if target > height {
-                height = min(target, height + dt / (style == .glow ? 0.14 : 0.03))
+                height = min(target, height + dt / 0.03)
             } else {
-                height = max(target, height - dt / (style == .glow ? 0.55 : style == .gradient ? 0.34 : 0.25))
+                height = max(target, height - dt / 0.25)
             }
             if reduceMotion || (style != nil && style != .waveform) || height >= cap {
                 cap = height
@@ -202,13 +207,32 @@ extension MixerAppearance.MeterStyle {
         }
     }
 
+    /// Attack and release are seconds to cover 90% of a step at any frame rate.
+    fileprivate var smoothing: (attack: TimeInterval, release: TimeInterval, peak: Float, neighbor: Float)? {
+        switch self {
+        case .gradient: (0.16, 0.50, 0.42, 0.14)
+        case .outline: (0.19, 0.58, 0.39, 0.17)
+        case .glow: (0.25, 0.75, 0.34, 0.18)
+        case .waveform: nil
+        }
+    }
+
     func regions(_ bands: [Float]) -> [Float] {
-        guard self != .waveform, bands.count == SpectrumLayout.bandCount else { return bands }
+        guard let smoothing, bands.count == SpectrumLayout.bandCount else { return bands }
         let width = bands.count / regionCount
-        return stride(from: 0, to: bands.count, by: width).map { start in
+        let levels: [Float] = stride(from: 0, to: bands.count, by: width).map { start in
             let slice = bands[start..<(start + width)]
             let mean = slice.reduce(0, +) / Float(width)
-            return 0.65 * (slice.max() ?? 0) + 0.35 * mean
+            let level = mean + smoothing.peak * ((slice.max() ?? 0) - mean)
+            // Lift quieter bands without adding a glow at silence or clipping loud peaks.
+            return level * (1.3 - 0.4 * level)
+        }
+        let shared = self == .glow ? levels.reduce(0, +) / Float(levels.count) : 0
+        return levels.indices.map { i in
+            let left = levels[max(0, i - 1)]
+            let right = levels[min(levels.count - 1, i + 1)]
+            let local = levels[i] + smoothing.neighbor * (left + right - 2 * levels[i])
+            return self == .glow ? 0.78 * local + 0.22 * shared : local
         }
     }
 }
@@ -265,14 +289,19 @@ struct CapsuleLevel: View {
                     context.clip(to: Path(CGRect(x: 0, y: bottom * 0.72, width: size.width, height: bottom * 0.28)))
                     context.stroke(shell, with: horizontal, lineWidth: 3)
                 case .outline:
-                    context.stroke(shell, with: horizontal, lineWidth: 3.6)
-                    context.opacity = 0.26
+                    context.stroke(shell, with: horizontal, lineWidth: 4)
+                    // The capsule clip keeps half of each stroke. Feather inward without a blur pass.
+                    context.opacity = 0.19
                     context.stroke(shell, with: horizontal, lineWidth: 7)
+                    context.opacity = 0.13
+                    context.stroke(shell, with: horizontal, lineWidth: 10)
+                    context.opacity = 0.065
+                    context.stroke(shell, with: horizontal, lineWidth: 13)
                 case .glow:
                     for (i, value) in values.enumerated() where value > 0 {
                         let color = i == 1 ? blue : tint
                         context.fill(shell, with: .radialGradient(Gradient(colors: [
-                            color.opacity(value * (dark ? 0.45 : 0.34)), color.opacity(0)
+                            color.opacity(value * (dark ? 0.55 : 0.42)), color.opacity(0)
                         ]), center: CGPoint(x: (CGFloat(i) + 0.5) * step, y: size.height * 0.7),
                             startRadius: 0, endRadius: step * 1.22))
                     }

@@ -93,14 +93,47 @@ private func checkSpectrum() {
             bands[index] = 1
             let targets = style.regions(bands)
             precondition(targets.count == style.regionCount)
-            precondition(targets.filter { $0 > 0 }.count == 1)
-            precondition(targets[index * targets.count / bands.count] >= 0.65)
-            var effect = MeterLights(style: style)
-            precondition(!effect.update(targets, elapsed: 0.2))
-            precondition(!effect.update([], elapsed: 1))
-            precondition(effect.columns.allSatisfy { $0.height == 0 && $0.cap == 0 })
+            let center = index * targets.count / bands.count
+            precondition(targets.firstIndex(of: targets.max()!) == center)
+            if style == .waveform {
+                precondition(targets == bands)
+            } else {
+                precondition(targets[center] > 0.2 && targets[center] < 0.55)
+                precondition(targets[center == 0 ? 1 : center - 1] > 0)
+            }
         }
     }
+    let timings: [(MixerAppearance.MeterStyle, Double, Double)] = [
+        (.gradient, 0.16, 0.50), (.outline, 0.19, 0.58), (.glow, 0.25, 0.75)
+    ]
+    for (style, attack, release) in timings {
+        let loud = style.regions(Array(repeating: 1, count: SpectrumLayout.bandCount))
+        precondition(loud.allSatisfy { abs($0 - 0.9) < 0.0001 })
+        let quiet = style.regions(Array(repeating: 0.2, count: SpectrumLayout.bandCount))
+        precondition(quiet.allSatisfy { abs($0 - 0.244) < 0.0001 })
+        // A quiet narrow note must register within a quarter second without flashing on the first frame.
+        var note = [Float](repeating: 0, count: SpectrumLayout.bandCount)
+        note[31] = 0.28
+        let targets = style.regions(note)
+        var pulse = MeterLights(style: style)
+        pulse.update(targets, elapsed: 1.0 / 30)
+        let center = style.regionCount / 2
+        precondition(pulse.columns[center].height < 0.065)
+        pulse.update(targets, elapsed: 0.25 - 1.0 / 30)
+        precondition(pulse.columns[center].height > 0.06)
+        var effect = MeterLights(style: style)
+        var subdivided = effect
+        precondition(effect.update(loud, elapsed: attack))
+        for _ in 0..<10 { subdivided.update(loud, elapsed: attack / 10) }
+        precondition(abs(effect.columns[0].height - 0.81) < 0.0001)
+        precondition(abs(effect.columns[0].height - subdivided.columns[0].height) < 0.0001)
+        precondition(effect.update([], elapsed: release))
+        precondition(abs(effect.columns[0].height - 0.081) < 0.0001)
+        for _ in 0..<60 { effect.update([], elapsed: 1.0 / 30) }
+        precondition(!effect.update([], elapsed: 0))
+        precondition(effect.columns.allSatisfy { $0.height == 0 && $0.cap == 0 })
+    }
+    print("PASS: ambient meter grouping, peak compression, attack, release and idle settling")
     var glow = MeterLights(style: .glow)
     precondition(glow.update([1, 0, 0], elapsed: 0.033))
     precondition(glow.columns[0].height < 0.3)
