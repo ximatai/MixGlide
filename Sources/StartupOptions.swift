@@ -6,14 +6,93 @@ import SwiftUI
 enum PanelShortcutRegistration: Equatable { case registered, conflict, unavailable }
 enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailable }
 
+// Carbon registers physical key positions. Store only the key code and modifiers.
+@MainActor struct PanelKey: Equatable {
+    let code: UInt32
+    let modifiers: UInt32
+    static let standard = PanelKey(code: kVK_ANSI_M, flags: [.control, .shift, .command])!
+    private static let masks: [(NSEvent.ModifierFlags, Int, String)] = [
+        (.control, controlKey, "⌃"), (.option, optionKey, "⌥"), (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘")
+    ]
+    private static let names: [Int: String] = {
+        var result = [kVK_Space: "Space", kVK_LeftArrow: "←", kVK_RightArrow: "→",
+                      kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_Return: "↩"]
+        for (i, code) in [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12,
+                          kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20].enumerated() {
+            result[code] = "F\(i + 1)"
+        }
+        return result
+    }()
+
+    // Translate the physical key through the active keyboard layout, including
+    // when an input method such as Pinyin handles the original key event.
+    private static func name(for code: Int) -> String? {
+        if let special = names[code] { return special }
+        guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let layout = Unmanaged<CFData>.fromOpaque(data).takeUnretainedValue()
+        return withExtendedLifetime(source) {
+            guard let bytes = CFDataGetBytePtr(layout) else { return nil }
+            var deadKey: UInt32 = 0
+            var length = 0
+            var chars = [UniChar](repeating: 0, count: 8)
+            let status = UCKeyTranslate(UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self),
+                                        UInt16(code), UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                                        OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKey, chars.count, &length, &chars)
+            guard status == noErr, length > 0 else { return nil }
+            return String(decoding: chars.prefix(length), as: UTF16.self).uppercased()
+        }
+    }
+
+    // Don't intercept common application commands globally, including on restore.
+    static func isReserved(code: Int, flags: NSEvent.ModifierFlags) -> Bool {
+        let modifiers = flags.intersection([.control, .option, .shift, .command])
+        if modifiers == [.command, .shift] { return code == kVK_ANSI_Z }
+        guard modifiers == .command else { return false }
+        return [kVK_ANSI_A, kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_X, kVK_ANSI_Z,
+                kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_S, kVK_ANSI_H, kVK_ANSI_M,
+                kVK_ANSI_F, kVK_ANSI_N, kVK_ANSI_O, kVK_ANSI_P, kVK_ANSI_T,
+                kVK_ANSI_Comma, kVK_Space].contains(code)
+    }
+
+    init?(code: Int, flags: NSEvent.ModifierFlags) {
+        let flags = flags.intersection([.control, .option, .shift, .command])
+        guard !flags.subtracting(.shift).isEmpty, !Self.isReserved(code: code, flags: flags),
+              Self.names[code] != nil || ((0...kVK_ANSI_Grave).contains(code) && code != kVK_Tab) else { return nil }
+        self.code = UInt32(code)
+        modifiers = UInt32(Self.masks.reduce(0) { flags.contains($1.0) ? $0 | $1.1 : $0 })
+    }
+
+    var label: String {
+        Self.masks.filter { Int(modifiers) & $0.1 != 0 }.map { $0.2 }.joined() + (Self.name(for: Int(code)) ?? "?")
+    }
+
+    private static let preference = "MixGlide.PanelShortcut.v1"
+    func save(to defaults: UserDefaults) {
+        defaults.set(["key": Int(code), "modifiers": Int(modifiers)], forKey: Self.preference)
+    }
+
+    static func load(from defaults: UserDefaults) -> Self {
+        guard let stored = defaults.dictionary(forKey: preference) as? [String: Int],
+              let key = stored["key"], let mask = stored["modifiers"] else { return .standard }
+        var flags: NSEvent.ModifierFlags = []
+        for (flag, bit, _) in masks where mask & bit != 0 { flags.insert(flag) }
+        guard let result = Self(code: key, flags: flags), result.modifiers == mask else { return .standard }
+        return result
+    }
+}
+
 @MainActor final class StartupOptions: ObservableObject {
+    @Published private(set) var panelKey: PanelKey
+    @Published var recordingShortcut = false
+    private let saveKey: (PanelKey) -> Void
     @Published private(set) var shortcut: PanelShortcutRegistration?
     @Published private(set) var shortcutRequested = false
     @Published private(set) var login: LoginItemStatus = .off
     @Published private(set) var loginChangeFailed = false
     private let readLogin: () -> LoginItemStatus
     private let changeLogin: (Bool) throws -> Void
-    private let registerShortcut: () -> PanelShortcutRegistration
+    private let registerShortcut: (PanelKey) -> PanelShortcutRegistration
     private let unregisterShortcut: () -> Void
     private let saveShortcut: (Bool) -> Void
     private let loginPathAllowsChanges: () -> Bool
@@ -21,8 +100,11 @@ enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailab
 
     init(canManageLogin: @escaping () -> Bool, readLogin: @escaping () -> LoginItemStatus,
          changeLogin: @escaping (Bool) throws -> Void,
-         registerShortcut: @escaping () -> PanelShortcutRegistration,
-         unregisterShortcut: @escaping () -> Void, saveShortcut: @escaping (Bool) -> Void) {
+         registerShortcut: @escaping (PanelKey) -> PanelShortcutRegistration,
+         unregisterShortcut: @escaping () -> Void, saveShortcut: @escaping (Bool) -> Void,
+         panelKey: PanelKey = .standard, saveKey: @escaping (PanelKey) -> Void = { _ in }) {
+        self.panelKey = panelKey
+        self.saveKey = saveKey
         loginPathAllowsChanges = canManageLogin
         self.readLogin = readLogin
         self.changeLogin = changeLogin
@@ -42,7 +124,7 @@ enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailab
 
     func restoreShortcut(enabled: Bool) {
         shortcutRequested = enabled
-        if enabled { shortcut = registerShortcut() }
+        if enabled { shortcut = registerShortcut(panelKey) }
     }
 
     func setShortcut(_ enabled: Bool) {
@@ -51,13 +133,24 @@ enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailab
                 shortcutRequested = true
                 saveShortcut(true)
             }
-            if shortcut != .registered { shortcut = registerShortcut() }
+            if shortcut != .registered { shortcut = registerShortcut(panelKey) }
         } else {
             shortcutRequested = false
             unregisterShortcut()
             shortcut = nil
             saveShortcut(false)
         }
+    }
+
+    func changeShortcut(to key: PanelKey) -> PanelShortcutRegistration? {
+        if shortcutRequested && (key != panelKey || shortcut != .registered) {
+            let result = registerShortcut(key)
+            guard result == .registered else { return result }
+            shortcut = result
+        }
+        panelKey = key
+        saveKey(key)
+        return nil
     }
 
     func refreshLogin() { login = readLogin() }
@@ -99,8 +192,9 @@ enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailab
         }, changeLogin: { enabled in
             if enabled { try service.register() }
             else { try service.unregister() }
-        }, registerShortcut: { shortcut.register() }, unregisterShortcut: { shortcut.unregister() },
-           saveShortcut: { UserDefaults.standard.set($0, forKey: key) })
+        }, registerShortcut: { shortcut.register($0) }, unregisterShortcut: { shortcut.unregister() },
+           saveShortcut: { UserDefaults.standard.set($0, forKey: key) },
+           panelKey: PanelKey.load(from: .standard), saveKey: { $0.save(to: .standard) })
         options.restoreShortcut(enabled: UserDefaults.standard.bool(forKey: key))
         options.refreshLogin()
         return options
@@ -108,8 +202,6 @@ enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailab
 }
 
 @MainActor final class PanelShortcut {
-    static let label = "⌃⇧⌘M"
-    private static let modifiers = UInt32(controlKey | shiftKey | cmdKey)
     private static let signature: OSType = 0x4D58474C // MXGL
     private let action: () -> Void
     private var handler: EventHandlerRef?
@@ -118,8 +210,7 @@ enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailab
 
     init(action: @escaping () -> Void) { self.action = action }
 
-    func register() -> PanelShortcutRegistration {
-        guard registration == nil else { return .registered }
+    private func installHandler() -> Bool {
         let target = GetApplicationEventTarget()
         var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -139,15 +230,26 @@ enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailab
                 return OSStatus(noErr)
             }
         }, 1, &type, context, &handler)
-        guard install == noErr else { return .unavailable }
+        return install == noErr
+    }
 
-        generation &+= 1
-        let id = EventHotKeyID(signature: Self.signature, id: generation)
-        let status = RegisterEventHotKey(UInt32(kVK_ANSI_M), Self.modifiers,
-                                         id, target, UInt32(kEventHotKeyExclusive), &registration)
-        if status == noErr, registration != nil { return .registered }
-        unregister()
-        return status == eventHotKeyExistsErr ? .conflict : .unavailable
+    func register(_ key: PanelKey) -> PanelShortcutRegistration {
+        guard handler != nil || installHandler() else { return .unavailable }
+        let id = EventHotKeyID(signature: Self.signature, id: generation &+ 1)
+        var candidate: EventHotKeyRef?
+        let status = RegisterEventHotKey(key.code, key.modifiers, id, GetApplicationEventTarget(),
+                                         UInt32(kEventHotKeyExclusive), &candidate)
+        guard status == noErr, let candidate else {
+            if registration == nil { unregister() }
+            return status == eventHotKeyExistsErr ? .conflict : .unavailable
+        }
+        if let registration, UnregisterEventHotKey(registration) != noErr {
+            UnregisterEventHotKey(candidate)
+            return .unavailable
+        }
+        registration = candidate
+        generation = id.id
+        return .registered
     }
 
     func unregister() {

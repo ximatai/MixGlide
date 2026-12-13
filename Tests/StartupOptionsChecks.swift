@@ -1,7 +1,29 @@
-import Foundation
+import AppKit
+import Carbon
 
 @main @MainActor struct StartupOptionsChecks {
     static func main() throws {
+        let domain = "local.mixglide.test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let alternate = PanelKey(code: kVK_ANSI_K, flags: [.option, .command, .capsLock])!
+        assert(PanelKey.load(from: defaults) == .standard && PanelKey.standard.code == kVK_ANSI_M)
+        assert(PanelKey.standard.label.hasPrefix("⌃⇧⌘"))
+        assert(alternate.label.hasPrefix("⌥⌘") && alternate.modifiers == optionKey | cmdKey)
+        assert(PanelKey(code: kVK_ANSI_A, flags: []) == nil)
+        assert(PanelKey(code: kVK_ANSI_A, flags: .shift) == nil)
+        assert(PanelKey(code: kVK_Escape, flags: .command) == nil)
+        assert(PanelKey(code: kVK_F8, flags: [.control, .function])?.label == "⌃F8")
+        defaults.set(["key": -5, "modifiers": -1], forKey: "MixGlide.PanelShortcut.v1")
+        assert(PanelKey.load(from: defaults) == .standard)
+        for key in [kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_Q, kVK_ANSI_W, kVK_Space] {
+            assert(PanelKey(code: key, flags: [.command, .capsLock]) == nil)
+            assert(PanelKey(code: key, flags: [.control, .command]) != nil)
+            defaults.set(["key": key, "modifiers": cmdKey], forKey: "MixGlide.PanelShortcut.v1")
+            assert(PanelKey.load(from: defaults) == .standard)
+        }
+        assert(PanelKey(code: kVK_ANSI_Z, flags: [.shift, .command]) == nil)
+        defaults.removeObject(forKey: "MixGlide.PanelShortcut.v1")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let installed = root.appendingPathComponent("Applications/MixGlide.app")
@@ -22,30 +44,44 @@ import Foundation
         var loginChanges: [Bool] = []
         var failLogin = false
         var hotkey: PanelShortcutRegistration = .conflict
-        var hotkeyAttempts = 0
+        var attempts: [PanelKey] = []
         var unregisters = 0
         var stored: [Bool] = []
         let model = StartupOptions(canManageLogin: { installedHere }, readLogin: { login }, changeLogin: {
             loginChanges.append($0)
             if failLogin { throw Failure.fixture }
             login = $0 ? .approvalRequired : .off
-        }, registerShortcut: {
-            hotkeyAttempts += 1
+        }, registerShortcut: { key in
+            attempts.append(key)
             return hotkey
-        }, unregisterShortcut: { unregisters += 1 }, saveShortcut: { stored.append($0) })
+        }, unregisterShortcut: { unregisters += 1 }, saveShortcut: { stored.append($0) },
+           saveKey: { $0.save(to: defaults) })
         model.restoreShortcut(enabled: false)
         model.refreshLogin()
-        assert(loginChanges.isEmpty && hotkeyAttempts == 0)
+        assert(loginChanges.isEmpty && attempts.isEmpty)
         model.setShortcut(true)
         assert(model.shortcut == .conflict && model.shortcutRequested && stored == [true])
         hotkey = .registered
         model.setShortcut(true)
         model.setShortcut(true)
-        assert(model.shortcut == .registered && stored == [true] && hotkeyAttempts == 2)
+        assert(model.shortcut == .registered && stored == [true] && attempts == [.standard, .standard])
+        hotkey = .conflict
+        assert(model.changeShortcut(to: alternate) == .conflict)
+        assert(model.panelKey == .standard && model.shortcut == .registered && unregisters == 0)
+        assert(PanelKey.load(from: defaults) == .standard)
+        hotkey = .registered
+        assert(model.changeShortcut(to: alternate) == nil)
+        assert(attempts.last == alternate && model.panelKey == alternate)
+        assert(PanelKey.load(from: UserDefaults(suiteName: domain)!) == alternate)
+        assert(model.changeShortcut(to: alternate) == nil && attempts.count == 4)
         model.stop()
         assert(unregisters == 1 && stored.last == true && loginChanges.isEmpty)
         model.setShortcut(false)
         assert(unregisters == 2 && model.shortcut == nil && !model.shortcutRequested && stored.last == false)
+
+        assert(model.changeShortcut(to: .standard) == nil && attempts.count == 4)
+        assert(PanelKey.load(from: defaults) == .standard && !model.shortcutRequested)
+        print("PASS: shortcut validation, conflict rollback, persistence, disabled editing and reset")
 
         model.setLogin(true)
         assert(loginChanges.isEmpty, "Temporary copies cannot manage login items.")

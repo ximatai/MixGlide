@@ -1,4 +1,5 @@
 import SwiftUI
+import Carbon
 import ServiceManagement
 
 @MainActor struct MixerSettingsView: View {
@@ -78,7 +79,6 @@ import ServiceManagement
         }
         .frame(width: 500, height: 616)
         .tint(model.appearance.themeColor.controlTint)
-        .background(Color(nsColor: .windowBackgroundColor))
         .preferredColorScheme(model.appearance.palette.scheme)
         .task(id: copyGeneration) {
             guard copied != nil else { return }
@@ -86,6 +86,7 @@ import ServiceManagement
             copied = nil
         }
         .onChange(of: page) { copied = nil }
+        .sheet(isPresented: $options.recordingShortcut) { PanelShortcutEditor(options: options) }
         .sheet(isPresented: $showingPrivacy) { privacyPolicy }
         .alert(confirmation?.title ?? "", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
@@ -288,16 +289,20 @@ import ServiceManagement
                 loginGuidance.font(.callout).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Toggle(isOn: Binding(get: { options.shortcutRequested }, set: options.setShortcut)) {
-                    HStack {
-                        Text(L10n.text("Show or Hide Mixer"))
-                        Spacer()
-                        Text(PanelShortcut.label).monospaced()
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
+                HStack {
+                    Text(L10n.text("Show or Hide Mixer"))
+                    Spacer()
+                    Button { options.recordingShortcut = true } label: {
+                        Label(options.panelKey.label, systemImage: "pencil").monospacedDigit()
                     }
+                    .buttonStyle(.bordered)
+                    .help(L10n.text("Change Shortcut"))
+                    .accessibilityLabel(L10n.text("Change Shortcut"))
+                    .accessibilityValue(options.panelKey.label)
+                    Toggle(L10n.text("Show or Hide Mixer"), isOn: Binding(
+                        get: { options.shortcutRequested }, set: options.setShortcut
+                    )).labelsHidden()
                 }
-                .accessibilityLabel(L10n.text("Show or Hide Mixer") + " " + PanelShortcut.label)
                 if options.shortcutRequested && options.shortcut != .registered {
                     HStack {
                         Text(options.shortcut == .conflict
@@ -539,4 +544,70 @@ private struct MeterStyleSymbol: View {
             }
         }
     }
+}
+
+private struct PanelShortcutEditor: View {
+    @ObservedObject var options: StartupOptions
+    @State private var error: String?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(L10n.text("Show or Hide Mixer")).font(.headline)
+            Text(L10n.text("Press a new shortcut")).font(.title3)
+                .padding(.vertical, 10).frame(maxWidth: .infinity)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            Text(error ?? L10n.text("Include ⌃, ⌥ or ⌘. Press Esc to cancel."))
+                .font(.callout).foregroundStyle(error == nil ? Color.secondary : Color.orange)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(L10n.text("Restore Default") + "  " + PanelKey.standard.label) { apply(.standard) }
+                Spacer()
+                Button(L10n.text("Cancel")) { options.recordingShortcut = false }
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(22).frame(width: 380)
+        .background(ShortcutInput { event in
+            if event.keyCode == kVK_Escape { options.recordingShortcut = false; return }
+            guard let key = PanelKey(code: Int(event.keyCode), flags: event.modifierFlags) else {
+                error = PanelKey.isReserved(code: Int(event.keyCode), flags: event.modifierFlags)
+                    ? L10n.text("Common shortcut. Add another modifier or choose a different key.")
+                    : L10n.text("Try a different key with ⌃, ⌥ or ⌘.")
+                return
+            }
+            apply(key)
+        })
+    }
+
+    private func apply(_ key: PanelKey) {
+        switch options.changeShortcut(to: key) {
+        case .conflict: error = L10n.text("Shortcut in use. Try another combination.")
+        case .unavailable: error = L10n.text("Could not register the panel shortcut.")
+        default: options.recordingShortcut = false
+        }
+    }
+}
+
+// Intercept key equivalents only in the recording sheet, before menu dispatch.
+private struct ShortcutInput: NSViewRepresentable {
+    let capture: (NSEvent) -> Void
+
+    final class Input: NSView {
+        var capture: ((NSEvent) -> Void)?
+        private var monitor: Any?
+
+        override func viewWillMove(toWindow window: NSWindow?) {
+            super.viewWillMove(toWindow: window)
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard let window else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] event in
+                guard let self, let window, event.window === window, window.isKeyWindow else { return event }
+                if !event.isARepeat { capture?(event) }
+                return nil
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Input { Input() }
+    func updateNSView(_ view: Input, context: Context) { view.capture = capture }
 }

@@ -19,7 +19,13 @@ import ScreenCaptureKit
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let model else { return }
-        let shortcut = PanelShortcut { [weak self] in self?.togglePanel() }
+        let shortcut = PanelShortcut { [weak self] in
+            if self?.startupOptions?.recordingShortcut == true {
+                self?.startupOptions?.recordingShortcut = false
+            } else {
+                self?.togglePanel()
+            }
+        }
         let startupOptions = StartupOptions.live(shortcut: shortcut)
         self.startupOptions = startupOptions
         updates.start { [weak model] in model?.holdsAudioResources == true }
@@ -139,6 +145,7 @@ import ScreenCaptureKit
             window.closesOnEscape = true
             window.title = L10n.text("MixGlide Settings")
             window.styleMask = [.titled, .closable]
+            window.titlebarAppearsTransparent = true
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.setFrameAutosaveName("MixGlide.Settings")
