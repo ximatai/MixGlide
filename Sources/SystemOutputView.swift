@@ -65,8 +65,7 @@ import SwiftUI
         let active = software?.phase == .active ? software : nil
         return HStack(spacing: 8) {
             outputMenu(state, software: software, eligible: eligible)
-
-            Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             if let software, software.phase == .checking {
                 HStack(spacing: 6) {
@@ -315,22 +314,22 @@ import SwiftUI
                 softwareMenu(software, eligible: eligible)
             }
         } label: {
-            Text(deviceName)
-                .font(.system(size: slim ? 15 : 17, weight: slim ? .medium : .semibold))
-                .lineLimit(1).truncationMode(.tail)
-                .frame(maxWidth: slim ? 138 : 176, alignment: .leading)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.trailing, 22)
-                .frame(minHeight: 28)
+            HStack(spacing: 7) {
+                Text(deviceName)
+                    .font(.system(size: slim ? 15 : 17, weight: slim ? .medium : .semibold))
+                    .lineLimit(1).truncationMode(.tail)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .fixedSize().accessibilityHidden(true)
+            }
+            .padding(.horizontal, 9)
+            .frame(minHeight: slim ? 30 : 32)
+            .contentShape(Rectangle())
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .allowsWindowActivationEvents(true)
-        .overlay(alignment: .trailing) {
-            Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
-                .padding(.trailing, 2).allowsHitTesting(false).accessibilityHidden(true)
-        }
         .mixerHover(enabled: menuEnabled)
         .disabled(!menuEnabled)
         .accessibilityLabel(L10n.text("Choose system output"))
@@ -352,7 +351,7 @@ import SwiftUI
             change(!muted, token)
         } label: {
             Image(systemName: muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                .font(.system(size: 11))
+                .font(.system(size: 13, weight: .medium))
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }

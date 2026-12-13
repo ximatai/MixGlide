@@ -297,7 +297,11 @@ struct Preference {
     func monitor(_ reading: SystemOutputReading?) -> SystemOutputMonitoring {
         SystemOutputMonitoring(volume: reading?.volume != nil, mute: reading?.muted != nil)
     }
-    func write(_ change: SystemOutputChange, to device: SystemOutputDevice, epoch: UInt64) -> Bool { false }
+    private(set) var writes: [SystemOutputChange] = []
+    func write(_ change: SystemOutputChange, to device: SystemOutputDevice, epoch: UInt64) -> Bool {
+        writes.append(change)
+        return false
+    }
 }
 
 @MainActor extension SystemOutputModel {
@@ -371,37 +375,121 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
 @main @MainActor struct DesignPreview {
     #if PRODUCTION_PANEL
     // Each target gets a fresh host and exactly one click, without a mouseMoved
-    // event or a warm-up click. Cancel native tracking before any item can run.
+    // event or a warm-up click. A menu that immediately dismisses is a failure.
     private static func verifyFirstMenuClick(_ target: String) throws {
         let stacked = target == "classic-long-badge"
         let badge = target.hasSuffix("badge")
-        let model = MixerModel(previewOutputName: badge ? "DELL U2520DR" : nil, reference: badge, longDevice: stacked)
+        let navigation = target == "status-navigation-wait"
+        let model = MixerModel(previewOutputName: badge ? "DELL U2520DR" : nil,
+                               reference: badge || navigation, longDevice: stacked)
         if stacked { model.toggleLiveMeters() }
+        if target.hasSuffix("header-empty") { model.apps.removeAll() }
         model.enabled = true
         model.showRouteIssues = false
         model.showOutputComparison = badge
         if target.hasPrefix("classic") { model.appearance.layout = .classic }
         let reading = SystemOutputReading(device: SystemOutputDevice(objectID: 1, uid: "speaker"),
                                           name: "Speakers", volume: 0.42, muted: false)
-        let output = SystemOutputModel(backend: PreviewSystemOutputBackend(reading: reading, options: [
+        let backend = PreviewSystemOutputBackend(reading: reading, options: [
             SystemOutputOption(uid: "speaker", name: "Speakers"), SystemOutputOption(uid: "other", name: "Other")
-        ]))
+        ])
+        let output = SystemOutputModel(backend: backend)
         output.start()
         defer { output.stop() }
         let panel = MixerPanel(previewModel: model, width: model.appearance.layout.panelWidth,
                                draft: nil, previewSystemOutput: output)
-        let host = NSHostingView(rootView: panel)
-        let size = host.fittingSize
-        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6000, y: -6000), size: size),
+        let host: NSView
+        let size: CGSize
+        let window: NSWindow
+        let previousApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let status = target.hasPrefix("status-") ? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength) : nil
+        if let button = status?.button {
+            button.title = "…"
+            // Wait for the system to place the status item, before opening the panel.
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+            let shown = MixerStatusPanel(anchor: button)
+            shown.show(panel)
+            guard shown.isVisible, let view = shown.contentViewController?.view else { exit(1) }
+            host = view
+            size = view.bounds.size
+            print("Status panel", shown.frame, "content", size)
+            guard size.width == model.appearance.layout.panelWidth, let previousApp,
+                  previousApp != ProcessInfo.processInfo.processIdentifier else {
+                print("FAIL: expected a fully laid out panel over another foreground application")
+                exit(1)
+            }
+            window = shown
+            if target.hasSuffix("-wait") { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4)) }
+        } else {
+            precondition(status == nil)
+            host = NSHostingView(rootView: panel)
+            size = host.fittingSize
+            window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6000, y: -6000), size: size),
                               styleMask: .borderless, backing: .buffered, defer: false)
-        window.contentView = host
-        window.alphaValue = 0
-        window.orderBack(nil)
-        defer { window.orderOut(nil) }
+            window.contentView = host
+            window.alphaValue = 0
+            window.orderBack(nil)
+        }
+        defer {
+            if let status {
+                if window.isVisible { window.close() }
+                NSStatusBar.system.removeStatusItem(status)
+            } else {
+                window.orderOut(nil)
+            }
+        }
         host.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
+        if target.hasSuffix("mute-edge") {
+            func sliderFrame(_ view: NSView) -> CGRect? {
+                if view is NSSlider { return view.convert(view.bounds, to: nil) }
+                for child in view.subviews {
+                    if let rect = sliderFrame(child) { return rect }
+                }
+                return nil
+            }
+            guard let original = sliderFrame(host) else { print("FAIL: missing output slider"); exit(1) }
+            for (enabled, warning) in [(true, false), (true, true), (false, false), (true, false)] {
+                model.showMeterPermissionGuidance = warning
+                if model.liveMetersEnabled != enabled { model.toggleLiveMeters() }
+                else { model.objectWillChange.send() }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                guard sliderFrame(host) == original else { print("FAIL: Live Levels moved the output slider"); exit(1) }
+            }
+            print("PASS: stable output slider", target, original)
+        }
+        if navigation {
+            // Exercise the header's default focus using only the preview mixer.
+            func arrow(_ code: UInt16, _ key: String, modifiers: NSEvent.ModifierFlags = []) {
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    let event = NSEvent.keyEvent(with: type, location: .zero,
+                        modifierFlags: modifiers.union([.numericPad, .function]),
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, characters: key, charactersIgnoringModifiers: key,
+                        isARepeat: false, keyCode: code)!
+                    NSApp.sendEvent(event)
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.065))
+                }
+            }
+            arrow(125, "\u{F701}") // down to Music
+            arrow(123, "\u{F702}", modifiers: .shift)
+            arrow(123, "\u{F702}") // left by one step
+            guard model.editedIDs == ["music"], model.edits == [34], model.ended == 1,
+                  backend.writes.isEmpty else {
+                print("FAIL: header keyboard navigation", model.editedIDs, model.edits)
+                exit(1)
+            }
+            print("PASS: header arrow keys select and adjust only the intended preview app")
+            return
+        }
         let point: CGPoint
         switch target {
+        case "mute", "mute-edge", "classic-mute-edge":
+            let classic = target.hasPrefix("classic")
+            let inset: CGFloat = target == "mute" ? 70 : (classic ? 68 : 60)
+            point = CGPoint(x: size.width - inset, y: size.height - (classic ? 34 : 26))
+        case "status-header", "status-header-wait":
+            point = host.convert(CGPoint(x: size.width - 30, y: host.isFlipped ? 32 : size.height - 32), to: nil)
         case "row", "classic": point = CGPoint(x: target == "classic" ? 253 : size.width - 94, y: model.appearance.layout.verticalInset + 1.5 * model.appearance.layout.rowHeight)
         case "classic-long-badge":
             point = CGPoint(x: 120, y: model.appearance.layout.verticalInset + 2.5 * model.appearance.layout.rowHeight - 10)
@@ -409,19 +497,42 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             point = CGPoint(x: target == "badge" ? 315 : 210,
                             y: model.appearance.layout.verticalInset + 2.5 * model.appearance.layout.rowHeight)
         case "output": point = CGPoint(x: 86, y: size.height - 26)
+        case "header-empty": point = CGPoint(x: size.width - 40, y: size.height - 16)
+        case "classic-header-empty": point = CGPoint(x: size.width - 25, y: size.height - 44)
         default: point = CGPoint(x: size.width - 30, y: size.height - 26)
         }
         @MainActor final class Tracker: NSObject {
-            var opened = false
+            var undoVisible = false
+            var began = false
+            var stayedOpen = false
+            var settingsShortcut: String?
+            weak var trackingMenu: NSMenu?
+            @objc func ended(_ note: Notification) {
+                if note.object as? NSMenu === trackingMenu { trackingMenu = nil }
+            }
             @objc func started(_ note: Notification) {
                 guard let menu = note.object as? NSMenu else { return }
-                opened = true
-                DispatchQueue.main.async { menu.cancelTracking() }
+                began = true
+                trackingMenu = menu
+                // A real menu must stay open long enough to select an item.
+                let timer = Timer(timeInterval: 0.6, target: self, selector: #selector(checkMenu),
+                                  userInfo: nil, repeats: false)
+                RunLoop.main.add(timer, forMode: .eventTracking)
+            }
+            @objc func checkMenu() {
+                guard let menu = trackingMenu else { return }
+                let settings = menu.item(withTitle: L10n.text("Settings…"))
+                if settings?.isEnabled == true { settingsShortcut = settings?.keyEquivalent }
+                undoVisible = menu.item(withTitle: L10n.text("Undo Volume or Mute Change"))?.isHidden == false
+                stayedOpen = true
+                menu.cancelTracking()
             }
         }
         let tracker = Tracker()
         NotificationCenter.default.addObserver(tracker, selector: #selector(Tracker.started(_:)),
                                                name: NSMenu.didBeginTrackingNotification, object: nil)
+        NotificationCenter.default.addObserver(tracker, selector: #selector(Tracker.ended(_:)),
+                                               name: NSMenu.didEndTrackingNotification, object: nil)
         defer { NotificationCenter.default.removeObserver(tracker) }
         func event(_ type: NSEvent.EventType) -> NSEvent {
             NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -429,6 +540,25 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         }
         let down = event(.leftMouseDown)
         let hit = host.hitTest(host.superview?.convert(point, from: nil) ?? point)
+        if target.contains("header") {
+            // Check the actual AppKit hit target, including the space next to mute.
+            let classic = target.hasPrefix("classic")
+            let center = size.width - (classic ? 35 : 30)
+            let y = size.height - (classic ? 34 : (status == nil ? 26 : 32))
+            guard let button = hit as? NSPopUpButton,
+                  button.convert(button.bounds, to: nil) == CGRect(x: center - 14, y: y - 14, width: 28, height: 28) else {
+                print("FAIL: unexpected native menu bounds", hit as Any)
+                exit(1)
+            }
+            for offset in -60...29 {
+                let p = CGPoint(x: center + CGFloat(offset) + 0.5, y: y)
+                let receiver = host.hitTest(host.superview?.convert(p, from: nil) ?? p)
+                guard (receiver === button) == (-14..<14).contains(offset) else {
+                    print("FAIL: menu hit at unexpected offset", target, offset)
+                    exit(1)
+                }
+            }
+        }
         let accepts = hit?.acceptsFirstMouse(for: down) == true
         print("First click", target, point, "key", window.isKeyWindow, "accepts", accepts)
         NSApp.postEvent(event(.leftMouseUp), atStart: true)
@@ -439,9 +569,50 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             window.sendEvent(up)
         }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-        guard accepts, tracker.opened, model.edits.isEmpty, model.mutes.isEmpty else {
-            print("FAIL: first click", target)
+        if status != nil {
+            guard window.isVisible, window.styleMask.contains(.nonactivatingPanel),
+                  previousApp == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+                print("FAIL: panel disappeared or foreground application changed")
+                exit(1)
+            }
+        }
+        if target.contains("mute") {
+            guard !tracker.began, backend.writes == [.mute(true)] else {
+                print("FAIL: expected only one simulated mute", target, tracker.began, backend.writes)
+                exit(1)
+            }
+            print("PASS: first click muted only", target)
+            return
+        }
+        guard accepts, tracker.stayedOpen,
+              !target.contains("header") || (tracker.undoVisible && tracker.settingsShortcut == ","),
+              model.edits.isEmpty, model.mutes.isEmpty else {
+            print("FAIL: first click", target, tracker.stayedOpen, tracker.undoVisible, tracker.settingsShortcut as Any)
             exit(1)
+        }
+        if status != nil {
+            let before = window.frame
+            model.objectWillChange.send()
+            model.apps.removeAll()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+            guard window.frame.height < before.height, window.frame.maxY == before.maxY else {
+                print("FAIL: resizing must preserve the anchor", before, window.frame)
+                exit(1)
+            }
+            if target.hasSuffix("-wait") {
+                // A Space switch should dismiss the panel only after the last submenu ends.
+                let parent = NSMenu(), child = NSMenu()
+                let center = NotificationCenter.default
+                center.post(name: NSMenu.didBeginTrackingNotification, object: parent)
+                center.post(name: NSMenu.didBeginTrackingNotification, object: child)
+                NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+                center.post(name: NSMenu.didEndTrackingNotification, object: child)
+                guard window.isVisible else { print("FAIL: parent menu interrupted"); exit(1) }
+                center.post(name: NSMenu.didEndTrackingNotification, object: parent)
+            } else {
+                window.cancelOperation(nil)
+            }
+            guard !window.isVisible else { print("FAIL: panel remained open after dismissal"); exit(1) }
         }
         print("PASS: first click opened", target)
     }
@@ -583,8 +754,13 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
 
     static func main() throws {
         _ = NSApplication.shared
-        NSApp.setActivationPolicy(.prohibited)
         let args = CommandLine.arguments
+        if args.count > 2, args[1] == "verify-first-click", args[2].hasPrefix("status-") {
+            NSApp.setActivationPolicy(.accessory)
+            NSApp.finishLaunching()
+        } else {
+            NSApp.setActivationPolicy(.prohibited)
+        }
         #if PRODUCTION_PANEL
         // This headless host never finishes launching. Load the compiled icon
         // explicitly so the first frame can display it without a Dock session.

@@ -32,6 +32,72 @@ struct MixerVolumeDraft {
     var invalid = false
 }
 
+// Anchor a native menu to the button even when invoked from the keyboard.
+struct PanelMenuAnchor: NSViewRepresentable {
+    @MainActor final class Reference {
+        weak var view: NSView?
+
+        func present<Content: View>(_ actions: Content) {
+            guard let view, view.window?.isVisible == true else { return }
+            let menu = NSHostingMenu(rootView: actions)
+            let bottom = view.isFlipped ? view.bounds.maxY : view.bounds.minY
+            menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.minX, y: bottom), in: view)
+        }
+    }
+
+    let reference: Reference
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        reference.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+// Let one AppKit control handle activation, mouse-down and menu tracking.
+private final class HeaderPullDown: NSPopUpButton {
+    // The transparent pull-down has no bezel extending beyond its SwiftUI frame.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    var refreshActions: (() -> Void)?
+    @objc func prepareMenu(_ notification: Notification) { refreshActions?() }
+}
+
+private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
+    let actions: Actions
+
+    // Ignore the hidden menu title's intrinsic width so it cannot cover mute.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: HeaderPullDown, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 28, height: 28))
+    }
+
+    func makeNSView(context: Context) -> HeaderPullDown {
+        let button = HeaderPullDown(frame: .zero, pullsDown: true)
+        button.isBordered = false
+        button.isTransparent = true
+        (button.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        button.menu = makeMenu()
+        NotificationCenter.default.addObserver(button, selector: #selector(HeaderPullDown.prepareMenu(_:)),
+                                               name: NSPopUpButton.willPopUpNotification, object: button)
+        return button
+    }
+
+    private func makeMenu() -> NSMenu {
+        // AppKit reserves and hides the first pull-down item as the title.
+        NSHostingMenu(rootView: Group {
+            Button(L10n.text("MixGlide Actions")) {}.disabled(true)
+            actions
+        })
+    }
+
+    func updateNSView(_ button: HeaderPullDown, context: Context) {
+        // Snapshot the latest actions on opening, leaving a tracking menu alone.
+        button.refreshActions = { [weak button] in
+            button?.menu = makeMenu()
+        }
+    }
+}
+
 @MainActor struct MixerPanel: View {
     @ObservedObject var model: MixerModel
     @StateObject private var systemOutput: SystemOutputModel
@@ -50,6 +116,7 @@ struct MixerVolumeDraft {
     @State private var focusedIssueRowID: AudioApp.ID?
     @State private var sceneUndoBlocked = false
     @State private var confirmingSoftwareVolumeQuit = false
+    @State private var showingMeterHelp = false
     @State private var showingWebAudioHelp = false
     @State private var activityPanelVisible = false
     @State private var systemOutputCancellationRevision: UInt = 0
@@ -192,10 +259,14 @@ struct MixerVolumeDraft {
     }
 
     private var panelShortcuts: some View {
-        Button(L10n.text("Quit MixGlide"), action: requestQuit)
-            .keyboardShortcut("q")
-            .hidden()
-            .accessibilityHidden(true)
+        // The native menu only exists while open. Keep its shortcuts on the panel.
+        ZStack {
+            settingsAction
+            Button(L10n.text("Quit MixGlide"), action: requestQuit)
+                .keyboardShortcut("q")
+        }
+        .hidden()
+        .accessibilityHidden(true)
     }
 
     private func visibleRowsChanged(_ ids: [AudioApp.ID]) {
@@ -224,8 +295,7 @@ struct MixerVolumeDraft {
         let validationHeight = volumeDraft?.invalid == true ? 20 : 0
         let capsule = model.appearance.layout == .capsule
         let fullHeight = CGFloat(rows.count) * model.appearance.layout.rowHeight + CGFloat(validationHeight)
-        let extra = (model.showMeterPermissionGuidance ? 54 : 0)
-            + (model.globalError != nil || model.permissionNotice != nil || (model.showIntroduction && !model.enabled) ? 100 : 0)
+        let extra = model.globalError != nil || model.permissionNotice != nil || (model.showIntroduction && !model.enabled) ? 100 : 0
         let limit = capsule ? max(model.appearance.layout.rowHeight, screenHeight - 114 - CGFloat(extra)) : 420
         let overflow = fullHeight > limit
 
@@ -236,12 +306,15 @@ struct MixerVolumeDraft {
             if let error = model.globalError {
                 Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
             } else if let permission = model.permissionNotice {
-                Text(permissionMessage(permission))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
+                HStack {
+                    Text(permissionMessage(permission))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if permission == .systemUnverified { systemSettingsButton }
+                }
+                .padding(.horizontal, 12)
             }
-            if model.showMeterPermissionGuidance { meterPermissionGuidance }
             if rows.isEmpty {
                 Text(model.hasUnidentifiedWebAudio
                      ? L10n.text("Web audio detected. Adjust volume in the player.")
@@ -312,21 +385,30 @@ struct MixerVolumeDraft {
         .padding(.horizontal, 6)
     }
 
-    private var meterPermissionGuidance: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(L10n.text("No signal. If audio is playing, check MixGlide in Privacy & Security → Screen & System Audio Recording."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            Button(L10n.text("Open System Settings")) {
-                if let settings = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
-                    NSWorkspace.shared.openApplication(at: settings, configuration: .init(), completionHandler: nil)
-                }
+    private var systemSettingsButton: some View {
+        Button(L10n.text("Open System Settings")) {
+            if let settings = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
+                NSWorkspace.shared.openApplication(at: settings, configuration: .init(), completionHandler: nil)
             }
-            .controlSize(.small)
         }
-        .padding(.horizontal, 12)
+        .controlSize(.small)
+        .fixedSize()
+    }
+
+    private var showMeterWarning: Bool {
+        model.liveMetersEnabled && model.showMeterPermissionGuidance && model.permissionNotice == nil
+            && model.globalError == nil && !model.needsConsent
+    }
+
+    private var meterPermissionGuidance: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(L10n.text("Live levels unavailable")).font(.headline)
+            Text(L10n.text("If you hear audio but see no levels, check MixGlide under Privacy & Security → Screen & System Audio Recording in System Settings."))
+                .fixedSize(horizontal: false, vertical: true)
+            systemSettingsButton
+        }
+        .frame(width: 252, alignment: .leading)
+        .padding(14)
     }
 
     private func permissionMessage(_ permission: MixerPermissionNotice) -> String {
@@ -341,19 +423,6 @@ struct MixerVolumeDraft {
     private var header: some View {
         let slim = model.appearance.layout == .capsule
         return HStack(spacing: slim ? 5 : 8) {
-            Image(systemName: systemOutput.state.volume == nil ? "display" : "speaker.wave.2")
-                .font(.system(size: slim ? 15 : 18, weight: .medium))
-                .frame(width: 24, height: 26)
-                .accessibilityLabel(L10n.text("System Output"))
-                .help(L10n.text("Use the up and down arrows to select an app, and the left and right arrows to change its volume."))
-                .focusable()
-                .focused($focusedControl, equals: .navigation)
-                .focusEffectDisabled(!rows.isEmpty)
-                .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .escape],
-                            phases: [.down, .repeat, .up], action: handleNavigationKey)
-                .accessibilityValue(rowNavigationFocused ? selectedRow?.name ?? "" : "")
-                .accessibilityHint(L10n.text("Use the up and down arrows to select an app, and the left and right arrows to change its volume."))
-                .contextMenu { headerActions }
             SystemOutputView(model: systemOutput, cancellationRevision: $systemOutputCancellationRevision,
                              controlsEnabled: !model.needsConsent, slim: slim, softwareOutput: model.softwareOutput,
                              savedVolumes: model.softwareVolumes,
@@ -366,24 +435,43 @@ struct MixerVolumeDraft {
             if !model.enabled && (!model.showIntroduction || model.globalError != nil) {
                 processingStatus
             }
-            Menu {
-                headerActions
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: slim ? 13 : 14, weight: .semibold))
-                    .frame(width: 28, height: 28)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .allowsWindowActivationEvents(true)
-            .mixerHover()
-            .focused($focusedControl, equals: .actions)
-            .accessibilityLabel(L10n.text("MixGlide Actions"))
-            .help(L10n.text("MixGlide Actions"))
+            HeaderMenuButton(actions: headerActions)
+                .frame(width: 28, height: 28)
+                .overlay {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: slim ? 13 : 14, weight: .semibold))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if showMeterWarning {
+                        Circle().fill(.orange).frame(width: 6, height: 6).padding(2)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .popover(isPresented: $showingMeterHelp, arrowEdge: .bottom) { meterPermissionGuidance }
+                .onChange(of: showMeterWarning) { _, visible in
+                    if !visible { showingMeterHelp = false }
+                }
+                .mixerHover()
+                .focused($focusedControl, equals: .actions)
+                .accessibilityLabel(L10n.text("MixGlide Actions"))
+                .accessibilityValue(showMeterWarning ? L10n.text("Live levels unavailable") : "")
+                .help(showMeterWarning ? L10n.text("Live levels unavailable") : L10n.text("MixGlide Actions"))
         }
         .padding(.horizontal, 9)
         .frame(minHeight: slim ? 32 : 40)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L10n.text("System Output"))
+        .focusable()
+        .focused($focusedControl, equals: .navigation)
+        // The header owns arrow navigation. Show focus on the selected app.
+        .focusEffectDisabled()
+        .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .escape],
+                    phases: [.down, .repeat, .up], action: handleNavigationKey)
+        .accessibilityValue(rowNavigationFocused ? selectedRow?.name ?? "" : "")
+        .accessibilityHint(L10n.text("Use the up and down arrows to select an app, and the left and right arrows to change its volume."))
+        .contextMenu { headerActions }
     }
 
     @ViewBuilder private var processingStatus: some View {
@@ -432,6 +520,11 @@ struct MixerVolumeDraft {
             get: { model.liveMetersEnabled },
             set: { if $0 != model.liveMetersEnabled { model.toggleLiveMeters() } }
         ))
+        if showMeterWarning {
+            Button { showingMeterHelp = true } label: {
+                Label(L10n.text("Live levels unavailable"), systemImage: "exclamationmark.triangle")
+            }
+        }
         Divider()
         Button(model.enabled ? L10n.text("Pause audio processing") : L10n.text("Enable audio processing")) {
             if model.enabled {
@@ -449,12 +542,16 @@ struct MixerVolumeDraft {
             Button(L10n.text("About Web Audio…")) { showingWebAudioHelp = true }
         }
         Divider()
+        settingsAction
+        Button(L10n.text("Quit MixGlide"), action: requestQuit)
+    }
+
+    private var settingsAction: some View {
         Button(L10n.text("Settings…")) {
             cancelVolumeInput()
             showSettings?()
         }
         .keyboardShortcut(",", modifiers: .command)
-        Button(L10n.text("Quit MixGlide"), action: requestQuit)
     }
 
     private func focusChanged(from oldFocus: MixerPanelFocus?, to focus: MixerPanelFocus?) {
@@ -521,7 +618,9 @@ struct MixerVolumeDraft {
             finishArrowVolumeGesture()
             return .handled
         }
-        guard !model.needsConsent, press.modifiers.isEmpty else { return .ignored }
+        // macOS can mark plain arrow keys as numeric-pad and function keys.
+        guard !model.needsConsent,
+              press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
         if press.key == .escape {
             guard press.phase == .down else { return .handled }
             finishArrowVolumeGesture()

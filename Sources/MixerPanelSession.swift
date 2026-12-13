@@ -1,6 +1,6 @@
 import Foundation
 
-/// The popover owns observation. An old SwiftUI tree may disappear after the next
+/// The status panel owns observation. An old SwiftUI tree may disappear after the next
 /// panel is already open, so view teardown must never stop shared subscriptions.
 @MainActor final class MixerPanelSession {
     let output: SystemOutputModel

@@ -207,10 +207,10 @@ import ServiceManagement
             VStack(spacing: 7) {
                 VStack(spacing: 6) {
                     HStack(spacing: 5) {
-                        Image(systemName: "speaker.wave.2")
                         Text(L10n.text("System Output")).fontWeight(.medium)
                         Image(systemName: "chevron.down").font(.system(size: 7))
                         Spacer()
+                        Image(systemName: "speaker.wave.2.fill")
                     }
                     .font(.system(size: 10))
                     .padding(.horizontal, 6)

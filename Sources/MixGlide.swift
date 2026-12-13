@@ -6,11 +6,11 @@ import Combine
 import ScreenCaptureKit
 #endif
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var model: MixerModel?
     private var statusItem: NSStatusItem?
     private var audioIndicator: AnyCancellable?
-    private let popover = NSPopover()
+    private var statusPanel: MixerStatusPanel?
     private let panelSession = MixerPanelSession()
     private var startupOptions: StartupOptions?
     private var scenesWindow: NSWindow?
@@ -34,10 +34,6 @@ import ScreenCaptureKit
             button.target = self
             button.action = #selector(togglePanel)
         }
-        // No transition interval between the panel appearing and receiving clicks.
-        popover.animates = false
-        popover.behavior = .transient
-        popover.delegate = self
         #if LOCAL_BETA
         if CommandLine.arguments.contains("--review-panel") {
             Task { await reviewPanel() }
@@ -57,17 +53,20 @@ import ScreenCaptureKit
         catch { return }
         defer { try? Data().write(to: folder.appendingPathComponent("ready")) }
         try? await Task.sleep(for: .milliseconds(650))
-        if !popover.isShown { togglePanel() }
-        guard let view = popover.contentViewController?.view, let window = view.window else { return }
+        if statusPanel == nil { statusItem?.button?.performClick(nil) }
+        guard let view = statusPanel?.contentViewController?.view, let window = view.window else { return }
         try? await Task.sleep(for: .milliseconds(850))
-        guard popover.isShown, window.isVisible, view.window === window else { return }
+        // A window-only screenshot includes pixels beyond the physical display.
+        guard statusPanel?.isVisible == true, window.isVisible, view.window === window,
+              let screen = statusItem?.button?.window?.screen,
+              window.frame.minX >= screen.frame.minX, window.frame.maxX <= screen.frame.maxX else { return }
         await captureReview(view, in: window, folder: folder, name: "Panel")
         if let button = statusItem?.button, let bitmap = button.bitmapImageRepForCachingDisplay(in: button.bounds) {
             button.cacheDisplay(in: button.bounds, to: bitmap)
             try? bitmap.representation(using: .png, properties: [:])?.write(
                 to: folder.appendingPathComponent("MenuMark-\(UUID().uuidString).view.png"), options: .withoutOverwriting)
         }
-        guard CommandLine.arguments.contains("--review-settings"), popover.isShown, settingsWindow == nil else { return }
+        guard CommandLine.arguments.contains("--review-settings"), statusPanel?.isVisible == true, settingsWindow == nil else { return }
         openSettings()
         try? await Task.sleep(for: .milliseconds(650))
         guard let settingsWindow, let content = settingsWindow.contentView else { return }
@@ -106,34 +105,27 @@ import ScreenCaptureKit
     func applicationDidBecomeActive(_ notification: Notification) { startupOptions?.refreshLogin() }
 
     @objc private func togglePanel() {
-        if popover.isShown { popover.performClose(nil); return }
+        if statusPanel?.isVisible == true { statusPanel?.close(); return }
         guard let button = statusItem?.button, let model, let startupOptions else { return }
         startupOptions.refreshLogin()
         panelSession.open(for: model)
-        popover.contentViewController = NSHostingController(rootView:
-            MixerPanel(model: model, systemOutput: panelSession.output, screenHeight: button.window?.screen?.visibleFrame.height,
-                       showSettings: { [weak self] in self?.openSettings() },
-                       showVolumeScenes: { [weak self] in self?.openVolumeScenes() },
-                       dismissPanel: { [weak self] in self?.popover.performClose(nil) }))
-        NSApp.activate()
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        guard popover.isShown else {
+        let panel = MixerStatusPanel(anchor: button)
+        statusPanel = panel
+        panel.delegate = self
+        panel.show(MixerPanel(model: model, systemOutput: panelSession.output,
+                              screenHeight: button.window?.screen?.visibleFrame.height,
+                              showSettings: { [weak self] in self?.openSettings() },
+                              showVolumeScenes: { [weak self] in self?.openVolumeScenes() },
+                              dismissPanel: { [weak panel] in panel?.close() }))
+        if !panel.isVisible {
+            statusPanel = nil
             panelSession.close()
-            popover.contentViewController = nil
-            return
         }
-        popover.contentViewController?.view.window?.makeKey()
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        guard !popover.isShown else { return }
-        panelSession.close()
-        popover.contentViewController = nil
     }
 
     private func openSettings() {
         guard let startupOptions, let model else { return }
-        popover.performClose(nil)
+        statusPanel?.close()
         startupOptions.refreshLogin()
         if settingsWindow == nil {
             let view = MixerSettingsView(model: model, options: startupOptions,
@@ -154,6 +146,10 @@ import ScreenCaptureKit
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
+        if window === statusPanel {
+            statusPanel = nil
+            panelSession.close()
+        }
         if window === scenesWindow {
             model?.setScenesVisible(false)
             scenesWindow = nil
@@ -163,7 +159,7 @@ import ScreenCaptureKit
 
     private func openVolumeScenes() {
         guard let model else { return }
-        popover.performClose(nil)
+        statusPanel?.close()
         // Preserve an in-progress draft only when bringing a visible window forward.
         if scenesWindow?.isVisible != true {
             let controller = NSHostingController(rootView: VolumeScenesView(
@@ -182,7 +178,7 @@ import ScreenCaptureKit
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        panelSession.close()
+        statusPanel?.close()
         startupOptions?.stop()
         guard let model else { return .terminateNow }
         Task { await model.shutdown(); sender.reply(toApplicationShouldTerminate: true) }

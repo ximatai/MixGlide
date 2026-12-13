@@ -32,6 +32,8 @@ func swap(_ a: URL, _ b: URL) throws {
 func launch(_ app: URL, review: Bool) async throws -> NSRunningApplication {
     let config = NSWorkspace.OpenConfiguration()
     if review {
+        // Exercise the first menu from a background launch, as at login.
+        config.activates = false
         config.arguments = ["--review-panel", session]
         if reviewSettings { config.arguments.append("--review-settings") }
     }

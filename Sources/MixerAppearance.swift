@@ -41,7 +41,7 @@ extension MixerAppearance.Layout {
     var controlHeight: CGFloat { self == .capsule ? 40 : 47 }
 }
 
-/// The popover itself supplies its native shadow, pointer and background blur.
+/// The status panel supplies the shadow and pointer.
 struct MixerSurface: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var opaque

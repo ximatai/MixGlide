@@ -56,20 +56,8 @@ private struct ClassicIdentityLayout: Layout {
     }
 }
 
-// Anchor a native menu to the button even when invoked from the keyboard.
-private struct RowMenuAnchor: NSViewRepresentable {
-    final class Reference { weak var view: NSView? }
-    let reference: Reference
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        reference.view = view
-        return view
-    }
-    func updateNSView(_ view: NSView, context: Context) {}
-}
-
 @MainActor struct AppRow: View {
-    @State private var menuAnchor = RowMenuAnchor.Reference()
+    @State private var menuAnchor = PanelMenuAnchor.Reference()
     @ObservedObject var model: MixerModel
     let app: AudioApp
     let compact: Bool
@@ -750,10 +738,8 @@ private struct RowMenuAnchor: NSViewRepresentable {
         // A Menu can start tracking on mouse-down, before the row knows
         // whether the pointer is about to drag. Wait for a completed click.
         return Button {
-            guard !suppressRowClick, let anchor = menuAnchor.view, anchor.window != nil else { return }
-            let menu = NSHostingMenu(rootView: appActions)
-            let bottom = anchor.isFlipped ? anchor.bounds.maxY : anchor.bounds.minY
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bottom), in: anchor)
+            guard !suppressRowClick else { return }
+            menuAnchor.present(appActions)
         } label: {
             Group {
                 if followsSystem {
@@ -770,7 +756,7 @@ private struct RowMenuAnchor: NSViewRepresentable {
         .buttonStyle(.plain)
         .allowsWindowActivationEvents(true)
         .focused(focusedControl, equals: .row(app.id, .output))
-        .background { RowMenuAnchor(reference: menuAnchor).allowsHitTesting(false) }
+        .background { PanelMenuAnchor(reference: menuAnchor).allowsHitTesting(false) }
         .disabled(!app.controllable)
         // The row already supplies hover feedback. Keep the device pill as the only surface here.
         .onHover { menuHovered = $0 }

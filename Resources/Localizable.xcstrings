@@ -1310,19 +1310,36 @@
         }
       }
     },
-    "No signal. If audio is playing, check MixGlide in Privacy & Security → Screen & System Audio Recording.": {
+    "Live levels unavailable": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No signal. If audio is playing, check MixGlide in Privacy & Security → Screen & System Audio Recording."
+            "value": "Live levels unavailable"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "未收到信号。如果应用正在播放，请在「隐私与安全性 → 屏幕与系统音频录制」中检查 MixGlide 的权限。"
+            "value": "暂时无法显示实时电平"
+          }
+        }
+      }
+    },
+    "If you hear audio but see no levels, check MixGlide under Privacy & Security → Screen & System Audio Recording in System Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you hear audio but see no levels, check MixGlide under Privacy & Security → Screen & System Audio Recording in System Settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果能听到声音，但看不到电平变化，请在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」中检查 MixGlide 的权限。"
           }
         }
       }
