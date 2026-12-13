@@ -110,14 +110,17 @@ import SwiftUI
                     if let volume = software?.volume ?? state.volume {
                         let token = software?.token ?? state.token
                         SystemVolumeSlider(volume: volume, token: token, deviceName: state.deviceName, software: software != nil,
-                                           cancellationRevision: $cancellationRevision, enabled: enabled) {
+                                           cancellationRevision: $cancellationRevision, enabled: enabled,
+                                           finishDrag: { id, token in
+                                               if software == nil { model.finishVolumeDrag(id, token: token) }
+                                           }) { value, target, dragID in
                             if software != nil {
-                                changeSoftware(.volume($0), $1)
+                                changeSoftware(.volume(value), target)
                                 return (true, nil)
                             }
-                            let accepted = model.setVolume($0, token: $1)
+                            let accepted = model.setVolume(value, token: target, dragID: dragID)
                             let state = model.state
-                            return (accepted, state.token == $1 ? state.volume : nil)
+                            return (accepted, state.token == target ? state.volume : nil)
                         }
                         .id(token)
                     } else {
@@ -361,7 +364,7 @@ import SwiftUI
     }
 }
 
-private typealias SystemVolumeSubmit = (Double, SystemOutputToken) -> (accepted: Bool, volume: Double?)
+private typealias SystemVolumeSubmit = (Double, SystemOutputToken, UUID?) -> (accepted: Bool, volume: Double?)
 
 private struct SystemVolumeSlider: NSViewRepresentable {
     let volume: Double
@@ -370,6 +373,7 @@ private struct SystemVolumeSlider: NSViewRepresentable {
     var software = false
     let cancellationRevision: Binding<UInt>
     let enabled: Bool
+    let finishDrag: (UUID, SystemOutputToken) -> Void
     let submit: SystemVolumeSubmit
 
     func makeNSView(context: Context) -> SystemVolumeControl {
@@ -377,9 +381,8 @@ private struct SystemVolumeSlider: NSViewRepresentable {
         slider.minValue = 0
         slider.maxValue = 1
         slider.controlSize = .small
-        slider.isContinuous = false
+        slider.isContinuous = true
         slider.target = slider
-        _ = slider.sendAction(on: .leftMouseUp)
         slider.action = #selector(SystemVolumeControl.valueChanged(_:))
         return slider
     }
@@ -387,6 +390,7 @@ private struct SystemVolumeSlider: NSViewRepresentable {
     func updateNSView(_ slider: SystemVolumeControl, context: Context) {
         let label = deviceName.map { L10n.text("System volume for %@", $0) } ?? L10n.text("System volume")
         let description = software ? label + " · " + L10n.text("Software Volume") : label
+        slider.finishDrag = finishDrag
         slider.setAccessibilityLabel(description)
         slider.toolTip = description
         slider.update(volume: volume, token: token, cancellationRevision: cancellationRevision,
@@ -396,6 +400,7 @@ private struct SystemVolumeSlider: NSViewRepresentable {
     static func dismantleNSView(_ slider: SystemVolumeControl, coordinator: ()) {
         slider.cancelInput()
         slider.clearHover()
+        slider.finishDrag = nil
         slider.submit = nil
     }
 }
@@ -410,7 +415,11 @@ private final class SystemVolumeControl: NSSlider {
     private var liveCancellationRevision: Binding<UInt>?
     private var trackingMouse = false
     private var mouseToken: SystemOutputToken?
-    private var mouseCommitted = false
+    private var dragID = UUID()
+    private var lastSubmitted: Double?
+    private var nextWrite: TimeInterval = 0
+    private var trailingWrite: Timer?
+    var finishDrag: ((UUID, SystemOutputToken) -> Void)?
     private var heldKey: (code: UInt16, token: SystemOutputToken)?
     var submit: SystemVolumeSubmit?
 
@@ -478,22 +487,32 @@ private final class SystemVolumeControl: NSSlider {
 
     func cancelInput() {
         mouseToken = nil
-        mouseCommitted = false
+        trailingWrite?.invalidate()
+        trailingWrite = nil
+        lastSubmitted = nil
+        nextWrite = 0
         heldKey = nil
     }
 
     override func mouseDown(with event: NSEvent) {
+        trackVolume { super.mouseDown(with: event) }
+    }
+
+    fileprivate func trackVolume(_ track: () -> Void) {
         guard canInteract, let deviceToken else { return }
         cancelInput()
         trackingMouse = true
         mouseToken = deviceToken
-        defer {
-            trackingMouse = false
-            mouseToken = nil
-            if !mouseCommitted { doubleValue = reportedVolume }
+        dragID = UUID()
+        track()
+        // Flush the final position even when mouse-up falls between throttled writes.
+        if let token = mouseToken, token == self.deviceToken, canInteract {
+            submitDragPosition()
+            if mouseToken == token, canInteract { finishDrag?(dragID, token) }
         }
-        // NSSlider draws its own local value while tracking and sends its action on mouse-up.
-        super.mouseDown(with: event)
+        trackingMouse = false
+        cancelInput()
+        doubleValue = reportedVolume
     }
 
     override func keyDown(with event: NSEvent) {
@@ -533,12 +552,30 @@ private final class SystemVolumeControl: NSSlider {
     }
 
     @objc func valueChanged(_ sender: NSSlider) {
-        guard trackingMouse, let token = mouseToken else {
-            doubleValue = reportedVolume
-            return
+        guard trackingMouse, mouseToken != nil, canInteract else { cancelInput(); return }
+        let delay = nextWrite - ProcessInfo.processInfo.systemUptime
+        if delay <= 0 {
+            submitDragPosition()
+        } else if trailingWrite == nil {
+            // NSSlider tracks in a nested run loop. Keep just the latest position,
+            // including when the pointer stops moving while the button stays down.
+            let timer = Timer(fire: Date(timeIntervalSinceNow: delay), interval: 0, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.submitDragPosition() }
+            }
+            trailingWrite = timer
+            RunLoop.main.add(timer, forMode: .eventTracking)
         }
-        mouseToken = nil
-        mouseCommitted = commit(doubleValue, token: token)
+    }
+
+    private func submitDragPosition() {
+        trailingWrite?.invalidate()
+        trailingWrite = nil
+        guard let token = mouseToken, token == deviceToken, canInteract else { cancelInput(); return }
+        let value = doubleValue
+        guard value != (lastSubmitted ?? reportedVolume) else { return }
+        lastSubmitted = value
+        nextWrite = ProcessInfo.processInfo.systemUptime + 1.0 / 30
+        _ = commit(value, token: token)
     }
 
     override func accessibilityValueDescription() -> String? {
@@ -569,12 +606,17 @@ private final class SystemVolumeControl: NSSlider {
             return false
         }
         let normalized = min(1, max(0, value))
-        guard normalized != reportedVolume else { return true }
-        let result = submit(normalized, token)
-        if token == deviceToken, let currentVolume = result.volume {
-            reportedVolume = currentVolume
+        guard trackingMouse || normalized != reportedVolume else { return true }
+        let result = submit(normalized, token, trackingMouse ? dragID : nil)
+        if token == deviceToken {
+            if let currentVolume = result.volume {
+                reportedVolume = currentVolume
+            } else if result.accepted {
+                // Software gain is applied asynchronously by the audio controller.
+                reportedVolume = normalized
+            }
         }
-        doubleValue = reportedVolume
+        if !trackingMouse { doubleValue = reportedVolume }
         return result.accepted
     }
 }

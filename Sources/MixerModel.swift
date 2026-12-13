@@ -646,9 +646,26 @@ import Combine
         Task { await controller.disableSoftwareOutput(token: token) }
     }
 
+    private var pendingSoftwareVolume: (value: Double, token: SystemOutputToken)?
+    private var sendingSoftwareVolume = false
+
     func changeSoftwareOutput(_ change: SystemOutputChange, token: SystemOutputToken) {
         guard !closed else { return }
-        Task { await controller.changeSoftwareOutput(change, token: token) }
+        guard case .volume(let value) = change else {
+            Task { await controller.changeSoftwareOutput(change, token: token) }
+            return
+        }
+        // While the audio actor is busy, only the newest slider position matters.
+        pendingSoftwareVolume = (value, token)
+        guard !sendingSoftwareVolume else { return }
+        sendingSoftwareVolume = true
+        Task {
+            defer { sendingSoftwareVolume = false }
+            while !closed, let next = pendingSoftwareVolume {
+                pendingSoftwareVolume = nil
+                await controller.changeSoftwareOutput(.volume(next.value), token: next.token)
+            }
+        }
     }
 
     func copyDiagnostics() -> Bool {

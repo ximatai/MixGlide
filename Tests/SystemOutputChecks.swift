@@ -66,6 +66,8 @@ import Foundation
         checkVolumeAndMute()
         checkSoftwareVolume()
         checkSoftwareOutputExit()
+        checkVolumeDrag()
+        await checkDelayedDrag()
         await checkConfirmedVolumeFeedback()
     }
 
@@ -77,6 +79,85 @@ import Foundation
             guard ContinuousClock.now < deadline else { fatalError("Timed out waiting for \(description)") }
             try? await Task.sleep(for: .milliseconds(5))
         }
+    }
+
+    private static func checkVolumeDrag() {
+        let mock = MockSystemOutput()
+        let a = SystemOutputDevice(objectID: 11, uid: "a")
+        mock.reading = SystemOutputReading(device: a, name: "A", volume: 0.2, muted: false)
+        var played = 0
+        let model = SystemOutputModel(backend: mock, volumeFeedbackEnabled: { true },
+                                      playVolumeFeedback: { played += 1 })
+        model.start()
+        defer { model.stop() }
+        let token = model.state.token!, drag = UUID()
+        for value in [0.3, 0.5, 0.4] {
+            assert(model.setVolume(value, token: token, dragID: drag))
+            assert(mock.reading?.volume == value && played == 0)
+        }
+        model.finishVolumeDrag(UUID(), token: token)
+        assert(played == 0)
+        model.finishVolumeDrag(drag, token: token)
+        model.finishVolumeDrag(drag, token: token)
+        assert(played == 1 && mock.writes.count == 3)
+        mock.deferReadback = true
+        let back = UUID()
+        assert(model.setVolume(0.7, token: token, dragID: back))
+        assert(model.setVolume(0.4, token: token, dragID: back))
+        assert(mock.writes.last?.1 == .volume(0.4))
+        model.finishVolumeDrag(back, token: token)
+        mock.deferReadback = false
+        let interrupted = UUID()
+        assert(model.setVolume(0.6, token: token, dragID: interrupted))
+        let count = played
+        mock.topologyEpoch += 1
+        model.finishVolumeDrag(interrupted, token: token)
+        assert(!model.setVolume(0.8, token: token, dragID: interrupted))
+        assert(played == count && mock.reading?.volume == 0.6)
+        print("PASS: live drag writes, single release feedback, pending reversal and stale device cancellation")
+    }
+
+    private static func checkDelayedDrag() async {
+        let mock = MockSystemOutput()
+        mock.reading = SystemOutputReading(device: SystemOutputDevice(objectID: 11, uid: "a"),
+                                           name: "A", volume: 0.2, muted: false)
+        mock.deferReadback = true
+        var played = 0
+        let model = SystemOutputModel(backend: mock, confirmationTimeout: .milliseconds(40),
+                                      volumeFeedbackEnabled: { true }, playVolumeFeedback: { played += 1 })
+        model.start()
+        defer { model.stop() }
+        let token = model.state.token!
+        func drag(_ values: [Double]) {
+            let id = UUID()
+            for value in values { precondition(model.setVolume(value, token: token, dragID: id)) }
+            model.finishVolumeDrag(id, token: token)
+        }
+        func report(_ value: Double) {
+            mock.reading?.volume = value
+            mock.publish()
+        }
+        drag([0.4, 0.6])
+        report(0.4)
+        precondition(model.state.issue == nil)
+        report(0.6)
+        precondition(model.state.issue == nil && model.state.volume == 0.6)
+        drag([0.7, 0.6])
+        precondition(played == 0)
+        report(0.7)
+        report(0.6)
+        try? await Task.sleep(for: .milliseconds(90))
+        precondition(model.state.issue == nil && played == 0)
+        drag([0.8, 0.6])
+        report(0.8)
+        await waitForTransition("failed reversal") { model.state.issue == .volumeUnconfirmed }
+        precondition(model.state.volume == 0.8 && played == 0)
+        drag([0.3, 0.8])
+        mock.topologyEpoch += 1
+        report(0.3)
+        try? await Task.sleep(for: .milliseconds(90))
+        precondition(model.state.issue == nil && played == 0)
+        print("PASS: intermediate drag notifications, delayed reversal success/failure and device change")
     }
 
     private static func checkConfirmedVolumeFeedback() async {

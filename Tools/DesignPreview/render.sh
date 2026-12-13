@@ -143,7 +143,8 @@ if sys.argv[2]:
 else:
     output_source = production(output_view)
 if "private var hoverArea" in output_source:
-    output_source += """
+    live_drag = "func trackVolume(" in output_source
+    hover_checks = """
 @MainActor private final class PreviewHoverWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var isVisible: Bool { true }
@@ -157,9 +158,10 @@ extension SystemOutputView {
         guard let content = window.contentView else { throw NSError(domain: "PreviewWindow", code: 1) }
         content.addSubview(slider)
         let token = SystemOutputToken(identity: UUID())
-        slider.update(volume: 0.4, token: token, cancellationRevision: .constant(0), enabled: true) { _, _ in
+        slider.update(volume: 0.4, token: token, cancellationRevision: .constant(0), enabled: true) { SUBMIT_ARGS in
             fatalError("Pointer enter or exit must not commit a system volume change.")
         }
+        DRAG_CHECK
         slider.updateTrackingAreas()
         let center = NSPoint(x: 50, y: 22)
         guard content.hitTest(content.convert(center, to: nil)) === slider,
@@ -175,7 +177,7 @@ extension SystemOutputView {
         guard slider.layer?.backgroundColor != nil else { throw NSError(domain: "PreviewHoverEnter", code: 3) }
         slider.mouseExited(with: exit)
         guard slider.layer?.backgroundColor == nil else { throw NSError(domain: "PreviewHoverExit", code: 4) }
-        slider.update(volume: 0.4, token: token, cancellationRevision: .constant(0), enabled: false) { _, _ in
+        slider.update(volume: 0.4, token: token, cancellationRevision: .constant(0), enabled: false) { SUBMIT_ARGS in
             fatalError("Disabled slider must not commit.")
         }
         slider.mouseEntered(with: enter)
@@ -184,6 +186,10 @@ extension SystemOutputView {
     }
 }
 """
+    output_source += hover_checks.replace("SUBMIT_ARGS", "_, _, _" if live_drag else "_, _").replace(
+        "DRAG_CHECK", "verifyVolumeDrag(in: content)" if live_drag else "")
+    if live_drag:
+        output_source += Path("Tests/SystemSliderChecks.swift").read_text()
 else:
     output_source += """
 extension SystemOutputView {

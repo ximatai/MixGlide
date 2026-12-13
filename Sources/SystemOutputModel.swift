@@ -183,7 +183,9 @@ struct SystemOutputMonitoring {
         let epoch: UInt64
         let previous: Double
         let target: Double
+        let dragID: UUID?
     }
+    private var dragFeedback: (id: UUID, request: VolumeRequest)?
     private var pendingVolume: VolumeRequest?
     private var latestVolumeSubmission: UUID?
     private var volumeConfirmationTask: Task<Void, Never>?
@@ -215,6 +217,7 @@ struct SystemOutputMonitoring {
         finishOutputRequest()
         finishVolumeRequest()
         latestVolumeSubmission = nil
+        dragFeedback = nil
         backend.stopObserving()
         device = nil
         epoch = nil
@@ -232,6 +235,7 @@ struct SystemOutputMonitoring {
         }
         finishVolumeRequest()
         latestVolumeSubmission = nil
+        dragFeedback = nil
         let request = OutputRequest(uid: uid, origin: device)
         pendingOutput = request
         var pendingState = state
@@ -267,12 +271,13 @@ struct SystemOutputMonitoring {
         confirmationTask = nil
     }
 
-    @discardableResult func setVolume(_ value: Double, token: SystemOutputToken) -> Bool {
+    @discardableResult func setVolume(_ value: Double, token: SystemOutputToken, dragID: UUID? = nil) -> Bool {
+        dragFeedback = nil
         guard value.isFinite, (0...1).contains(value), state.volume != nil,
               let (device, epoch, live) = currentReading(token: token), let previous = live.volume,
-              !volumeMatches(previous, value) else { return false }
+              !volumeMatches(previous, value) || pendingVolume != nil else { return false }
         finishVolumeRequest()
-        let request = VolumeRequest(device: device, epoch: epoch, previous: previous, target: value)
+        let request = VolumeRequest(device: device, epoch: epoch, previous: previous, target: value, dragID: dragID)
         latestVolumeSubmission = request.id
         let accepted = backend.write(.volume(value), to: device, epoch: epoch)
         guard latestVolumeSubmission == request.id else { return false }
@@ -281,12 +286,17 @@ struct SystemOutputMonitoring {
             return false
         }
         pendingVolume = request
-        refresh(writeResult: (device, nil), feedbackID: request.id)
+        refresh(writeResult: (device, nil), feedbackID: dragID == nil ? request.id : nil)
+        if let dragID, latestVolumeSubmission == request.id, state.token == token,
+           pendingVolume == nil, state.issue == nil,
+           state.volume.map({ volumeMatches($0, value) }) == true {
+            dragFeedback = (dragID, request)
+        }
         if pendingVolume?.id == request.id {
             volumeConfirmationTask = Task { [weak self, confirmationTimeout] in
                 do { try await Task.sleep(for: confirmationTimeout) } catch { return }
                 guard let self, pendingVolume?.id == request.id else { return }
-                refresh()
+                refresh(finalVolumeCheck: request.id)
                 if pendingVolume?.id == request.id {
                     finishVolumeRequest()
                     refresh(writeResult: (device, .volumeUnconfirmed))
@@ -334,7 +344,7 @@ struct SystemOutputMonitoring {
     }
 
     private func refresh(writeResult: (device: SystemOutputDevice, issue: SystemOutputIssue?)? = nil,
-                         selectionFailed: Bool = false, feedbackID: UUID? = nil) {
+                         selectionFailed: Bool = false, feedbackID: UUID? = nil, finalVolumeCheck: UUID? = nil) {
         guard let session else { return }
         let before = backend.topologyEpoch
         var inventory = backend.outputInventory()
@@ -377,11 +387,18 @@ struct SystemOutputMonitoring {
             if reading?.device != request.device || request.epoch != after || token == nil {
                 finishVolumeRequest()
             } else if let volume = reading?.volume {
+                // A reversal can match the old device value before either write has landed.
+                // Keep observing through the confirmation deadline in that ambiguous case.
+                let reversal = volumeMatches(request.previous, request.target)
                 if volumeMatches(volume, request.target) {
-                    if feedbackID == request.id { feedbackRequest = request }
-                    finishVolumeRequest()
-                    if issue == .volumeUnconfirmed { issue = nil }
-                } else if !volumeMatches(volume, request.previous) {
+                    if !reversal || finalVolumeCheck == request.id {
+                        if feedbackID == request.id && !reversal { feedbackRequest = request }
+                        finishVolumeRequest()
+                        if issue == .volumeUnconfirmed { issue = nil }
+                    }
+                } else if request.dragID == nil && !volumeMatches(volume, request.previous) {
+                    // Only discrete writes can fail immediately. Earlier slider writes
+                    // may still be arriving, so drags get the full confirmation window.
                     issue = .volumeUnconfirmed
                     finishVolumeRequest()
                 }
@@ -403,7 +420,19 @@ struct SystemOutputMonitoring {
         device = reading?.device
         epoch = after
         if next != state { state = next }
-        if let request = feedbackRequest, latestVolumeSubmission == request.id,
+        if let feedbackRequest, let token {
+            playFeedbackIfCurrent(feedbackRequest, token: token, session: session)
+        }
+    }
+
+    func finishVolumeDrag(_ id: UUID, token: SystemOutputToken) {
+        guard let feedback = dragFeedback, feedback.id == id, let session else { return }
+        dragFeedback = nil
+        playFeedbackIfCurrent(feedback.request, token: token, session: session)
+    }
+
+    private func playFeedbackIfCurrent(_ request: VolumeRequest, token: SystemOutputToken, session: UUID) {
+        if latestVolumeSubmission == request.id,
            self.session == session, state.token == token, pendingOutput == nil, volumeFeedbackEnabled(),
            backend.topologyEpoch == request.epoch,
            let live = backend.read(), live.device == request.device,
