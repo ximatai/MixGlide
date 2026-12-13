@@ -18,7 +18,7 @@ image="MixGlide-$version-arm64.dmg"
 verify_commit() {
   [[ "$(gh api "$base/commits/main" --jq .sha)" == "$sha" ]] || die "main has moved"
   [[ "$(gh api "$base/commits/refs%2Ftags%2F$tag" --jq .sha)" == "$sha" ]] || die "Tag does not match main"
-  [[ "$(gh api "$base/actions/workflows/ci.yml/runs?head_sha=$sha&event=push" --jq '.workflow_runs[0].conclusion')" == success ]] ||
+  [[ "$(gh api "$base/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&branch=main" --jq '.workflow_runs[0].conclusion')" == success ]] ||
     die "The most recent push CI for this commit has not passed"
 }
 draft() {
@@ -32,6 +32,10 @@ draft() {
 }
 verify_commit
 before="$(draft)" || die "Expected the DMG, SHA256SUMS and appcast.xml in the draft"
+if [[ "${EXPECT_STABLE:-}" == 1 ]]; then
+  jq -e --arg sha "$sha" '.isPrerelease == false and .targetCommitish == $sha' <<< "$before" >/dev/null ||
+    die "Expected the stable draft for the approved commit"
+fi
 dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mixglide-release.XXXXXX")"
 trap 'rm -rf "$dir"' EXIT
 gh release download "$tag" --repo "$repo" --dir "$dir" --pattern "$image" --pattern SHA256SUMS --pattern appcast.xml

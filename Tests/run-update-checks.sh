@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# == 2 && -d "$1" && -x "$2/generate_appcast" ]] || exit 2
 app="${1:a}"
+./scripts/check-sparkle-tool.sh "$2"
 export GENERATOR="${2:a}/generate_appcast"
 work="$(mktemp -d "${TMPDIR:-/tmp}/mixglide-updates.XXXXXX")"
 trap 'rm -rf "$work"' EXIT

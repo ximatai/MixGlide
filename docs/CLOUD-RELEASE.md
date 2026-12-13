@@ -5,8 +5,8 @@ is the baseline. Local Developer ID packaging remains available in [RELEASE.md](
 
 ## One-time setup
 
-Protect main with a reviewed pull request, code owner review, stale review dismissal,
-and the current Apple Silicon check from GitHub Actions. Administrators retain an
+For solo maintenance, require a pull request and a passing Apple Silicon check on
+main, with zero required peer approvals. Administrators retain an
 emergency path. Review all changes to build inputs, scripts, workflows and owners
 before approving production. Repository administrators can change these settings.
 
@@ -33,15 +33,23 @@ scripts/updates.plist. If a key is missing, stop and restore the backup. Never r
 it just to make a release pass. Treat every production approval as authorization for
 the selected workflow revision to use the signing material.
 
+## Verify the setup without publishing
+
+Run **Build and distribute MixGlide** from main with the version in Info.plist
+(e.g. v0.4.0) and the default **verify** mode. Check the SHA and approve production.
+This signs and submits the app and DMG to Apple for real notarization, validates both
+tickets and tests Sparkle signing. It creates no tag, release or Pages deployment.
+The signed files stay on the temporary runner.
+
 ## Release
 
 1. Merge the new version, higher numeric build number and bilingual
    docs/RELEASE-X.Y.Z.md through a PR. Complete the [hardware checks](RELEASE.md#before-tagging)
    and wait for main CI at the release commit. Avoid merging other changes until rollout finishes.
 2. Run **Build and distribute MixGlide** on main with the exact tag, for example
-   v0.4.1. Leave **Publish** off for the first real run. This creates a real tag and
+   v0.4.1. Select **draft** for a staged release. This creates a real tag and
    signed draft, not a simulation. The archive job runs without environment credentials.
-3. Inspect the SHA, tag, workflow changes and publish flag. Approve production.
+3. Inspect the SHA, tag, workflow changes and mode. Approve production.
    A fresh hosted Mac checks the archive digest, signs, notarizes, staples, validates
    the mounted app and signs the feed. It rejects a non-increasing build or an
    unreachable previous feed. A missing tag is created on the approved SHA.
@@ -49,16 +57,18 @@ the selected workflow revision to use the signing material.
    checks the original main push explicitly.
 4. For a draft, test installation separately, then run **Verify GitHub Release**
    on main with the same tag and Publish enabled. Approve production. Follow with
-   **Publish signed update feed** for that tag, first_feed off. If Publish was
-   enabled in step 2, the workflow publishes after verification and calls the feed
+   **Publish signed update feed** for that tag, first_feed off. If **publish** was
+   selected in step 2, the workflow publishes after verification and calls the feed
    workflow automatically. Approve github-pages after checking the public release.
 5. Verify Latest, download and validate all three public assets, compare the live
    appcast with the signed XML and update both README links through a PR.
 
 If a draft exists, inspect its three attachments and resume verification instead
 of recreating it. Never overwrite a published asset. If publication succeeded but
-Pages failed, retry only the update feed workflow. For a failed archive transfer,
-rerun all jobs so the artifact and digest belong to the same attempt.
+Pages failed, retry only the update feed workflow. A retry uses the archive name
+and digest reported by the build job. After its one-day retention, rerun all jobs.
+When upgrading Sparkle, review the new generator and update its digest in
+`scripts/check-sparkle-tool.sh` together with the dependency lockfile.
 
 ## Offline rehearsal
 
