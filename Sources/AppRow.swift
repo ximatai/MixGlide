@@ -27,32 +27,81 @@ private struct ClassicIdentityLayout: Layout {
     }
 }
 
+private struct MeterForeground: PreferenceKey {
+    static let defaultValue: [Anchor<CGRect>] = []
+    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
 @MainActor private struct AppLevelMeter: View {
     let model: MixerModel
     let appID: String
-    let muted: Bool
+    let style: MixerAppearance.MeterStyle?
+    let foreground: [CGRect]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var peak: Float?
+    @State private var lights: MeterLights
+    @State private var targets: [Float] = []
+    @State private var animating = false
 
-    init(model: MixerModel, appID: String, muted: Bool) {
+    init(model: MixerModel, appID: String, style: MixerAppearance.MeterStyle?, foreground: [CGRect] = []) {
         self.model = model
         self.appID = appID
-        self.muted = muted
-        _peak = State(initialValue: model.meterPeaks.value[appID])
+        self.style = style
+        self.foreground = foreground
+        _lights = State(initialValue: MeterLights(style: style))
+    }
+
+    private func receive(_ values: [Float]) {
+        guard values != targets else { return }
+        targets = values
+        if !animating {
+            animating = lights.update(values, elapsed: 1.0 / 30, reduceMotion: reduceMotion)
+        }
     }
 
     var body: some View {
-        let level = peak.map { min(1, max(0, 1 + log10(max($0, 0.001)) / 3)) } ?? 0
-        GeometryReader { geometry in
-            Capsule().fill(.primary.opacity(0.13))
-                .overlay(alignment: .bottom) {
-                    Capsule().fill(Color.teal.opacity(muted ? 0.48 : 0.9))
-                        .frame(height: geometry.size.height * CGFloat(level))
+        Group {
+            if let style {
+                CapsuleLevel(style: style, lights: lights, foreground: foreground)
+                    .onReceive(model.meterBands) { readings in
+                        receive(style.regions(readings[appID] ?? []))
+                    }
+            } else {
+                let column = lights.columns[0]
+                GeometryReader { geometry in
+                    let height = geometry.size.height
+                    Capsule().fill(.primary.opacity(0.13))
+                        .overlay(alignment: .bottom) {
+                            Capsule().fill(.teal).frame(height: height * column.height)
+                        }
+                        .overlay(alignment: .bottom) {
+                            if column.cap > column.height {
+                                Capsule().fill(.primary.opacity(0.8)).frame(height: 1.5)
+                                    .offset(y: -(height - 1.5) * column.cap)
+                            }
+                        }
+                        .opacity(targets.isEmpty && column.cap == 0 ? 0 : 1)
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: level)
+                .onReceive(model.meterPeaks) { readings in
+                    receive(readings[appID].map { [Float(MeterScale.level($0))] } ?? [])
+                }
+            }
         }
-        .opacity(peak == nil ? 0 : 1)
-        .onReceive(model.meterPeaks.map { $0[appID] }.removeDuplicates()) { peak = $0 }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: animating) {
+            // Stop the display clock as soon as both the bars and caps settle.
+            var previous = ContinuousClock.now
+            while animating && !Task.isCancelled {
+                do { try await Task.sleep(until: previous.advanced(by: .milliseconds(33)), clock: .continuous) }
+                catch { return }
+                let now = ContinuousClock.now
+                let elapsed = previous.duration(to: now) / .seconds(1)
+                previous = now
+                animating = lights.update(targets, elapsed: elapsed, reduceMotion: reduceMotion)
+            }
+        }
     }
 }
 
@@ -135,27 +184,43 @@ private struct ClassicIdentityLayout: Layout {
             ZStack {
                 if capsule { capsuleTrack(percent) }
                 HStack(spacing: capsule ? 8 : 6) {
-                    if model.liveMetersEnabled {
-                        Color.clear
-                            .frame(width: 4, height: capsule ? 22 : 26)
-                            .overlay {
-                                if app.controllable {
-                                    AppLevelMeter(model: model, appID: app.id, muted: preference.muted)
-                                }
+                    if !capsule && model.liveMetersEnabled {
+                        Color.clear.frame(width: 4, height: 26).overlay {
+                            if app.controllable {
+                                AppLevelMeter(model: model, appID: app.id, style: nil)
+                                    .opacity(preference.muted ? 0.48 : 0.9)
                             }
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
+                        }
                     }
-                    if capsule { muteButton(percent) } else { appIcon }
+                    if capsule {
+                        muteButton(percent)
+                            .anchorPreference(key: MeterForeground.self, value: .bounds) { [$0] }
+                    } else { appIcon }
                     identity(state, issue: issue)
                     if !capsule { classicSlider(percent) }
-                    if issue != nil { issueSlot(issue) }
+                    if issue != nil {
+                        issueSlot(issue)
+                            .anchorPreference(key: MeterForeground.self, value: .bounds) { [$0] }
+                    }
                     volumeValue(percent)
+                        .anchorPreference(key: MeterForeground.self, value: .bounds) { showValue ? [$0] : [] }
                         .opacity(showValue ? 1 : 0.001)
                         .allowsHitTesting(showValue)
                     if !capsule { muteButton(percent) }
                 }
                 .padding(.horizontal, capsule ? 10 : 8)
+                .frame(height: model.appearance.layout.controlHeight)
+                .backgroundPreferenceValue(MeterForeground.self) { anchors in
+                    if capsule && model.liveMetersEnabled && app.controllable {
+                        GeometryReader { proxy in
+                            AppLevelMeter(model: model, appID: app.id, style: model.appearance.meterStyle,
+                                          foreground: anchors.map { proxy[$0] })
+                                .id(model.appearance.meterStyle)
+                                .opacity(sliderEditing || volumeDraft?.appID == app.id ? 0.22 : (preference.muted ? 0.4 : 1))
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
             }
             .frame(height: model.appearance.layout.controlHeight)
             .background {
@@ -242,11 +307,15 @@ private struct ClassicIdentityLayout: Layout {
             .accessibilityLabel(audioStreamActive ? L10n.text("%@, audio stream active", app.name) : app.name)
             .accessibilityValue([state.title, model.isPinned(app) ? L10n.text("Pinned") : nil].compactMap { $0 }.joined(separator: ", "))
             .allowsHitTesting(!capsule)
+            .anchorPreference(key: MeterForeground.self, value: .bounds) { [$0] }
 
             // Reserve the trailing controls even at rest so revealing them never
             // moves the name, track, or percentage.
-            if capsule { Spacer(minLength: 0) }
+            if capsule {
+                Spacer(minLength: 0)
+            }
             outputMenu(issue: issue, followsSystem: followsSystem, warning: warning)
+                .anchorPreference(key: MeterForeground.self, value: .bounds) { followsSystem && !revealActions ? [] : [$0] }
                 .fixedSize()
                 .layoutPriority(1)
         }

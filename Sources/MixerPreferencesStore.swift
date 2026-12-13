@@ -33,11 +33,12 @@ struct MixerPreferencesStore {
                 layout: (values["layout"] as? String).flatMap(MixerAppearance.Layout.init(rawValue:)) ?? .capsule,
                 palette: (values["palette"] as? String).flatMap(MixerAppearance.Palette.init(rawValue:)) ?? .system,
                 showPercent: values["percent"] as? Bool ?? true,
-                showSystemAudioProcesses: values["systemAudioProcesses"] as? Bool ?? false)
+                showSystemAudioProcesses: values["systemAudioProcesses"] as? Bool ?? false,
+                meterStyle: (values["meterStyle"] as? String).flatMap(MixerAppearance.MeterStyle.init(rawValue:)) ?? .gradient)
         }
         nonmutating set {
             defaults.set(["layout": newValue.layout.rawValue, "palette": newValue.palette.rawValue,
-                          "percent": newValue.showPercent,
+                          "meterStyle": newValue.meterStyle.rawValue, "percent": newValue.showPercent,
                           "systemAudioProcesses": newValue.showSystemAudioProcesses],
                          forKey: "MixGlide.Appearance.v1")
         }

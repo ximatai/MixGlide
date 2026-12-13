@@ -196,7 +196,19 @@ import ServiceManagement
             }
             .accessibilityLabel(L10n.text("Live Levels"))
             .accessibilityHint(L10n.text("Until quit"))
+            if model.appearance.layout == .capsule {
+                MeterStylePicker(selection: $model.appearance.meterStyle)
+            }
         }
+    }
+
+    private func previewLights(_ volume: Int) -> MeterLights {
+        let style = model.appearance.meterStyle
+        var lights = MeterLights(style: style)
+        let scale = 0.55 + Float(volume) / 180
+        lights.update(style.regions(MeterLights.previewBands(scale)), elapsed: 0.18)
+        lights.update(style.regions(MeterLights.previewBands(scale * 0.7)), elapsed: 0.065)
+        return lights
     }
 
     private func layoutOption(_ layout: MixerAppearance.Layout, _ title: String) -> some View {
@@ -217,7 +229,7 @@ import ServiceManagement
                     Divider()
                     ForEach([65, 38, 82], id: \.self) { volume in
                         HStack(spacing: 6) {
-                            if model.liveMetersEnabled {
+                            if layout == .classic && model.liveMetersEnabled {
                                 Capsule().fill(.secondary.opacity(0.18))
                                     .frame(width: 2, height: 14)
                                     .overlay(alignment: .bottom) {
@@ -244,7 +256,9 @@ import ServiceManagement
                                                 }
                                         }
                                 }.frame(height: 3)
-                            } else { Spacer() }
+                            } else {
+                                Spacer(minLength: 0)
+                            }
                             if model.appearance.showPercent {
                                 Text(L10n.percent(Double(volume))).font(.system(size: 9).monospacedDigit())
                             }
@@ -256,6 +270,13 @@ import ServiceManagement
                         .background {
                             if layout == .capsule {
                                 CapsuleRail(fraction: CGFloat(volume) / 100, muted: false, hovered: false, selected: false)
+                                    .overlay {
+                                        GeometryReader { proxy in
+                                            CapsuleLevel(style: model.appearance.meterStyle, lights: previewLights(volume),
+                                                foreground: [CGRect(x: 0, y: 0, width: 60, height: 22),
+                                                    CGRect(x: proxy.size.width - 32, y: 0, width: 32, height: 22)])
+                                        }
+                                    }
                             }
                         }
                     }

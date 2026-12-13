@@ -520,6 +520,9 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
             get: { model.liveMetersEnabled },
             set: { if $0 != model.liveMetersEnabled { model.toggleLiveMeters() } }
         ))
+        if model.liveMetersEnabled && model.appearance.layout == .capsule {
+            MeterStylePicker(selection: $model.appearance.meterStyle)
+        }
         if showMeterWarning {
             Button { showingMeterHelp = true } label: {
                 Label(L10n.text("Live levels unavailable"), systemImage: "exclamationmark.triangle")

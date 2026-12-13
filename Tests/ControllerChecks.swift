@@ -87,10 +87,47 @@ private func checkSpectrum() {
         precondition(checksum > 700)
         print("PASS: stereo FFT, silence, polarity, low/mid/high at", rate, "Hz. 1000 windows:", start.duration(to: .now))
     }
+    for style in MixerAppearance.MeterStyle.allCases {
+        for index in [0, 30, 59] {
+            var bands = [Float](repeating: 0, count: SpectrumLayout.bandCount)
+            bands[index] = 1
+            let targets = style.regions(bands)
+            precondition(targets.count == style.regionCount)
+            precondition(targets.filter { $0 > 0 }.count == 1)
+            precondition(targets[index * targets.count / bands.count] >= 0.65)
+            var effect = MeterLights(style: style)
+            precondition(!effect.update(targets, elapsed: 0.2))
+            precondition(!effect.update([], elapsed: 1))
+            precondition(effect.columns.allSatisfy { $0.height == 0 && $0.cap == 0 })
+        }
+    }
+    var glow = MeterLights(style: .glow)
+    precondition(glow.update([1, 0, 0], elapsed: 0.033))
+    precondition(glow.columns[0].height < 0.3)
+    precondition(!glow.update([1, 0, 0], elapsed: 0.2, reduceMotion: true))
+    precondition(glow.update([], elapsed: 0.3) && glow.columns[0].cap == glow.columns[0].height)
+    var classic = MeterLights(style: nil)
+    classic.update([1], elapsed: 0.033)
+    classic.update([], elapsed: 0.12)
+    precondition(classic.columns.count == 1 && classic.columns[0].cap == 1 && classic.columns[0].height < 1)
+    print("PASS: capsule low/mid/high grouping, glow response, silence and classic peak hold")
+    var lights = MeterLights()
+    lights.update([1, 0, .nan], elapsed: 0.030)
+    precondition(lights.columns[0].height == 1 && lights.columns[1].height == 0 && lights.columns[2].height == 0)
+    lights.update([], elapsed: 0.18)
+    precondition(lights.columns[0].cap == 1 && lights.columns[0].height < 0.3)
+    var slower = lights
+    lights.update([], elapsed: 0.05)
+    lights.update([], elapsed: 0.05)
+    slower.update([], elapsed: 0.10)
+    precondition(abs(lights.columns[0].cap - slower.columns[0].cap) < 0.0001)
+    precondition(lights.columns[0].height == 0 && lights.columns[0].cap < 1)
+    precondition(!lights.update([], elapsed: 0.4))
+    precondition(!lights.update([0.5], elapsed: 0, reduceMotion: true) && lights.columns[0].cap == 0.5)
+    print("PASS: timed attack, release, hold, gravity, reduced motion and refresh independence")
 }
 
 func checkMixerStore() {
-    checkSpectrum()
     let domain = "local.mixglide.tests." + UUID().uuidString
     let defaults = UserDefaults(suiteName: domain)!
     defer { defaults.removePersistentDomain(forName: domain) }
@@ -99,7 +136,13 @@ func checkMixerStore() {
     let classic = MixerAppearance(layout: .classic, palette: .dark, showPercent: false, showSystemAudioProcesses: true)
     store.appearance = classic
     precondition(MixerPreferencesStore(defaults: defaults).appearance == classic)
-    defaults.set(["layout": "future", "palette": "light"], forKey: "MixGlide.Appearance.v1")
+    for style in MixerAppearance.MeterStyle.allCases {
+        store.appearance.meterStyle = style
+        precondition(MixerPreferencesStore(defaults: defaults).appearance.meterStyle == style)
+    }
+    precondition(MeterScale.level(.nan) == 0 && MeterScale.level(2) == 1)
+    checkSpectrum()
+    defaults.set(["layout": "future", "palette": "light", "meterStyle": "future"], forKey: "MixGlide.Appearance.v1")
     precondition(store.appearance == MixerAppearance(layout: .capsule, palette: .light, showPercent: true))
     var state = SoftwareOutputState(uid: "A")
     state.phase = .active

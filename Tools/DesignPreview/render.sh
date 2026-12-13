@@ -230,7 +230,7 @@ EXTRACT
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
-    Sources/MixerStatusPanel.swift Sources/Localization.swift Sources/OutputProfile.swift Sources/StartupOptions.swift Sources/ManagedApp.swift Sources/MixerSettingsView.swift -framework Carbon -framework ServiceManagement Sources/VolumePercent.swift Sources/ProcessOutputActivity.swift Sources/MixerAppearance.swift Sources/CapsuleWheel.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
+    Sources/MixerStatusPanel.swift Sources/Localization.swift Sources/OutputProfile.swift Sources/StartupOptions.swift Sources/ManagedApp.swift Sources/MixerSettingsView.swift -framework Carbon -framework ServiceManagement Sources/VolumePercent.swift Sources/ProcessOutputActivity.swift Sources/SpectrumLayout.swift Sources/MixerAppearance.swift Sources/CapsuleWheel.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
   if [[ "$1" == --readme ]]; then
     # Simulated apps only. Never use local review captures in documentation.
     mkdir -p "$out/readme"
@@ -246,6 +246,13 @@ EXTRACT
         "$preview" "system-fixed-comparison-reference-meters-$layout-$style" "$out/meters-$layout-$style.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
       done
     done
+    for effect in gradient outline waveform glow; do
+      for scheme in dark light; do
+        "$preview" "system-fixed-comparison-reference-meters-capsule-$effect-$scheme" "$out/meters-$effect-$scheme.png" -AppleLanguages '(zh-Hans)'
+      done
+    done
+    "$preview" verify-menus - -AppleLanguages '(zh-Hans)'
+    "$preview" verify-menus - -AppleLanguages '(en)'
     "$preview" verify-capsule meters
     exit 0
   fi

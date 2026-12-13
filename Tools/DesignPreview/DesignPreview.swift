@@ -61,6 +61,7 @@ struct Preference {
     @Published private(set) var liveMetersEnabled = false
     var showMeterPermissionGuidance = false
     var hasUnidentifiedWebAudio = false
+    let meterBands = CurrentValueSubject<[String: [Float]], Never>([:])
     let meterPeaks = CurrentValueSubject<[String: Float], Never>([:])
     func setMeterPanelVisible(_ visible: Bool) {}
     func toggleLiveMeters() { liveMetersEnabled.toggle() }
@@ -617,9 +618,11 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         print("PASS: first click opened", target)
     }
 
-    private static func verifyRowInput(classic: Bool, meters: Bool) throws {
+    private static func verifyRowInput(classic: Bool, meters: Bool,
+                                       style: MixerAppearance.MeterStyle = .gradient) throws {
         let model = MixerModel()
         if meters {
+            model.appearance.meterStyle = style
             model.toggleLiveMeters()
             model.meterPeaks.send(["safari": 0.5])
         }
@@ -645,6 +648,16 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         defer { window.orderOut(nil) }
         window.displayIfNeeded()
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+        if meters && !classic {
+            for index in 0..<16 {
+                model.meterBands.send(["safari": MeterLights.previewBands(Float(index % 8) / 7),
+                                       "archive": MeterLights.previewBands(0.8)])
+                model.meterPeaks.send(["safari": pow(10, -Float(index % 8) / 4), "archive": 0.12])
+            }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+            guard host.fittingSize == size else { throw NSError(domain: "MeterLayout", code: 1) }
+            print("PASS: meter layout", style)
+        }
         let y = model.appearance.layout.verticalInset + model.appearance.layout.rowHeight * 1.5 // Third row from the top.
         func send(_ type: NSEvent.EventType, _ x: CGFloat, dy: CGFloat = 0) throws {
             guard let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: y + dy), modifierFlags: [],
@@ -787,6 +800,35 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 return result
             }
             let header = titles(nil)
+            model.toggleLiveMeters()
+            let styleTitle = L10n.text("Level Style")
+            guard !header.contains(styleTitle) else { print("FAIL: style without levels"); exit(1) }
+            for style in MixerAppearance.MeterStyle.allCases.reversed() {
+                let menu = panel.previewMenu(for: nil)
+                menu.update()
+                guard let choices = menu.item(withTitle: styleTitle)?.submenu else {
+                    print("FAIL: missing style menu", menu.items); exit(1)
+                }
+                choices.update()
+                guard let index = choices.items.firstIndex(where: { $0.title == style.title }) else {
+                    print("FAIL: missing style", style, choices.items); exit(1)
+                }
+                choices.performActionForItem(at: index)
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                guard model.appearance.meterStyle == style, model.liveMetersEnabled else {
+                    print("FAIL: style selection", style, model.appearance.meterStyle); exit(1)
+                }
+            }
+            model.appearance.layout = .classic
+            guard !titles(nil).contains(styleTitle) else { print("FAIL: capsule style in classic"); exit(1) }
+            model.appearance.layout = .capsule
+            print("PASS: live meter style menu selections")
+            model.showMeterPermissionGuidance = true
+            guard titles(nil).contains(L10n.text("Live levels unavailable")) else {
+                print("FAIL: missing meter help"); exit(1)
+            }
+            model.showMeterPermissionGuidance = false
+            model.toggleLiveMeters()
             let pinned = titles(model.apps[0])
             let routed = titles(model.apps[1])
             guard header.contains(L10n.text("Settings…")), !header.contains(L10n.text("Find App…")),
@@ -852,9 +894,11 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         }
         if args[1] == "verify-capsule" {
             do {
-                for classic in [false, true] {
-                    try verifyRowInput(classic: classic, meters: args[2] == "meters")
+                let meters = args[2] == "meters"
+                for style in meters ? MixerAppearance.MeterStyle.allCases : [.gradient] {
+                    try verifyRowInput(classic: false, meters: meters, style: style)
                 }
+                try verifyRowInput(classic: true, meters: meters)
             }
             catch { print("FAIL: \(error)"); exit(1) }
             return
@@ -872,6 +916,10 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 model.appearance.layout = .classic
                 model.appearance.showPercent = false
                 model.toggleLiveMeters()
+            }
+            if let style = MixerAppearance.MeterStyle.allCases.first(where: { args[1].contains("-" + $0.rawValue + "-") }) {
+                model.appearance.layout = .capsule
+                model.appearance.meterStyle = style
             }
             if args[1].contains("empty") { model.ignoredApps = [:] }
             let page: MixerSettingsView.Page = args[1].contains("general") ? .general :
@@ -948,12 +996,22 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         }
         if args[1].contains("-meters-") {
             model.toggleLiveMeters()
+            if !args[1].contains("classic") {
+                if let style = MixerAppearance.MeterStyle.allCases.first(where: { args[1].contains("-" + $0.rawValue + "-") }) {
+                    model.appearance.meterStyle = style
+                }
+                model.meterBands.send(["safari": MeterLights.previewBands(1), "music": MeterLights.previewBands(0.65),
+                                       "chat": MeterLights.previewBands(0.8), "player": MeterLights.previewBands(0.4)])
+            }
             model.meterPeaks.send(["safari": 0.50, "music": 0.025, "chat": 0.15, "player": 0.003])
         }
         if args[1].hasPrefix("activity") {
             model.toggleLiveMeters()
             if args[1].hasSuffix("-dark") { model.showMeterPermissionGuidance = true }
-            else { model.meterPeaks.send(["safari": 0.32, "music": 0.05]) }
+            else {
+                model.meterPeaks.send(["safari": 0.32, "music": 0.05])
+                model.meterBands.send(["safari": MeterLights.previewBands(0.85), "music": MeterLights.previewBands(0.6)])
+            }
         }
         #if PRODUCTION_PANEL
         if args[1].hasPrefix("review-scene-create") {
