@@ -35,3 +35,5 @@ jobs:
         run: ./scripts/check-archive.sh --test-dmg
       - name: Test release safeguards with a simulated GitHub draft
         run: ./Tests/run-release-checks.sh
+      - name: Rehearse cloud release without production credentials
+        run: ./Tests/run-cloud-checks.sh

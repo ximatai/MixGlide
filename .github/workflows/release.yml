@@ -24,6 +24,7 @@ jobs:
     if: github.repository == 'ximatai/MixGlide' && github.ref == 'refs/heads/main'
     runs-on: xcode-27
     timeout-minutes: 10
+    environment: production
     # GitHub requires write access to read unpublished release assets.
     permissions:
       actions: read

@@ -12,7 +12,7 @@ if [[ $# == 2 && "$1" == --test-dmg ]]; then
   name="MixGlide-$version-arm64-LOCAL-ONLY"
   verification=--test-dmg
   team=""
-elif [[ ( $# == 3 && "$method" == --notarize && -n "${3:-}" ) ||
+elif [[ ( $# == 3 && ( "$method" == --notarize || "$method" == --cloud ) && -n "${3:-}" ) ||
         ( $# == 2 && "$method" == --notarize-asc ) ]]; then
   team="$2"
   [[ "$team" =~ '^[A-Z0-9]{10}$' ]] || die "Expected a ten-character Apple team ID"
@@ -21,7 +21,12 @@ elif [[ ( $# == 3 && "$method" == --notarize && -n "${3:-}" ) ||
   name="MixGlide-$version-arm64"
   [[ -z "$(git status --porcelain)" ]] || die "Use a clean checkout of v$version"
   revision="$(git rev-parse HEAD)"
-  [[ "$(git rev-parse --verify "refs/tags/v$version^{commit}")" == "$revision" ]] || die "HEAD must match v$version"
+  if [[ "$method" == --cloud ]]; then
+    [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_SHA:-}" == "$revision" &&
+       "${RELEASE_TAG:-}" == "v$version" && "${GITHUB_REF:-}" == refs/heads/main ]] || die "Wrong cloud release"
+  else
+    [[ "$(git rev-parse --verify "refs/tags/v$version^{commit}")" == "$revision" ]] || die "HEAD must match v$version"
+  fi
   identities="$(security find-identity -v -p codesigning | awk -v team="$team" '/"Developer ID Application: / && index($0, "(" team ")") {print $2}')"
   [[ "$identities" =~ '^[0-9A-Fa-f]{40}$' ]] || die "Expected exactly one valid Developer ID Application identity for the selected team"
   identity="$identities"
@@ -43,11 +48,17 @@ notarize() {
     python3 scripts/notarize-asc.py "$identity" "$submission" "$result"
     return
   fi
-  xcrun notarytool submit "$submission" --keychain-profile "$profile" --wait --timeout 45m --output-format json > "$result"
+  local -a auth=(--keychain-profile "$profile")
+  if [[ "$method" == --cloud ]]; then
+    auth=(--keychain-profile mixglide-ci --keychain "$profile")
+  fi
+  xcrun notarytool submit "$submission" "${auth[@]}" --wait --timeout 45m --output-format json > "$result"
   [[ "$(plutil -extract status raw "$result")" == Accepted ]] || die "Notarization failed. See $result"
 }
 
-if [[ -n "$team" ]]; then
+if [[ "$method" == --cloud ]]; then
+  archive="$PWD/build/input/MixGlide.xcarchive"
+elif [[ -n "$team" ]]; then
   # Xcode's synchronized source folders must not include ignored local files.
   mkdir "$out/source"
   git archive "$revision" | tar -xf - -C "$out/source"
@@ -79,7 +90,10 @@ if [[ -n "$team" ]]; then
 fi
 (cd "$out"; shasum -a 256 "$name.dmg" > SHA256SUMS)
 ./scripts/verify-dmg.sh "$dmg" "$verification"
-if [[ -n "$team" ]]; then
+if [[ "$method" == --cloud ]]; then
+  mkdir build/distribution
+  cp "$dmg" "$out/SHA256SUMS" build/distribution/
+elif [[ -n "$team" ]]; then
   ./scripts/generate-appcast.sh "$tools" "$out"
 fi
 print "Verified $dmg"

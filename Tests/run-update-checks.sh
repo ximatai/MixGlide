@@ -13,11 +13,7 @@ cp Info.plist MixGlide.entitlements "$work/"
 cp scripts/{updates.plist,sign-distribution.sh,generate-appcast.sh,verify-appcast.swift} "$work/scripts/"
 ditto "$app" "$work/stage/MixGlide.app"
 cd "$work"
-cat > bin/generate_appcast <<'WRAPPER'
-#!/bin/zsh
-exec "$GENERATOR" --ed-key-file - "$@"
-WRAPPER
-chmod +x bin/generate_appcast
+ln -s "$GENERATOR" bin/generate_appcast
 # The disposable private key only travels over a pipe to the pinned tool.
 cat > prepare.sh <<'PREPARE'
 set -euo pipefail
@@ -41,7 +37,7 @@ assert rights["com.apple.security.temporary-exception.mach-lookup.global-name"] 
 version="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
 hdiutil create -quiet -fs HFS+ -format UDZO -srcfolder stage -volname MixGlide "package/MixGlide-$version-arm64.dmg"
 echo 'Offline rehearsal · 本地验收' > notes.txt
-UPDATE_NOTES="$PWD/notes.txt" ./scripts/generate-appcast.sh "$PWD/bin" "$PWD/package"
+SPARKLE_STDIN=1 UPDATE_NOTES="$PWD/notes.txt" ./scripts/generate-appcast.sh "$PWD/bin" "$PWD/package"
 PREPARE
 swift - <<'SWIFT'
 import CryptoKit

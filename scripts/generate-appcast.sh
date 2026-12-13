@@ -15,7 +15,11 @@ cp "$out/$name.dmg" "$work/"
 if [[ -n "${UPDATE_NOTES:-}" ]]; then
   cp "$UPDATE_NOTES" "$work/$name.txt"
 fi
-"$tools/generate_appcast" --account com.aruistar.mixglide \
+signing=(--account com.aruistar.mixglide)
+if [[ "${SPARKLE_STDIN:-}" == 1 ]]; then
+  signing=(--ed-key-file -)
+fi
+"$tools/generate_appcast" "${signing[@]}" \
   --maximum-deltas 0 --download-url-prefix "$base/download/v$version/" \
   --link "$base" --full-release-notes-url "$base/tag/v$version" --embed-release-notes "$work"
 swift scripts/verify-appcast.swift "$work"

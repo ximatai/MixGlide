@@ -2,6 +2,8 @@
 
 MixGlide is distributed as one free, GPL-3.0-only application. The app ID is `com.aruistar.mixglide`. Keep the sandbox, Hardened Runtime, privacy manifest and system audio usage text. The GitHub organization name does not change the application ID or preferences.
 
+See [cloud distribution](CLOUD-RELEASE.md) for the approved GitHub-hosted path after 0.4.0. The manual procedure below remains available.
+
 ## Routine CI
 
 [MixGlide CI](../.github/workflows/ci.yml) runs on pushes to main, version tags, pull requests and manual dispatches. The [Xcode 27 runner](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md) supports the layered icon. Xcode 26 failed to compile this asset. The app still targets macOS 26. CI has read-only repository access and uses no signing credentials. See [local checks](../CONTRIBUTING.md).
@@ -56,7 +58,7 @@ gh release create "v$version" --verify-tag --draft \
 
 Wait for tag CI. In **Actions → Verify GitHub Release → Run workflow**, select main, enter the tag and leave **Publish the verified draft** off. The [verifier](../scripts/verify-release.sh) checks the exact Git commit, latest push CI, tag, draft assets, hashes, expected team, notarization tickets, Gatekeeper, the nested Sparkle binaries, both Ed25519 signatures and the exact versioned download URL. It checks the draft again after validation, including its title, notes and pre-release setting. Publication preserves the draft's pre-release setting. Published versions should retain the tag so that the matching source is available.
 
-Only after explicit publication approval, rerun that workflow with **Publish the verified draft** on. It repeats verification before publishing. Confirm the public release page, source links, DMG download and checksum. Update any remaining pre-release notices in both READMEs. There is no automatic upload from a pull request or beta build.
+The verification job requires production approval. Only after explicit publication approval, rerun that workflow with **Publish the verified draft** on. It repeats verification before publishing. Confirm the public release page, source links, DMG download and checksum. Update any remaining pre-release notices in both READMEs. There is no automatic upload from a pull request or beta build.
 
 ## Offer a verified release to installed users
 
