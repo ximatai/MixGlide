@@ -80,7 +80,7 @@ import ServiceManagement
             .toggleStyle(.switch)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsMeterStyle)
         }
-        .frame(width: 500, height: 560)
+        .frame(width: 500, height: 616)
         .tint(model.appearance.themeColor.controlTint)
         .background(Color(nsColor: .windowBackgroundColor))
         .preferredColorScheme(model.appearance.palette.scheme)
@@ -190,6 +190,11 @@ import ServiceManagement
             }
             .pickerStyle(.segmented)
             themeChoices
+            symbolChoices(L10n.text("Menu Bar Icon"), options: MixGlideMark.allCases,
+                          selection: $model.appearance.menuBarIcon, title: \.title) { icon in
+                Image(nsImage: icon.statusImage(inUse: false)).renderingMode(.template)
+                    .foregroundStyle(.primary)
+            }
             Toggle(L10n.text("Show Percentages"), isOn: $model.appearance.showPercent)
             Toggle(L10n.text("Show System Audio Processes"), isOn: $model.appearance.showSystemAudioProcesses)
                 .help(L10n.text("Show background services such as system sounds and Control Center in the panel."))
@@ -384,14 +389,22 @@ import ServiceManagement
 
 private extension MixerSettingsView {
     var styleChoices: some View {
+        symbolChoices(L10n.text("Level Style"), options: MixerAppearance.MeterStyle.allCases,
+                      selection: $model.appearance.meterStyle, title: \.title) { style in
+            MeterStyleSymbol(style: style, ramp: ramp).frame(width: 52, height: 20)
+        }
+    }
+
+    private func symbolChoices<Value: Hashable>(_ name: String, options: [Value], selection: Binding<Value>,
+                                                title: KeyPath<Value, String>,
+                                                @ViewBuilder symbol: @escaping (Value) -> some View) -> some View {
         HStack {
-            Text(L10n.text("Level Style"))
+            Text(name)
             Spacer()
             HStack(spacing: 2) {
-                ForEach(MixerAppearance.MeterStyle.allCases, id: \.self) { option in
-                    choice(option.title, option, selection: $model.appearance.meterStyle) { selected in
-                        MeterStyleSymbol(style: option, ramp: ramp)
-                            .frame(width: 52, height: 20)
+                ForEach(options, id: \.self) { option in
+                    choice(option[keyPath: title], option, selection: selection) { selected in
+                        symbol(option)
                             .frame(width: 66, height: 30)
                             .background {
                                 if selected {

@@ -652,13 +652,38 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         }
         try click(366, 48)
         precondition(model.appearance.meterStyle == .gradient && !model.liveMetersEnabled)
-        try click(303, 215)
+        precondition(model.appearance.menuBarIcon == .sliders)
+        func iconMask(_ icon: MixGlideMark, inUse: Bool) -> [UInt8] {
+            let image = icon.statusImage(inUse: inUse)
+            precondition(image.isTemplate && image.size == NSSize(width: 18, height: 18))
+            guard let data = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data) else {
+                preconditionFailure("Cannot render menu bar icon \(icon)")
+            }
+            var mask: [UInt8] = []
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide {
+                    mask.append(UInt8(bitmap.colorAt(x: x, y: y)!.alphaComponent * 255))
+                }
+            }
+            return mask
+        }
+        var masks = Set<[UInt8]>()
+        for (i, icon) in MixGlideMark.allCases.enumerated().reversed() {
+            try click(230 + 68 * i, 217)
+            precondition(model.appearance.menuBarIcon == icon && host.fittingSize == size)
+            let idle = iconMask(icon, inUse: false)
+            let active = iconMask(icon, inUse: true)
+            precondition(idle.contains { $0 > 0 } && masks.insert(idle).inserted, "Blank or duplicate icon")
+            precondition(idle.count == active.count && idle != active && zip(idle, active).allSatisfy { $0 <= $1 },
+                         "Audio indicator must add visible pixels without removing the icon")
+        }
+        try click(303, 271)
         precondition(model.appearance.themeColor == .lavender)
         try toggleLevels(true)
         for (i, style) in MixerAppearance.MeterStyle.allCases.enumerated() {
             try click(230 + 68 * i, 48)
             for (j, color) in ThemeColor.allCases.enumerated() {
-                try click(227 + 38 * j, 215)
+                try click(227 + 38 * j, 271)
                 guard model.appearance.themeColor == color, model.appearance.meterStyle == style,
                       model.liveMetersEnabled, model.appearance.layout == .capsule, host.fittingSize == size else {
                     print("FAIL: meter selection", style, color, model.appearance, size)
@@ -671,17 +696,21 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         precondition(model.appearance.meterStyle == .glow)
         try toggleLevels(true)
         precondition(model.appearance.meterStyle == .glow)
-        try click(365, 400)
+        try click(365, 456)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
         try click(230, 48)
         precondition(model.appearance.layout == .classic && model.appearance.meterStyle == .glow)
-        try click(227, 215)
+        try click(434, 217)
+        precondition(model.appearance.menuBarIcon == .speaker)
+        try click(227, 271)
         precondition(model.appearance.themeColor == .system)
-        try click(130, 400)
+        try click(130, 456)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
         try click(366, 48)
         precondition(model.appearance.layout == .capsule && model.appearance.meterStyle == .waveform)
         try toggleLevels(false)
+        precondition(model.appearance.menuBarIcon == .speaker)
+        print("PASS: menu bar icon selection, distinct rendered templates and audio indicators")
         print("PASS: style visibility, retained selection, accent choices and stable settings size")
     }
 

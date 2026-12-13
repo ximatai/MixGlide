@@ -25,12 +25,14 @@ import ScreenCaptureKit
         statusItem = item
         if let button = item.button {
             button.setAccessibilityLabel("MixGlide")
-            audioIndicator = model.$holdsAudioResources.sink { [weak button] inUse in
-                let state = inUse ? L10n.text("System audio in use") : ""
-                button?.image = MixGlideMark.statusImage(inUse: inUse)
-                button?.toolTip = inUse ? "MixGlide · " + state : "MixGlide"
-                button?.setAccessibilityValue(state)
-            }
+            audioIndicator = model.$appearance.map(\.menuBarIcon).removeDuplicates()
+                .combineLatest(model.$holdsAudioResources)
+                .sink { [weak button] icon, inUse in
+                    let state = inUse ? L10n.text("System audio in use") : ""
+                    button?.image = icon.statusImage(inUse: inUse)
+                    button?.toolTip = inUse ? "MixGlide · " + state : "MixGlide"
+                    button?.setAccessibilityValue(state)
+                }
             button.target = self
             button.action = #selector(togglePanel)
         }

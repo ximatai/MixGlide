@@ -22,7 +22,7 @@ Turn down a browser without interrupting your music. Send one player to a differ
 
 This public preview requires macOS 26 or later. The app and disk image are signed with Developer ID and notarized by Apple. Quit any running copy, open the DMG and drag MixGlide to Applications. You can also [build from source](#build-from-source).
 
-1. Open MixGlide and click the two sliders in the menu bar. Play something at a low listening level.
+1. Open MixGlide and click its menu bar icon (Dual Sliders by default). Play something at a low listening level.
 2. Drag an app row left or right. Confirm **Start processing** if prompted. macOS may request **System Audio Recording** access. If it asks you to reopen MixGlide, relaunch the same copy.
 3. Click an app icon in Capsule to mute it, or use the speaker button in Classic. Click a percentage to enter a value from 0 to 100.
 
@@ -36,6 +36,7 @@ Audio processing starts disabled on first use. A dot by the menu bar icon means 
 | Route an app or remember a level per output | Hover over the row and click **…** or its output name. Choose an eligible device or **Follow System**. |
 | Favorite or ignore an app | Choose **Add to Favorites** from the row menu to keep the app at the top and preset volume and mute while it’s closed. Removing a favorite preserves its volume. Manage favorites and ignored apps in **Settings → Apps**. |
 | Switch between mixes | Open **… → Volume Scenes** in the header. Preview the changes before applying them. |
+| Change the menu bar icon | In **Settings → Appearance → Menu Bar Icon**, choose Dual Sliders, Mixing Console, Sound Wave or Classic Speaker. The dot indicates system audio use. |
 | Change the accent color | MixGlide follows the macOS accent color by default. Pick one of six presets under **Settings → Appearance → Accent Color** to customize sliders, selections and live levels in both layouts. |
 | Show live levels | Enable **Live Levels** in the header menu or under **Settings → Appearance**. Both show **Level Style** only when Live Levels is on in Capsule layout. Live Levels is off by default. MixGlide remembers the switch, style and color across launches and monitors levels only while the mixer panel is open. The horizontal fill shows the volume setting. Classic layout shows a meter beside each eligible app icon. |
 | Control a fixed-level display | Play audio through the display from an app with no individual adjustments in MixGlide. Enable software volume in the header. |

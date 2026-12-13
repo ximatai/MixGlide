@@ -8,7 +8,7 @@ MixGlide 读取可用音频输出、应用标识和播放状态来显示面板�
 
 网页音频可能由共享进程播放。MixGlide 在本机核对该进程与所属应用的关系，不读取标签页标题、网址或网页内容。
 
-仅在需要相应功能时按系统提示授权。菜单栏双滑块左上角的圆点表示 MixGlide 仍持有音频会话，包括暂时等待设备恢复或尚未确认已释放的会话。圆点不表示正在录制文件或一定有声音。
+仅在需要相应功能时按系统提示授权。菜单栏图标左上角的圆点表示 MixGlide 仍持有音频会话，包括暂时等待设备恢复或尚未确认已释放的会话。圆点不表示正在录制文件或一定有声音。
 
 ## 保留哪些设置
 
@@ -30,7 +30,7 @@ MixGlide reads output devices, app identities and playback activity to display i
 
 For shared web audio processes, MixGlide checks the host app locally. It does not read tab titles, URLs or page contents.
 
-The dot beside the menu bar sliders indicates that an audio session is still held. This includes sessions waiting for a device or pending release. A session can be silent.
+The dot beside the menu bar icon indicates that an audio session is still held. This includes sessions waiting for a device or pending release. A session can be silent.
 
 MixGlide stores preferences locally, including app and device identifiers and names, app paths, volume and mute settings, routing, per-device memory, scenes, favorites, ignored apps, appearance and shortcut preferences. It requires no account, does not track you and sends no data to the developer or third-party servers.
 

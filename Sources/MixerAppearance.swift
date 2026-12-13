@@ -32,6 +32,7 @@ struct MixerAppearance: Equatable {
     var showSystemAudioProcesses = false
     var meterStyle: MeterStyle = .gradient
     var themeColor: ThemeColor = .system
+    var menuBarIcon: MixGlideMark = .sliders
 
     func showsMeterStyle(liveMetersEnabled: Bool) -> Bool {
         liveMetersEnabled && layout == .capsule

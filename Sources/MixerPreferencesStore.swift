@@ -37,12 +37,13 @@ struct MixerPreferencesStore {
                 showPercent: values["percent"] as? Bool ?? true,
                 showSystemAudioProcesses: values["systemAudioProcesses"] as? Bool ?? false,
                 meterStyle: (values["meterStyle"] as? String).flatMap(MixerAppearance.MeterStyle.init(rawValue:)) ?? .gradient,
-                themeColor: theme.flatMap(ThemeColor.init(rawValue:)) ?? MixerAppearance().themeColor)
+                themeColor: theme.flatMap(ThemeColor.init(rawValue:)) ?? MixerAppearance().themeColor,
+                menuBarIcon: (values["menuBarIcon"] as? String).flatMap(MixGlideMark.init(rawValue:)) ?? MixerAppearance().menuBarIcon)
         }
         nonmutating set {
             defaults.set(["layout": newValue.layout.rawValue, "palette": newValue.palette.rawValue,
                           "meterStyle": newValue.meterStyle.rawValue, "themeColor": newValue.themeColor.rawValue,
-                          "percent": newValue.showPercent,
+                          "menuBarIcon": newValue.menuBarIcon.rawValue, "percent": newValue.showPercent,
                           "systemAudioProcesses": newValue.showSystemAudioProcesses],
                          forKey: "MixGlide.Appearance.v1")
         }

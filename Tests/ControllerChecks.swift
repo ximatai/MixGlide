@@ -177,6 +177,15 @@ func checkMixerStore() {
     let classic = MixerAppearance(layout: .classic, palette: .dark, showPercent: false, showSystemAudioProcesses: true)
     store.appearance = classic
     precondition(MixerPreferencesStore(defaults: defaults).appearance == classic)
+    for icon in MixGlideMark.allCases {
+        var expected = classic
+        expected.menuBarIcon = icon
+        store.appearance.menuBarIcon = icon
+        precondition(MixerPreferencesStore(defaults: defaults).appearance == expected)
+    }
+    defaults.set(["menuBarIcon": "future", "meterStyle": "glow"], forKey: "MixGlide.Appearance.v1")
+    precondition(store.appearance.menuBarIcon == .sliders && store.appearance.meterStyle == .glow)
+    print("PASS: all menu bar icons persist independently and unknown icons fall back to dual sliders")
     defaults.set(["meterStyle": "waveform"], forKey: "MixGlide.Appearance.v1")
     precondition(store.appearance.meterStyle == .waveform && store.appearance.themeColor == .system)
     defaults.set(["meterStyle": "outline", "meterColor": "lavender"], forKey: "MixGlide.Appearance.v1")
