@@ -12,8 +12,9 @@ Use the protected GitHub environments for stable releases. Starting a run from a
    Keep main at that SHA through rollout.
 2. Run [Build and distribute MixGlide](../.github/workflows/distribute.yml) on `main` with the exact tag, e.g. `v0.4.1`. Use `draft` for installation testing or `publish` for an authorized direct rollout. Both create a real tag. For a rehearsal use [verify](#verify-the-setup-without-publishing).
 3. Review the SHA, tag, workflow changes and mode before approving `production`. The hosted Mac checks the archive, signs and notarizes the app and DMG, signs the feed and verifies the draft.
-4. With `publish`, the feed workflow starts automatically. With `draft`, test the signed installer, run [Verify GitHub Release](../.github/workflows/release.yml) on `main` with the same tag and Publish enabled, approve `production` again, then run [Publish signed update feed](../.github/workflows/updates.yml) with `first_feed=false`.
-5. Check the public release and approve `github-pages`. Verify Latest, the DMG, SHA256SUMS and signed appcast.xml. Compare the live feed with the signed XML. Update both README download links through a PR if needed.
+4. With `publish`, the feed workflow starts automatically. With `draft`, test the signed installer, run [Verify GitHub Release](../.github/workflows/release.yml) on `main` with the same tag and Publish enabled, approve `production` again, then continue to step 5.
+5. Check the public release and the feed run for this tag. If rollout has not started, run [Publish signed update feed](../.github/workflows/updates.yml) on `main` with the same tag and `first_feed=false`. Use the existing run if one is in progress. Approve `github-pages` when prompted.
+6. Verify Latest, the DMG, SHA256SUMS and signed appcast.xml. Compare the live feed with the signed XML. Update both README download links through a PR if needed.
 
 Never overwrite published assets or move a conflicting tag. If only Pages failed, retry only the feed. For an expired archive before draft creation, rerun all build jobs.
 
