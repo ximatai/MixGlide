@@ -508,6 +508,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             var began = false
             var stayedOpen = false
             var settingsShortcut: String?
+            var detachMenu: NSMenu?
             weak var trackingMenu: NSMenu?
             @objc func ended(_ note: Notification) {
                 if note.object as? NSMenu === trackingMenu { trackingMenu = nil }
@@ -523,6 +524,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             }
             @objc func checkMenu() {
                 guard let menu = trackingMenu else { return }
+                if menu.item(withTitle: L10n.text("Switch to Floating Window")) != nil { detachMenu = menu }
                 let settings = menu.item(withTitle: L10n.text("Settings…"))
                 if settings?.isEnabled == true { settingsShortcut = settings?.keyEquivalent }
                 undoVisible = menu.item(withTitle: L10n.text("Undo Volume or Mute Change"))?.isHidden == false
@@ -591,6 +593,89 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
               model.edits.isEmpty, model.mutes.isEmpty else {
             print("FAIL: first click", target, tracker.stayedOpen, tracker.undoVisible, tracker.settingsShortcut as Any)
             exit(1)
+        }
+        if target == "status-header", let floating = window as? MixerStatusPanel {
+            guard let menu = tracker.detachMenu else { print("FAIL: missing detach action"); exit(1) }
+            let anchored = window.frame
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: L10n.text("Switch to Floating Window")))
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+            guard floating.placement.detached, window.level == .floating,
+                  window.collectionBehavior.contains(.canJoinAllSpaces), window.frame.height > anchored.height else {
+                print("FAIL: menu did not detach mixer", window.frame); exit(1)
+            }
+            func send(_ type: NSEvent.EventType, _ p: CGPoint) {
+                let event = NSEvent.mouseEvent(with: type, location: window.convertPoint(fromScreen: p),
+                                               modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                                               clickCount: 1, pressure: 1)!
+                window.sendEvent(event)
+            }
+            func clickGrip(inset: CGFloat) {
+                let point = CGPoint(x: window.frame.maxX - inset, y: window.frame.maxY - 14)
+                send(.leftMouseDown, point)
+                send(.leftMouseUp, point)
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+            }
+            let detachedFrame = window.frame
+            clickGrip(inset: 51)
+            guard window.level == .normal, floating.placement.detached, window.frame == detachedFrame else {
+                print("FAIL: pin should only lower the window level"); exit(1)
+            }
+            let cover = NSWindow(contentRect: detachedFrame, styleMask: .borderless,
+                                 backing: .buffered, defer: false)
+            defer { cover.orderOut(nil) }
+            for fraction in [1.0, 0.25, 0.20] {
+                var rect = detachedFrame
+                rect.size.width *= fraction
+                if fraction == 0.20 { rect.origin.x += detachedFrame.width * 0.15 }
+                cover.setFrame(rect, display: true)
+                cover.orderFrontRegardless()
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+                let point = CGPoint(x: rect.midX, y: rect.midY)
+                guard NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == cover.windowNumber else {
+                    print("FAIL: could not cover the floating mixer"); exit(1)
+                }
+                floating.recallOrClose()
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+                guard window.isVisible, window.level == .normal, window.frame == detachedFrame,
+                      NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == window.windowNumber else {
+                    print("FAIL: recall must raise the existing mixer without pinning or moving it"); exit(1)
+                }
+            }
+            cover.orderOut(nil)
+            print("PASS: full and partial coverage recall at normal window level")
+            let origin = CGPoint(x: window.frame.midX, y: window.frame.maxY - 14)
+            let moved = CGPoint(x: origin.x, y: origin.y - 60)
+            send(.leftMouseDown, origin)
+            send(.leftMouseDragged, moved)
+            send(.leftMouseUp, moved)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+            let dragged = window.frame
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+            floating.closeIfTransient()
+            guard window.isVisible, window.frame == dragged, dragged.maxY == moved.y + 14,
+                  model.edits.isEmpty, backend.writes.isEmpty else {
+                print("FAIL: drag, volume isolation or Space change", anchored, dragged, window.frame); exit(1)
+            }
+            clickGrip(inset: 51)
+            guard window.level == .floating, floating.placement.detached, window.frame == dragged else {
+                print("FAIL: pin should only raise the window level"); exit(1)
+            }
+            let apps = model.apps
+            model.objectWillChange.send()
+            model.apps.removeAll()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+            guard window.frame.maxY == dragged.maxY, window.frame.height < dragged.height else {
+                print("FAIL: floating panel lost its position"); exit(1)
+            }
+            model.objectWillChange.send()
+            model.apps = apps
+            clickGrip(inset: 23)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+            guard window.frame == anchored, window.level == .statusBar else {
+                print("FAIL: return button did not restore anchor", anchored, window.frame); exit(1)
+            }
+            print("PASS: detach, lower, drag, raise, Space change, resizing and return to status item")
         }
         if status != nil {
             let before = window.frame
@@ -1014,7 +1099,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             let options = StartupOptions(canManageLogin: { dark },
                 readLogin: { dark ? .approvalRequired : .off },
                 changeLogin: { _ in fatalError("Preview must not change login items") },
-                registerShortcut: { .conflict }, unregisterShortcut: {}, saveShortcut: { _ in })
+                registerShortcut: { _ in .conflict }, unregisterShortcut: {}, saveShortcut: { _ in })
             options.refreshLogin()
             options.restoreShortcut(enabled: dark)
             let model = MixerModel()

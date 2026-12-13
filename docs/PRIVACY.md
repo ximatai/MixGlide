@@ -10,6 +10,8 @@ MixGlide 读取可用音频输出、应用标识和播放状态来显示面板�
 
 仅在需要相应功能时按系统提示授权。菜单栏图标左上角的圆点表示 MixGlide 仍持有音频会话，包括暂时等待设备恢复或尚未确认已释放的会话。圆点不表示正在录制文件或一定有声音。
 
+通过菜单栏或快捷键切换未置顶的悬浮窗时，MixGlide 在本机检查前方窗口的层级、透明度和边界，用于判断遮挡。此检查不截屏，不保存或上传窗口信息。
+
 ## 保留哪些设置
 
 应用的本地偏好可以包含应用和设备的标识与名称、应用路径、音量与静音设置、输出分配、设备记忆、场景、收藏顺序、忽略列表、外观和快捷键偏好。它们保留在本机，供以后恢复配置。MixGlide 不要求账号，不跟踪用户，也不上传这些设置。
@@ -41,6 +43,8 @@ The dot beside the menu bar icon indicates that an audio session is still held. 
 MixGlide stores preferences locally, including app and device identifiers and names, app paths, volume and mute settings, routing, per-device memory, scenes, favorites, ignored apps, appearance and shortcut preferences. It requires no account, does not track you and does not upload your preferences.
 
 Choosing **Settings → General → Copy Diagnostics** places the version, processing status and aggregate counts on the system clipboard. The summary excludes audio, app and device names, and their identifiers. You decide whether to share it. macOS may retain local logs of audio formats and errors. MixGlide does not upload those logs.
+
+When you toggle an unpinned floating mixer, MixGlide checks window levels, opacity and bounds locally to detect overlap. This check captures no images and stores or transmits no window information.
 
 ## Software updates
 
