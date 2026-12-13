@@ -18,11 +18,9 @@ Turn down a browser without interrupting your music. Send one player to a differ
 
 ## Get started
 
-[0.4.0 (build 57) release notes](docs/RELEASE-0.4.0.md) · Current public download below.
+**[Download MixGlide 0.4.0 for Apple Silicon](https://github.com/ximatai/MixGlide/releases/download/v0.4.0/MixGlide-0.4.0-arm64.dmg)** · [Release notes and checksums](https://github.com/ximatai/MixGlide/releases/tag/v0.4.0)
 
-**[Download MixGlide 0.3.0 for Apple Silicon](https://github.com/ximatai/MixGlide/releases/download/v0.3.0/MixGlide-0.3.0-arm64.dmg)** · [Preview notes and checksums](https://github.com/ximatai/MixGlide/releases/tag/v0.3.0)
-
-This public preview requires macOS 26 or later. The app and disk image are signed with Developer ID and notarized by Apple. Quit any running copy, open the DMG and drag MixGlide to Applications. You can also [build from source](#build-from-source).
+MixGlide requires macOS 26 or later. The app and disk image are signed with Developer ID and notarized by Apple. Quit any running copy, open the DMG and drag MixGlide to Applications. You can also [build from source](#build-from-source).
 
 **Updates.** The published 0.3.0 preview requires one manual upgrade to a release with the updater. In supported releases, use **Settings → General → Software Update** to check manually or opt into daily checks. An accent dot on **…** in the mixer signals a new version. Choose when to install and restart. A restart briefly interrupts processing and can restore louder audio. Local test builds only link to GitHub Releases.
 
