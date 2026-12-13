@@ -17,6 +17,7 @@ The Xcode project pins the Sparkle package and binary checksum through Swift Pac
 ## Before tagging
 
 1. Review [browser and hardware checks](BETA-0.3.0.md) on the minimum and current OS. Verify authorization, independent playback, reconnect, mute, sleep, VoiceOver and exit behavior. Check for unexpected permission requests and original sound returning at a higher level. Record outstanding tests in preview notes and complete them before a stable release.
+   Run `./Tests/run-panel-recall.sh` in an interactive Mac session with existing event-posting access. The test temporarily registers ⌃⌥⇧⌘F19, exercises the menu button and shortcut against another process, and restores focus. Run `./Tools/DesignPreview/render.sh --first-click` separately.
 2. Review the exact source, asset rights, commit metadata, release notes, [privacy statement](PRIVACY.md) and [license](../LICENSE). Make the corresponding source available to recipients alongside the binaries. Do not include private captures or local diagnostics.
 3. Update the version and build number in `Info.plist`, both READMEs and release notes. Always increment the numeric `CFBundleVersion` beyond every published build, including public previews. Merge the reviewed changes into main. Verify [CI](https://github.com/ximatai/MixGlide/actions/workflows/ci.yml) is green on that exact commit.
 4. Configure a [Developer ID Application identity](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) on the signing Mac. Keep the private key in the local keychain. For [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), use a local `asc` profile with certificate read access and Notary API access, or a `notarytool` keychain profile. Set the **non-secret** GitHub Actions repository variable `MIXGLIDE_TEAM_ID` to the ten-character signing team ID. Never put passwords, private keys or signing archives in source control or pull request workflows.
@@ -43,12 +44,12 @@ Both modes build from a fresh export of the tagged commit, rerun the offline tes
 
 ## Verify and publish
 
-Check the installation on a separate test account before a stable release. Set `PACKAGE_DIR` to the package directory printed above and `NOTES` to the reviewed release notes file. Attach exactly the DMG, SHA256SUMS and signed appcast.xml. Leave the archive, intermediate ZIP and notarization responses on the signing Mac. For a public preview, keep the pre-release flag and list any pending hardware tests in the notes.
+Check the installation on a separate test account before a stable release. Set `PACKAGE_DIR` to the package directory printed above and `NOTES` to the reviewed release notes file. Attach exactly the DMG, SHA256SUMS and signed appcast.xml. Leave the archive, intermediate ZIP and notarization responses on the signing Mac. The example creates a stable draft. For a public preview add `--prerelease --latest=false` and list outstanding tests in the notes. Keep the existing public download link working until publication, then update both READMEs to point to the verified DMG.
 
 ```sh
 git push origin "refs/tags/v$version"
-gh release create "v$version" --verify-tag --draft --prerelease --latest=false \
-  --target "$(git rev-parse HEAD)" --title "MixGlide $version · Public Preview" \
+gh release create "v$version" --verify-tag --draft \
+  --target "$(git rev-parse HEAD)" --title "MixGlide $version" \
   --notes-file "$NOTES" "$PACKAGE_DIR/MixGlide-$version-arm64.dmg" "$PACKAGE_DIR/SHA256SUMS" \
   "$PACKAGE_DIR/appcast.xml"
 ```
