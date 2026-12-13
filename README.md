@@ -36,7 +36,8 @@ Audio processing starts disabled on first use. A dot by the menu bar icon means 
 | Route an app or remember a level per output | Hover over the row and click **…** or its output name. Choose an eligible device or **Follow System**. |
 | Pin or ignore an app | Open its row menu. Manage saved settings in **Settings → Apps**. |
 | Switch between mixes | Open **… → Volume Scenes** in the header. Preview the changes before applying them. |
-| Show live levels | Enable **Live Levels** in the header menu. In Capsule layout, choose **Level Style** in the same menu or under **Settings → Appearance**. The style is saved. Live Levels turns off when you quit. The horizontal fill shows the volume setting. Classic layout shows a meter beside each eligible app icon. |
+| Change the accent color | MixGlide follows the macOS accent color by default. Pick one of six presets under **Settings → Appearance → Accent Color** to customize sliders, selections and live levels in both layouts. |
+| Show live levels | Enable **Live Levels** in the header menu or under **Settings → Appearance**. Both show **Level Style** only when Live Levels is on in Capsule layout. Live Levels is off by default. MixGlide remembers the switch, style and color across launches and monitors levels only while the mixer panel is open. The horizontal fill shows the volume setting. Classic layout shows a meter beside each eligible app icon. |
 | Control a fixed-level display | Play audio through the display from an app with no individual adjustments in MixGlide. Enable software volume in the header. |
 
 **Before pausing, quitting or switching off software volume, lower the physical output level.** The original audio can return at a higher volume.

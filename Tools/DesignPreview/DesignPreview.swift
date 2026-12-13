@@ -618,6 +618,72 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         print("PASS: first click opened", target)
     }
 
+    private static func verifyMeterChoices(_ view: MixerSettingsView, model: MixerModel) throws {
+        let host = NSHostingView(rootView: view)
+        let size = host.fittingSize
+        final class InputWindow: NSWindow {
+            override var isKeyWindow: Bool { true }
+            override var canBecomeKey: Bool { false }
+        }
+        let window = InputWindow(contentRect: CGRect(origin: CGPoint(x: -6000, y: -6000), size: size),
+                                 styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        window.displayIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+        func click(_ x: Int, _ y: Int) throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: y), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { throw NSError(domain: "Pointer", code: 1) }
+                window.sendEvent(event)
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.025))
+            }
+        }
+        // This preview model only toggles a Boolean. No audio source is needed.
+        func toggleLevels(_ enabled: Bool) throws {
+            try click(452, 95)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+            precondition(model.liveMetersEnabled == enabled && host.fittingSize == size)
+        }
+        try click(366, 48)
+        precondition(model.appearance.meterStyle == .gradient && !model.liveMetersEnabled)
+        try click(303, 215)
+        precondition(model.appearance.themeColor == .lavender)
+        try toggleLevels(true)
+        for (i, style) in MixerAppearance.MeterStyle.allCases.enumerated() {
+            try click(230 + 68 * i, 48)
+            for (j, color) in ThemeColor.allCases.enumerated() {
+                try click(227 + 38 * j, 215)
+                guard model.appearance.themeColor == color, model.appearance.meterStyle == style,
+                      model.liveMetersEnabled, model.appearance.layout == .capsule, host.fittingSize == size else {
+                    print("FAIL: meter selection", style, color, model.appearance, size)
+                    exit(1)
+                }
+            }
+        }
+        try toggleLevels(false)
+        try click(230, 48)
+        precondition(model.appearance.meterStyle == .glow)
+        try toggleLevels(true)
+        precondition(model.appearance.meterStyle == .glow)
+        try click(365, 400)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        try click(230, 48)
+        precondition(model.appearance.layout == .classic && model.appearance.meterStyle == .glow)
+        try click(227, 215)
+        precondition(model.appearance.themeColor == .system)
+        try click(130, 400)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        try click(366, 48)
+        precondition(model.appearance.layout == .capsule && model.appearance.meterStyle == .waveform)
+        try toggleLevels(false)
+        print("PASS: style visibility, retained selection, accent choices and stable settings size")
+    }
+
     private static func verifyRowInput(classic: Bool, meters: Bool,
                                        style: MixerAppearance.MeterStyle = .gradient) throws {
         let model = MixerModel()
@@ -920,11 +986,16 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             if let style = MixerAppearance.MeterStyle.allCases.first(where: { args[1].contains("-" + $0.rawValue + "-") }) {
                 model.appearance.layout = .capsule
                 model.appearance.meterStyle = style
+                if !model.liveMetersEnabled { model.toggleLiveMeters() }
             }
             if args[1].contains("empty") { model.ignoredApps = [:] }
             let page: MixerSettingsView.Page = args[1].contains("general") ? .general :
                 (args[1].contains("ignored") ? .apps : .appearance)
             let settings = MixerSettingsView(model: model, options: options, showVolumeScenes: {}, copyDiagnostics: { false })
+            if args[1] == "settings-verify-meters" {
+                try verifyMeterChoices(settings, model: model)
+                return
+            }
             if args[1].contains("privacy") {
                 try render(settings.previewPrivacy.background(Color(nsColor: .windowBackgroundColor))
                     .preferredColorScheme(dark ? .dark : .light), to: args[2], appearance: dark ? .darkAqua : .aqua)
