@@ -2,6 +2,12 @@ import SwiftUI
 import ServiceManagement
 
 @MainActor struct MixerSettingsView: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var showsMeterStyle: Bool {
+        model.appearance.showsMeterStyle(liveMetersEnabled: model.liveMetersEnabled)
+    }
+    private var ramp: ThemeColor.Ramp { model.appearance.themeColor.ramp(in: scheme) }
     @ObservedObject var model: MixerModel
     @ObservedObject var options: StartupOptions
     let showVolumeScenes: () -> Void
@@ -72,8 +78,10 @@ import ServiceManagement
             .id(page)
             .formStyle(.grouped)
             .toggleStyle(.switch)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsMeterStyle)
         }
-        .frame(width: 500, height: 480)
+        .frame(width: 500, height: 560)
+        .tint(model.appearance.themeColor.controlTint)
         .background(Color(nsColor: .windowBackgroundColor))
         .preferredColorScheme(model.appearance.palette.scheme)
         .task(id: copyGeneration) {
@@ -181,6 +189,7 @@ import ServiceManagement
                 Text(L10n.text("Dark")).tag(MixerAppearance.Palette.dark)
             }
             .pickerStyle(.segmented)
+            themeChoices
             Toggle(L10n.text("Show Percentages"), isOn: $model.appearance.showPercent)
             Toggle(L10n.text("Show System Audio Processes"), isOn: $model.appearance.showSystemAudioProcesses)
                 .help(L10n.text("Show background services such as system sounds and Control Center in the panel."))
@@ -190,19 +199,11 @@ import ServiceManagement
             ))
             .help(L10n.text("Monitor live levels only while the mixer panel is open."))
             .accessibilityHint(L10n.text("Monitor live levels only while the mixer panel is open."))
-            if model.appearance.layout == .capsule {
-                MeterStylePicker(selection: $model.appearance.meterStyle)
+            if showsMeterStyle {
+                styleChoices
+                    .transition(.opacity.combined(with: .offset(y: -4)))
             }
         }
-    }
-
-    private func previewLights(_ volume: Int) -> MeterLights {
-        let style = model.appearance.meterStyle
-        var lights = MeterLights(style: style)
-        let scale = 0.55 + Float(volume) / 180
-        lights.update(style.regions(MeterLights.previewBands(scale)), elapsed: 0.18)
-        lights.update(style.regions(MeterLights.previewBands(scale * 0.7)), elapsed: 0.065)
-        return lights
     }
 
     private func layoutOption(_ layout: MixerAppearance.Layout, _ title: String) -> some View {
@@ -223,13 +224,6 @@ import ServiceManagement
                     Divider()
                     ForEach([65, 38, 82], id: \.self) { volume in
                         HStack(spacing: 6) {
-                            if layout == .classic && model.liveMetersEnabled {
-                                Capsule().fill(.secondary.opacity(0.18))
-                                    .frame(width: 2, height: 14)
-                                    .overlay(alignment: .bottom) {
-                                        Capsule().fill(.teal).frame(height: volume == 65 ? 10 : volume == 38 ? 5 : 8)
-                                    }
-                            }
                             Image(systemName: volume == 65 ? "safari.fill" : volume == 38 ? "music.note" : "message.fill")
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.white)
@@ -244,7 +238,7 @@ import ServiceManagement
                                 GeometryReader { g in
                                     Capsule().fill(.secondary.opacity(0.18))
                                         .overlay(alignment: .leading) {
-                                            Capsule().fill(Color.accentColor).frame(width: g.size.width * CGFloat(volume) / 100)
+                                            Capsule().fill(ramp.accent).frame(width: g.size.width * CGFloat(volume) / 100)
                                                 .overlay(alignment: .trailing) {
                                                     Circle().fill(.white).frame(width: 7, height: 7).shadow(radius: 1)
                                                 }
@@ -264,13 +258,6 @@ import ServiceManagement
                         .background {
                             if layout == .capsule {
                                 CapsuleRail(fraction: CGFloat(volume) / 100, muted: false, hovered: false, selected: false)
-                                    .overlay {
-                                        GeometryReader { proxy in
-                                            CapsuleLevel(style: model.appearance.meterStyle, lights: previewLights(volume),
-                                                foreground: [CGRect(x: 0, y: 0, width: 60, height: 22),
-                                                    CGRect(x: proxy.size.width - 32, y: 0, width: 32, height: 22)])
-                                        }
-                                    }
                             }
                         }
                     }
@@ -278,9 +265,9 @@ import ServiceManagement
                 .padding(.horizontal, 11).padding(.vertical, 11)
                 .background { MixerSurface().clipShape(RoundedRectangle(cornerRadius: 12)) }
                 .shadow(color: .black.opacity(0.07), radius: 4, y: 2)
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Color.accentColor : .secondary.opacity(0.25), lineWidth: selected ? 1.5 : 0.75))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? ramp.accent : .secondary.opacity(0.25), lineWidth: selected ? 1.5 : 0.75))
                 Text(title).fontWeight(selected ? .semibold : .regular)
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(selected ? ramp.accent : Color.secondary)
             }.contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -391,6 +378,120 @@ import ServiceManagement
             (options.canManageLogin && options.login == .unavailable) {
             Button(L10n.text("Open Login Items Settings")) { SMAppService.openSystemSettingsLoginItems() }
                 .buttonStyle(.bordered).controlSize(.small).foregroundStyle(.primary)
+        }
+    }
+}
+
+private extension MixerSettingsView {
+    var styleChoices: some View {
+        HStack {
+            Text(L10n.text("Level Style"))
+            Spacer()
+            HStack(spacing: 2) {
+                ForEach(MixerAppearance.MeterStyle.allCases, id: \.self) { option in
+                    choice(option.title, option, selection: $model.appearance.meterStyle) { selected in
+                        MeterStyleSymbol(style: option, ramp: ramp)
+                            .frame(width: 52, height: 20)
+                            .frame(width: 66, height: 30)
+                            .background {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .fill(ramp.accent.opacity(0.26))
+                                        .shadow(color: .black.opacity(0.13), radius: 1, y: 1)
+                                }
+                            }
+                    }
+                }
+            }
+            .padding(3)
+            .background(.black.opacity(scheme == .dark ? 0.23 : 0.065), in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
+    var themeChoices: some View {
+        HStack {
+            Text(L10n.text("Accent Color"))
+            Spacer()
+            HStack(spacing: 8) {
+                ForEach(ThemeColor.allCases, id: \.self) { option in
+                    choice(option.title, option, selection: $model.appearance.themeColor) { selected in
+                        Group {
+                            if option == .system {
+                                Circle().fill(AngularGradient(colors: [.red, .pink, .purple, .blue, .cyan, .green,
+                                                                      .yellow, .orange, .red], center: .center))
+                            } else {
+                                Circle().fill(LinearGradient(gradient: option.ramp(in: scheme).gradient,
+                                                            startPoint: .leading, endPoint: .trailing))
+                            }
+                        }
+                            .frame(width: 20, height: 20)
+                            .overlay(Circle().strokeBorder(.primary.opacity(0.13), lineWidth: 0.6))
+                            .overlay {
+                                if selected {
+                                    Circle().stroke(ramp.accent, lineWidth: 2).frame(width: 26, height: 26)
+                                }
+                            }
+                            .frame(width: 30, height: 30)
+                    }
+                }
+            }
+        }
+    }
+
+    private func choice<Value: Equatable>(_ title: String, _ value: Value, selection: Binding<Value>,
+                                          @ViewBuilder label: (Bool) -> some View) -> some View {
+        let selected = selection.wrappedValue == value
+        return Button { selection.wrappedValue = value } label: {
+            label(selected).contentShape(Rectangle())
+        }
+            .buttonStyle(.plain)
+            .help(title)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Static symbols share only the color ramp with the live meter.
+private struct MeterStyleSymbol: View {
+    let style: MixerAppearance.MeterStyle
+    let ramp: ThemeColor.Ramp
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Canvas { context, size in
+            let shell = Capsule().path(in: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1))
+            let ink = GraphicsContext.Shading.linearGradient(ramp.gradient, startPoint: .zero,
+                                                            endPoint: CGPoint(x: size.width, y: 0))
+            context.fill(shell, with: .color(.black.opacity(scheme == .dark ? 0.35 : 0.06)))
+            context.stroke(shell, with: .color(.primary.opacity(0.2)), lineWidth: 0.8)
+            context.clip(to: shell)
+            switch style {
+            case .gradient:
+                var area = Path()
+                area.move(to: CGPoint(x: 0, y: 13))
+                area.addCurve(to: CGPoint(x: 27, y: 10), control1: CGPoint(x: 10, y: 12), control2: CGPoint(x: 13, y: 3))
+                area.addQuadCurve(to: CGPoint(x: 54, y: 8), control: CGPoint(x: 39, y: 15))
+                area.addLine(to: CGPoint(x: 54, y: 20))
+                area.addLine(to: CGPoint(x: 0, y: 20))
+                area.closeSubpath()
+                context.fill(area, with: .linearGradient(Gradient(colors: [ramp.end.opacity(0.22), ramp.start]),
+                                                         startPoint: CGPoint(x: 0, y: 4), endPoint: CGPoint(x: 0, y: 18)))
+            case .outline:
+                context.stroke(shell, with: ink, lineWidth: 3.5)
+                context.opacity = 0.2
+                context.stroke(shell, with: ink, lineWidth: 8)
+            case .waveform:
+                var bars = Path()
+                for (i, h) in [4, 7, 5, 10, 13, 8, 5, 7, 11, 8, 4, 7, 4].enumerated() {
+                    bars.addRoundedRect(in: CGRect(x: 7 + 3 * i, y: 16 - h, width: 2, height: h),
+                                        cornerSize: CGSize(width: 0.7, height: 0.7))
+                }
+                context.fill(bars, with: ink)
+            case .glow:
+                let glow = Gradient(colors: [ramp.start, ramp.end.opacity(0.6), ramp.end.opacity(0.08)])
+                context.fill(shell, with: .radialGradient(glow, center: CGPoint(x: 26, y: 12),
+                                                          startRadius: 1, endRadius: 26))
+            }
         }
     }
 }

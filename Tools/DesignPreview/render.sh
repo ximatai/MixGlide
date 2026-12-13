@@ -74,6 +74,9 @@ panel, marker, _ = source.partition("@MainActor final class AppDelegate")
 assert marker, "Cannot locate the production panel boundary"
 if "struct MixerPanel:" not in panel:
     panel = production("Sources/MixerPanel.swift") + "\n" + production("Sources/AppRow.swift")
+# Older rows predate the required ramp argument. Only adapt the extracted baseline.
+if sys.argv[2]:
+    panel = panel.replace("CapsuleLevel(style:", "CapsuleLevel(ramp: ThemeColor.system.ramp(in: .light), style:")
 # Feed only the pointer state into the extracted production row.
 panel = panel.replace("private var panelWidth: CGFloat { model.appearance.layout.panelWidth }",
                       "private var panelWidth: CGFloat = 440")
@@ -230,7 +233,7 @@ EXTRACT
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
-    Sources/MixerStatusPanel.swift Sources/Localization.swift Sources/OutputProfile.swift Sources/StartupOptions.swift Sources/ManagedApp.swift Sources/MixerSettingsView.swift -framework Carbon -framework ServiceManagement Sources/VolumePercent.swift Sources/ProcessOutputActivity.swift Sources/SpectrumLayout.swift Sources/MixerAppearance.swift Sources/CapsuleWheel.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
+    Sources/MixerStatusPanel.swift Sources/Localization.swift Sources/OutputProfile.swift Sources/StartupOptions.swift Sources/ManagedApp.swift Sources/MixerSettingsView.swift -framework Carbon -framework ServiceManagement Sources/VolumePercent.swift Sources/ProcessOutputActivity.swift Sources/SpectrumLayout.swift Sources/ThemeColor.swift Sources/MixerAppearance.swift Sources/CapsuleWheel.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
   if [[ "$1" == --readme ]]; then
     # Simulated apps only. Never use local review captures in documentation.
     mkdir -p "$out/readme"
@@ -253,6 +256,8 @@ EXTRACT
     done
     "$preview" verify-menus - -AppleLanguages '(zh-Hans)'
     "$preview" verify-menus - -AppleLanguages '(en)'
+    "$preview" settings-verify-meters - -AppleLanguages '(zh-Hans)'
+    "$preview" settings-verify-meters - -AppleLanguages '(en)'
     "$preview" verify-capsule meters
     exit 0
   fi
@@ -306,6 +311,8 @@ EXTRACT
     "$preview" settings-ignored-empty-dark "$out/settings-empty-en.png" -AppleLanguages '(en)' -AppleLocale en_US
     "$preview" settings-light "$out/settings-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     "$preview" settings-dark "$out/settings-en.png" -AppleLanguages '(en)' -AppleLocale en_US
+    "$preview" settings-waveform-dark "$out/settings-waveform-zh.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    "$preview" settings-waveform-light "$out/settings-waveform-en.png" -AppleLanguages '(en)' -AppleLocale en_US
     "$preview" settings-ignored "$out/settings-ignored.png" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     printf '%s\n' "$out/settings-zh.png" "$out/settings-en.png" "$out/settings-ignored.png"
     exit 0

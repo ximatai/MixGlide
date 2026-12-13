@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor struct SystemOutputView: View {
+    @Environment(\.mixerRamp) private var ramp
     @ObservedObject var model: SystemOutputModel
     @Binding var cancellationRevision: UInt
     let controlsEnabled: Bool
@@ -72,7 +73,7 @@ import SwiftUI
                     ProgressView().controlSize(.mini)
                     Text(L10n.text("Verifying volume")).font(.caption).lineLimit(1).minimumScaleFactor(0.85)
                     Button(L10n.text("Cancel")) { disableSoftware(software.token) }
-                        .buttonStyle(.plain).font(.caption).foregroundStyle(Color.accentColor)
+                        .buttonStyle(.plain).font(.caption).foregroundStyle(ramp.accent)
                         .fixedSize().frame(height: 24).accessibilityLabel(L10n.text("Cancel volume verification"))
                 }
                 .foregroundStyle(.secondary)
@@ -138,7 +139,7 @@ import SwiftUI
                 .id(software?.token ?? state.token)
                 .overlay(alignment: .bottomTrailing) {
                     if software != nil {
-                        Circle().fill(Color.accentColor).frame(width: 4, height: 4).padding(3)
+                        Circle().fill(ramp.accent).frame(width: 4, height: 4).padding(3)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
@@ -356,6 +357,7 @@ import SwiftUI
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .tint(muted == true ? Color.secondary : ramp.overrideColor)
         .mixerHover(enabled: enabled && muted != nil && token != nil)
         .disabled(!enabled || muted == nil || token == nil)
         .accessibilityLabel(label)
@@ -389,6 +391,7 @@ private struct SystemVolumeSlider: NSViewRepresentable {
     func updateNSView(_ slider: SystemVolumeControl, context: Context) {
         let label = deviceName.map { L10n.text("System volume for %@", $0) } ?? L10n.text("System volume")
         let description = software ? label + " · " + L10n.text("Software Volume") : label
+        slider.trackFillColor = context.environment.mixerRamp.overrideColor.map { NSColor($0) }
         slider.finishDrag = finishDrag
         slider.setAccessibilityLabel(description)
         slider.toolTip = description

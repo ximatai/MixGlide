@@ -166,16 +166,37 @@ func checkMixerStore() {
     defer { defaults.removePersistentDomain(forName: domain) }
     let store = MixerPreferencesStore(defaults: defaults)
     precondition(store.appearance == MixerAppearance() && store.appearance.layout == .capsule)
+    precondition(store.appearance.themeColor == .system && ThemeColor.system.controlTint == nil)
+    for color in ThemeColor.allCases {
+        for ramp in [color.ramp(in: .light), color.ramp(in: .dark)] {
+            precondition((ramp.overrideColor == nil) == (color == .system))
+        }
+    }
+    defaults.set(["themeColor": "blueViolet"], forKey: "MixGlide.Appearance.v1")
+    precondition(store.appearance.themeColor == .blueViolet)
     let classic = MixerAppearance(layout: .classic, palette: .dark, showPercent: false, showSystemAudioProcesses: true)
     store.appearance = classic
     precondition(MixerPreferencesStore(defaults: defaults).appearance == classic)
+    defaults.set(["meterStyle": "waveform"], forKey: "MixGlide.Appearance.v1")
+    precondition(store.appearance.meterStyle == .waveform && store.appearance.themeColor == .system)
+    defaults.set(["meterStyle": "outline", "meterColor": "lavender"], forKey: "MixGlide.Appearance.v1")
+    precondition(store.appearance == MixerAppearance(meterStyle: .outline, themeColor: .lavender))
+    store.appearance.layout = .classic
+    precondition(MixerPreferencesStore(defaults: defaults).appearance.themeColor == .lavender)
+    defaults.set(["themeColor": "system", "meterColor": "amber"], forKey: "MixGlide.Appearance.v1")
+    precondition(store.appearance.themeColor == .system)
     for style in MixerAppearance.MeterStyle.allCases {
-        store.appearance.meterStyle = style
-        precondition(MixerPreferencesStore(defaults: defaults).appearance.meterStyle == style)
+        for color in ThemeColor.allCases {
+            let expected = MixerAppearance(meterStyle: style, themeColor: color)
+            store.appearance.meterStyle = style
+            store.appearance.themeColor = color
+            precondition(MixerPreferencesStore(defaults: defaults).appearance == expected)
+        }
     }
+    print("PASS: system accent default, native tint reset, preserved presets and legacy meter preferences")
     precondition(MeterScale.level(.nan) == 0 && MeterScale.level(2) == 1)
     checkSpectrum()
-    defaults.set(["layout": "future", "palette": "light", "meterStyle": "future"], forKey: "MixGlide.Appearance.v1")
+    defaults.set(["layout": "future", "palette": "light", "meterStyle": "future", "themeColor": "future"], forKey: "MixGlide.Appearance.v1")
     precondition(store.appearance == MixerAppearance(layout: .capsule, palette: .light, showPercent: true))
     var state = SoftwareOutputState(uid: "A")
     state.phase = .active
@@ -1094,7 +1115,7 @@ func checkRouteActivation() async {
             AudioController(intent: intent, backend: backend, makeMonitor: { TestMeter($0, probe) })
         }
     }
-    store.appearance = MixerAppearance(meterStyle: .waveform)
+    store.appearance = MixerAppearance(meterStyle: .waveform, themeColor: .amber)
     let first = launch()
     precondition(!first.liveMetersEnabled)
     first.toggleLiveMeters()
@@ -1117,7 +1138,7 @@ func checkRouteActivation() async {
 
     let disabled = launch()
     precondition(!disabled.liveMetersEnabled && !store.liveMetersEnabled)
-    precondition(disabled.appearance == MixerAppearance(meterStyle: .waveform))
+    precondition(disabled.appearance == MixerAppearance(meterStyle: .waveform, themeColor: .amber))
     disabled.setMeterPanelVisible(true)
     await waitForMixer { disabled.outputInventoryKnown && disabled.apps.count == 1 }
     await disabled.shutdown()

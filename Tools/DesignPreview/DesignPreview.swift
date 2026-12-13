@@ -1337,3 +1337,15 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path), options: .atomic)
     }
 }
+
+#if PRODUCTION_PANEL
+private extension MeterLights {
+    static func previewBands(_ scale: Float) -> [Float] {
+        let outline: [Float] = [0.35, 0.72, 0.46, 0.88, 0.57, 0.40, 0.64, 0.43, 0.22, 0.49, 0.16, 0.26]
+        return (0..<SpectrumLayout.bandCount).map { i in
+            let a = outline[i / 5], b = outline[min(i / 5 + 1, outline.count - 1)]
+            return scale * (a + (b - a) * Float(i % 5) / 5)
+        }
+    }
+}
+#endif

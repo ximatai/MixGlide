@@ -31,6 +31,11 @@ struct MixerAppearance: Equatable {
     var showPercent = true
     var showSystemAudioProcesses = false
     var meterStyle: MeterStyle = .gradient
+    var themeColor: ThemeColor = .system
+
+    func showsMeterStyle(liveMetersEnabled: Bool) -> Bool {
+        liveMetersEnabled && layout == .capsule
+    }
 }
 
 // Relative movement prevents a press on the high end from jumping to full volume.
@@ -144,25 +149,14 @@ struct MeterLights {
         }
         return moving
     }
-
-    /// Static sample bands for the layout thumbnail and offline UI fixtures.
-    static func previewBands(_ scale: Float) -> [Float] {
-        let outline: [Float] = [0.35, 0.72, 0.46, 0.88, 0.57, 0.40, 0.64, 0.43, 0.22, 0.49, 0.16, 0.26]
-        return (0..<SpectrumLayout.bandCount).map { i in
-            let a = outline[i / 5], b = outline[min(i / 5 + 1, outline.count - 1)]
-            return scale * (a + (b - a) * Float(i % 5) / 5)
-        }
-    }
 }
 
 struct MeterWaveform: View {
+    let ramp: ThemeColor.Ramp
     let lights: MeterLights
     let foreground: [CGRect]
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let tint = scheme == .dark ? Color(red: 0.23, green: 0.89, blue: 0.8)
-                                   : Color(red: 0, green: 0.50, blue: 0.46)
         Canvas { context, size in
             let step = size.width / CGFloat(lights.columns.count)
             let unit = size.height / 13
@@ -181,7 +175,8 @@ struct MeterWaveform: View {
                 }
                 var stack = Path()
                 for row in 0..<count { stack.addRect(segment(row)) }
-                context.fill(stack, with: .color(tint.opacity(brightness)))
+                let color = ramp.at(index, count: lights.columns.count)
+                context.fill(stack, with: .color(color.opacity(brightness)))
                 let cap = Int((column.cap * 10).rounded())
                 if cap > 0 {
                     let marker = segment(cap).offsetBy(dx: 0, dy: -unit * 0.32)
@@ -238,6 +233,7 @@ extension MixerAppearance.MeterStyle {
 }
 
 struct CapsuleLevel: View {
+    let ramp: ThemeColor.Ramp
     let style: MixerAppearance.MeterStyle
     let lights: MeterLights
     let foreground: [CGRect]
@@ -245,13 +241,9 @@ struct CapsuleLevel: View {
 
     var body: some View {
         if style == .waveform {
-            MeterWaveform(lights: lights, foreground: foreground)
+            MeterWaveform(ramp: ramp, lights: lights, foreground: foreground)
         } else {
             let dark = scheme == .dark
-            let tint = dark ? Color(red: 0.12, green: 0.88, blue: 0.79)
-                            : Color(red: 0, green: 0.57, blue: 0.54)
-            let blue = dark ? Color(red: 0.30, green: 0.71, blue: 1)
-                            : Color(red: 0.12, green: 0.39, blue: 0.83)
             Canvas { context, size in
                 let values = lights.columns.map(\.height)
                 guard size.width > 0, size.height > 0, values.contains(where: { $0 > 0 }) else { return }
@@ -261,7 +253,7 @@ struct CapsuleLevel: View {
                 let step = size.width / CGFloat(values.count)
                 let floor = (values.max() ?? 0) * 0.24
                 let colors = values.enumerated().map { i, value in
-                    let color = style == .outline && (2...3).contains(i) ? blue : tint
+                    let color = ramp.at(i, count: values.count)
                     return color.opacity(min(1, floor + value * 0.98))
                 }
                 let horizontal = GraphicsContext.Shading.linearGradient(Gradient(colors: colors),
@@ -282,8 +274,10 @@ struct CapsuleLevel: View {
                     wave.addLine(to: CGPoint(x: size.width, y: bottom))
                     wave.closeSubpath()
                     context.drawLayer { layer in
-                        layer.addFilter(.blur(radius: bottom * 0.075))
-                        layer.fill(wave, with: .linearGradient(Gradient(colors: [tint.opacity(0.06), tint.opacity(0.64)]),
+                        layer.addFilter(.blur(radius: bottom * 0.06))
+                        layer.fill(wave, with: .linearGradient(ramp.gradient, startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)))
+                        layer.blendMode = .destinationIn
+                        layer.fill(Path(rect), with: .linearGradient(Gradient(colors: [.white.opacity(0.09), .white.opacity(0.72)]),
                             startPoint: CGPoint(x: 0, y: bottom * 0.24), endPoint: CGPoint(x: 0, y: bottom)))
                     }
                     context.clip(to: Path(CGRect(x: 0, y: bottom * 0.72, width: size.width, height: bottom * 0.28)))
@@ -299,7 +293,7 @@ struct CapsuleLevel: View {
                     context.stroke(shell, with: horizontal, lineWidth: 13)
                 case .glow:
                     for (i, value) in values.enumerated() where value > 0 {
-                        let color = i == 1 ? blue : tint
+                        let color = ramp.at(i, count: values.count)
                         context.fill(shell, with: .radialGradient(Gradient(colors: [
                             color.opacity(value * (dark ? 0.55 : 0.42)), color.opacity(0)
                         ]), center: CGPoint(x: (CGFloat(i) + 0.5) * step, y: size.height * 0.7),
@@ -358,6 +352,7 @@ struct CapsuleRail: View {
 
 /// Drawing only. The native step slider owns tracking, keyboard and VoiceOver.
 struct ClassicRail: View {
+    @Environment(\.mixerRamp) private var ramp
     let fraction: CGFloat
     let muted: Bool
     let focused: Bool
@@ -372,7 +367,7 @@ struct ClassicRail: View {
                 Capsule().fill(.primary.opacity(contrast == .increased ? 0.28 : 0.12))
                     .frame(height: 4)
                     .overlay(alignment: .leading) {
-                        Capsule().fill(muted ? Color.secondary : Color.accentColor)
+                        Capsule().fill(muted ? Color.secondary : ramp.accent)
                             .frame(width: position)
                     }
                 Circle().fill(.white)
@@ -384,7 +379,7 @@ struct ClassicRail: View {
             .frame(height: g.size.height)
         }
         .overlay {
-            if focused { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 1.5) }
+            if focused { RoundedRectangle(cornerRadius: 7).strokeBorder(ramp.accent, lineWidth: 1.5) }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

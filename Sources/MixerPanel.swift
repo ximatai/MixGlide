@@ -133,6 +133,9 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
         self.dismissPanel = dismissPanel
     }
 
+    @Environment(\.colorScheme) private var panelScheme
+    private var ramp: ThemeColor.Ramp { model.appearance.themeColor.ramp(in: panelScheme) }
+
     private var rows: [AudioApp] { dragRows ?? model.apps }
     private var selectedRow: AudioApp? { rows.first { $0.id == selectedAppID } ?? rows.first }
     private var rowNavigationFocused: Bool { focusedControl == .navigation }
@@ -140,6 +143,8 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
     var body: some View {
         keyboardPanel
         .background(MixerSurface())
+        .environment(\.mixerRamp, ramp)
+        .tint(model.appearance.themeColor.controlTint)
         .preferredColorScheme(model.appearance.palette.scheme)
         .defaultFocus($focusedControl, .navigation)
         .task(id: activityDeadline) { [deadline = activityDeadline] in
@@ -381,7 +386,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
             Spacer(minLength: 0)
         }
         .padding(12)
-        .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+        .background(ramp.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal, 6)
     }
 
@@ -520,7 +525,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
             get: { model.liveMetersEnabled },
             set: { if $0 != model.liveMetersEnabled { model.toggleLiveMeters() } }
         ))
-        if model.liveMetersEnabled && model.appearance.layout == .capsule {
+        if model.appearance.showsMeterStyle(liveMetersEnabled: model.liveMetersEnabled) {
             MeterStylePicker(selection: $model.appearance.meterStyle)
         }
         if showMeterWarning {

@@ -29,16 +29,20 @@ struct MixerPreferencesStore {
     var appearance: MixerAppearance {
         get {
             let values = defaults.dictionary(forKey: "MixGlide.Appearance.v1") ?? [:]
+            // Earlier betas stored the same presets as a capsule-only preference.
+            let theme = values["themeColor"] as? String ?? values["meterColor"] as? String
             return MixerAppearance(
                 layout: (values["layout"] as? String).flatMap(MixerAppearance.Layout.init(rawValue:)) ?? .capsule,
                 palette: (values["palette"] as? String).flatMap(MixerAppearance.Palette.init(rawValue:)) ?? .system,
                 showPercent: values["percent"] as? Bool ?? true,
                 showSystemAudioProcesses: values["systemAudioProcesses"] as? Bool ?? false,
-                meterStyle: (values["meterStyle"] as? String).flatMap(MixerAppearance.MeterStyle.init(rawValue:)) ?? .gradient)
+                meterStyle: (values["meterStyle"] as? String).flatMap(MixerAppearance.MeterStyle.init(rawValue:)) ?? .gradient,
+                themeColor: theme.flatMap(ThemeColor.init(rawValue:)) ?? MixerAppearance().themeColor)
         }
         nonmutating set {
             defaults.set(["layout": newValue.layout.rawValue, "palette": newValue.palette.rawValue,
-                          "meterStyle": newValue.meterStyle.rawValue, "percent": newValue.showPercent,
+                          "meterStyle": newValue.meterStyle.rawValue, "themeColor": newValue.themeColor.rawValue,
+                          "percent": newValue.showPercent,
                           "systemAudioProcesses": newValue.showSystemAudioProcesses],
                          forKey: "MixGlide.Appearance.v1")
         }

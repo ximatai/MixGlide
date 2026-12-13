@@ -38,6 +38,7 @@ private struct MeterForeground: PreferenceKey {
     let model: MixerModel
     let appID: String
     let style: MixerAppearance.MeterStyle?
+    @Environment(\.mixerRamp) private var ramp
     let foreground: [CGRect]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lights: MeterLights
@@ -63,7 +64,7 @@ private struct MeterForeground: PreferenceKey {
     var body: some View {
         Group {
             if let style {
-                CapsuleLevel(style: style, lights: lights, foreground: foreground)
+                CapsuleLevel(ramp: ramp, style: style, lights: lights, foreground: foreground)
                     .onReceive(model.meterBands) { readings in
                         receive(style.regions(readings[appID] ?? []))
                     }
@@ -73,7 +74,7 @@ private struct MeterForeground: PreferenceKey {
                     let height = geometry.size.height
                     Capsule().fill(.primary.opacity(0.13))
                         .overlay(alignment: .bottom) {
-                            Capsule().fill(.teal).frame(height: height * column.height)
+                            Capsule().fill(ramp.accent).frame(height: height * column.height)
                         }
                         .overlay(alignment: .bottom) {
                             if column.cap > column.height {
@@ -163,7 +164,7 @@ private struct MeterForeground: PreferenceKey {
     @State private var trackWidth: CGFloat = 0
     @State private var adjustment: CapsuleAdjustment?
     @GestureState private var dragging = false
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.mixerRamp) private var ramp
 
     private var capsule: Bool { model.appearance.layout == .capsule }
     // Keep the controls in the focus chain and reserve their hit regions when
@@ -226,7 +227,7 @@ private struct MeterForeground: PreferenceKey {
             .background {
                 if !capsule && (hovered || keyboardSelected) {
                     RoundedRectangle(cornerRadius: 10)
-                        .fill(keyboardSelected ? Color.accentColor.opacity(0.09) : Color.primary.opacity(0.05))
+                        .fill(keyboardSelected ? ramp.accent.opacity(0.09) : Color.primary.opacity(0.05))
                 }
             }
             .contentShape(Rectangle())
@@ -846,7 +847,7 @@ private struct MeterForeground: PreferenceKey {
     }
 
     private func outputBadge(_ title: String, missing: Bool, warning: Bool) -> some View {
-        let tint: Color = missing ? .orange : (scheme == .dark ? .white : .accentColor)
+        let tint: Color = missing ? .orange : ramp.accent
         let reveal = revealActions && app.controllable
         // Reserve the same hit target at rest. Only the pill background extends
         // around the menu glyph, keeping the text and neighbouring controls still.
@@ -865,7 +866,7 @@ private struct MeterForeground: PreferenceKey {
                     .padding(.trailing, 7)
                     .opacity(reveal ? 1 : 0)
             }
-            .foregroundStyle(tint)
+            .foregroundStyle(missing ? Color.orange : Color.primary)
             .background {
                 Capsule().fill(tint.opacity(menuHovered ? 0.20 : 0.12))
                     .padding(.trailing, reveal ? 0 : indicator)
