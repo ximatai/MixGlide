@@ -60,7 +60,37 @@ func checkControllerRecovery() async {
     print("PASS: AudioController isolated retry, superseded request, slider, merged scope and global retry")
 }
 
+private func checkSpectrum() {
+    for rate in [44100.0, 48000.0, 96000.0, 192000.0] {
+        let n = SpectrumWindow.size(for: rate)
+        let plan = SpectrumPlan(size: n)!
+        let zero = [Float](repeating: 0, count: n)
+        func tone(_ hz: Double) -> [Float] {
+            (0..<n).map { Float(0.5 * sin(2 * Double.pi * hz * Double($0) / rate)) }
+        }
+        func bands(_ l: [Float], _ r: [Float]) -> [Float] {
+            plan.levels(SpectrumWindow(rate: rate, left: l, right: r))!
+        }
+        precondition(bands(zero, zero).allSatisfy { $0 == 0 })
+        for (hz, range) in [(110.0, 6...11), (1000, 29...33), (8000, 50...55)] {
+            let input = tone(hz)
+            let values = bands(input, input.map { -$0 })
+            let best = values.firstIndex(of: values.max()!)!
+            precondition(range.contains(best) && values[best] > 0.8)
+            precondition(bands(zero, input)[best] > 0.75)
+            precondition(values.count == 60 && values.allSatisfy { (0...1).contains($0) })
+        }
+        let sample = SpectrumWindow(rate: rate, left: tone(110), right: tone(8000))
+        let start = ContinuousClock.now
+        var checksum: Float = 0
+        for _ in 0..<1000 { checksum += plan.levels(sample)!.max()! }
+        precondition(checksum > 700)
+        print("PASS: stereo FFT, silence, polarity, low/mid/high at", rate, "Hz. 1000 windows:", start.duration(to: .now))
+    }
+}
+
 func checkMixerStore() {
+    checkSpectrum()
     let domain = "local.mixglide.tests." + UUID().uuidString
     let defaults = UserDefaults(suiteName: domain)!
     defer { defaults.removePersistentDomain(forName: domain) }
@@ -267,6 +297,7 @@ private final class StalledSession: ApplicationAudioSession {
     }
     func setMetering(_ enabled: Bool) {}
     func takeInputPeak() -> Float? { nil }
+    func takeSpectrum(enabled: Bool) -> SpectrumWindow? { nil }
 }
 
 private final class SimulatedSoftwareTap: SoftwareAudioSession {
@@ -797,6 +828,9 @@ private final class TestMeter: MeterSession {
     }
     func startMonitoring() {}
     func takeInputPeak() -> Float? { 0.5 }
+    func takeSpectrum(enabled: Bool) -> SpectrumWindow? {
+        enabled ? SpectrumWindow(rate: 48000, left: [1], right: [0]) : nil
+    }
     func close() -> Bool {
         probe.counts.withLock { $0.closed += 1 }
         return !probe.failClose.withLock { $0 }
@@ -821,13 +855,18 @@ private func checkMeterBoundaries() {
     monitors.reconcile([app], excluding: [])
     app.processes.reverse()
     monitors.reconcile([app], excluding: [])
-    precondition(monitors.takePeaks() == ["1": 0.5])
+    let levels = monitors.readout(spectrumIDs: [])
+    precondition(levels.peaks == ["1": 0.5] && levels.windows.isEmpty)
+    precondition(monitors.readout(spectrumIDs: ["1"]).windows["1"]?.left == [1])
+    let hidden = monitors.readout(spectrumIDs: ["other"])
+    precondition(hidden.peaks == ["1": 0.5] && hidden.windows.isEmpty)
+    precondition(monitors.readout(spectrumIDs: ["1"]).windows.count == 1)
     precondition(probe.counts.withLock { $0.created } == 1)
     app.processes = [1, 3]
     monitors.reconcile([app], excluding: [])
     precondition(probe.counts.withLock { $0 } == .init(created: 2, closed: 1, released: 1))
     monitors.reconcile([app], excluding: [3])
-    precondition(!monitors.hasStream && monitors.takePeaks().isEmpty)
+    precondition(!monitors.hasStream && monitors.readout(spectrumIDs: []).peaks.isEmpty)
     precondition(probe.counts.withLock { $0 } == .init(created: 2, closed: 2, released: 2))
     monitors.shutdown()
     print("PASS: meter demand transitions, process reordering, replacement and partial route overlap")

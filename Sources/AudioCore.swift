@@ -377,6 +377,7 @@ final class TapSession {
     private var startAttempted = false
     private var uncertainStop = false
     private var render: OpaquePointer?
+    private var meterRate: Double = 0
     private var description: CATapDescription
     private let scopedOutputUID: String?
     private(set) var outputID: AudioObjectID = 0
@@ -441,6 +442,7 @@ final class TapSession {
         guard let state = AMCreate(Float(tapFormat.mSampleRate), 0) else {
             throw HALFailure(operation: L10n.text("Cannot create lock-free render state"), code: -5)
         }
+        meterRate = tapFormat.mSampleRate
         render = state
         try checked(AMRegisterMonitor(aggregate, state, &io), L10n.text("Register audio IO callback"))
         guard let io else { throw HALFailure(operation: L10n.text("Audio IO callback is unavailable"), code: -6) }
@@ -450,6 +452,16 @@ final class TapSession {
     }
     func setMetering(_ enabled: Bool) {
         if let render { AMSetMetering(render, enabled) }
+    }
+    func takeSpectrum(enabled: Bool) -> SpectrumWindow? {
+        guard let render else { return nil }
+        AMSetSpectrum(render, enabled)
+        guard enabled else { return nil }
+        let count = SpectrumWindow.size(for: meterRate)
+        var left = [Float](repeating: 0, count: count)
+        var right = [Float](repeating: 0, count: count)
+        guard AMReadSpectrum(render, &left, &right, UInt32(count)) else { return nil }
+        return SpectrumWindow(rate: meterRate, left: left, right: right)
     }
     func takeInputPeak() -> Float? {
         guard let render else { return nil }
@@ -543,6 +555,7 @@ final class TapSession {
                 throw HALFailure(operation:L10n.text("Only stereo output is supported"),code:-4)
             }
             guard let state=AMCreate(Float(tapFormat.mSampleRate),offset) else { throw HALFailure(operation:L10n.text("Cannot create lock-free render state"),code:-5) }
+            meterRate = tapFormat.mSampleRate
             render=state
             try checked(AMRegister(aggregate,state,&io),L10n.text("Register audio IO callback"))
             guard let io else { throw HALFailure(operation:L10n.text("Audio IO callback is unavailable"),code:-6) }

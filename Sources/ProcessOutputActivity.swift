@@ -1,21 +1,21 @@
 import Foundation
 
-// A tap can start without delivering audio after access is declined. A quiet
-// stream alone cannot establish why, so the UI offers guidance, not a denial diagnosis.
+// A zero peak is a valid buffer. A missing buffer is not evidence of denied access.
 struct MeterPermissionFeedback {
-    private var observedSignal = false
     private var waitingSince: ContinuousClock.Instant?
+    private var waitingFor: Set<String> = []
 
-    mutating func needsGuidance(hasMonitoringStream: Bool, startFailed: Bool,
-                                hasSignal: Bool, at now: ContinuousClock.Instant) -> Bool {
-        observedSignal = observedSignal || hasSignal
-        guard !observedSignal else { return false }
-        if startFailed { return true }
-        guard hasMonitoringStream else {
+    mutating func needsGuidance(activity: ProcessOutputActivity?, monitoring: Bool,
+                                receivedSamples: Bool, at now: ContinuousClock.Instant) -> Bool {
+        guard monitoring, !receivedSamples, let activity, now < activity.expiresAt else {
             waitingSince = nil
+            waitingFor = []
             return false
         }
-        if let waitingSince { return waitingSince.duration(to: now) >= .seconds(2) }
+        if let waitingSince, waitingFor == activity.appIDs {
+            return waitingSince.duration(to: now) >= .seconds(5)
+        }
+        waitingFor = activity.appIDs
         waitingSince = now
         return false
     }

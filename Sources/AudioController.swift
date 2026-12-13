@@ -435,19 +435,22 @@ actor AudioController {
             || softwareCleanupFailure != nil || monitors.holdsAudioResources
     }
 
-    func meterReadout(generation: UInt64) -> (peaks: [String: Float], showPermissionGuidance: Bool) {
-        guard !closed, !sleeping, metersRequested, generation == meterGeneration else { return ([:], false) }
-        var peaks = monitors.takePeaks()
-        for (id, session) in sessions where observations.rendering.contains(id) && quarantined[id] == nil {
+    func meterReadout(generation: UInt64, spectrumIDs: Set<String>) -> MeterReadout {
+        guard !closed, !sleeping, metersRequested, generation == meterGeneration else { return MeterReadout() }
+        var result = monitors.readout(spectrumIDs: spectrumIDs)
+        for (id, session) in sessions {
+            guard observations.rendering.contains(id), quarantined[id] == nil else {
+                session.setMetering(false)
+                continue
+            }
             session.setMetering(true)
-            peaks[id] = session.takeInputPeak()
+            result.collect(session, id: id, spectrum: spectrumIDs.contains(id))
         }
-        let showPermissionGuidance = meterPermissionFeedback.needsGuidance(
-            hasMonitoringStream: monitors.hasStream,
-            startFailed: monitors.startFailed || hasUnverifiedAudioStart,
-            hasSignal: peaks.values.contains { $0 > 0 }, at: .now
+        result.showPermissionGuidance = meterPermissionFeedback.needsGuidance(
+            activity: processOutputActivity, monitoring: monitors.hasStream || monitors.startFailed,
+            receivedSamples: !result.peaks.isEmpty, at: .now
         )
-        return (peaks, showPermissionGuidance)
+        return result
     }
 
     private func reconcileMeters() {

@@ -6,7 +6,28 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
+// One HAL producer and one control-side consumer. Keep the newest samples
+// even if the UI stalls. A stereo pair is published in a single atomic word.
+typedef struct {
+ uint32_t mask;
+ _Atomic(uint64_t) written, reserved;
+ _Atomic(uint64_t) frames[];
+} AMSpectrumRing;
+
+static uint32_t spectrumCapacity(float rate) {
+ // Budget 110 ms for the analysis window and jitter at 30 Hz. Round up
+ // to a power of two so wrapping needs only a mask in the realtime callback.
+ uint32_t capacity = 8192;
+ double needed = fmin(384000, fmax(0, rate)) * 0.110;
+ while (capacity < needed) capacity *= 2;
+ return capacity;
+}
+
 struct AMRenderState {
+ AMSpectrumRing *ring;
+ _Atomic(bool) spectrumEnabled, spectrumWriting;
+ uint64_t lastRead;
+ uint32_t capacity;
  _Atomic(float) target;
  _Atomic(bool) fenced;
  _Atomic(uint32_t) inFlight;
@@ -22,20 +43,84 @@ AMRenderState *AMCreate(float rate, uint32_t offset) {
  AMRenderState *s = calloc(1, sizeof(*s));
  if (!s) return NULL;
  atomic_init(&s->target, 0); atomic_init(&s->fenced, false); atomic_init(&s->inFlight, 0); atomic_init(&s->callbacks, 0); atomic_init(&s->nonzeroFrames, 0); atomic_init(&s->renderedFrames, 0);
+ s->capacity = spectrumCapacity(rate);
+ atomic_init(&s->spectrumEnabled, false);
+ atomic_init(&s->spectrumWriting, false);
  atomic_init(&s->metering, false); atomic_init(&s->inputPeak, -1);
  if (!atomic_is_lock_free(&s->target) || !atomic_is_lock_free(&s->fenced) || !atomic_is_lock_free(&s->inFlight) || !atomic_is_lock_free(&s->callbacks) || !atomic_is_lock_free(&s->nonzeroFrames) || !atomic_is_lock_free(&s->renderedFrames) || !atomic_is_lock_free(&s->metering) || !atomic_is_lock_free(&s->inputPeak)) { free(s); return NULL; }
  s->step = 1.0f / fmaxf(rate * 0.01f, 1); s->inputOffset = offset; return s;
 }
-void AMDestroy(AMRenderState *s) { free(s); }
+void AMDestroy(AMRenderState *s) { if (s) free(s->ring); free(s); }
 void AMFenceOutput(AMRenderState *s) { atomic_store_explicit(&s->fenced,true,memory_order_release); }
 void AMSetGain(AMRenderState *s, float g) { atomic_store_explicit(&s->target, fmaxf(0,fminf(1,g)), memory_order_relaxed); }
 uint32_t AMInFlight(AMRenderState *s) { return atomic_load_explicit(&s->inFlight,memory_order_acquire); }
 uint64_t AMCallbacks(AMRenderState *s) { return atomic_load_explicit(&s->callbacks,memory_order_relaxed); }
 uint64_t AMRenderedFrames(AMRenderState *s) { return atomic_load_explicit(&s->renderedFrames,memory_order_relaxed); }
 uint64_t AMNonzeroFrames(AMRenderState *s) { return atomic_load_explicit(&s->nonzeroFrames,memory_order_relaxed); }
+void AMSetSpectrum(AMRenderState *s, bool enabled) {
+ // Only the control actor allocates or releases storage. If the callback
+ // is already copying on disable, defer release until the next poll or destroy.
+ if (!enabled && !s->ring) return;
+ if (enabled && atomic_load(&s->spectrumEnabled)) return;
+ atomic_store(&s->spectrumEnabled, false);
+ if (atomic_load(&s->spectrumWriting)) return;
+ free(s->ring);
+ s->ring = NULL;
+ if (!enabled) return;
+ s->ring = calloc(1, sizeof(*s->ring) + s->capacity * sizeof(s->ring->frames[0]));
+ if (!s->ring) return;
+ atomic_init(&s->ring->written, 0);
+ atomic_init(&s->ring->reserved, 0);
+ s->ring->mask = s->capacity - 1;
+ for (uint32_t i = 0; i < s->capacity; ++i) atomic_init(&s->ring->frames[i], 0);
+ s->lastRead = 0;
+ atomic_store(&s->spectrumEnabled, true);
+}
+
+static void captureSpectrum(AMRenderState *s, const float *left, const float *right,
+                            uint32_t ls, uint32_t rs, uint32_t frames) {
+ if (!atomic_load_explicit(&s->spectrumEnabled, memory_order_relaxed)) return;
+ // Sequentially consistent recheck pairs with disable before touching the ring.
+ atomic_store(&s->spectrumWriting, true);
+ if (!atomic_load(&s->spectrumEnabled)) {
+  atomic_store(&s->spectrumWriting, false);
+  return;
+ }
+ AMSpectrumRing *ring = s->ring;
+ uint64_t start = atomic_load_explicit(&ring->written, memory_order_relaxed);
+ atomic_store_explicit(&ring->reserved, start + frames, memory_order_relaxed);
+ uint32_t first = frames > s->capacity ? frames - s->capacity : 0;
+ for (uint32_t i = first; i < frames; ++i) {
+  float pair[2] = {left[i * ls], right[i * rs]};
+  uint64_t bits;
+  memcpy(&bits, pair, sizeof(bits));
+  atomic_store_explicit(&ring->frames[(start + i) & ring->mask], bits, memory_order_release);
+ }
+ atomic_store_explicit(&ring->written, start + frames, memory_order_release);
+ atomic_store(&s->spectrumWriting, false);
+}
+
+bool AMReadSpectrum(AMRenderState *s, float *left, float *right, uint32_t count) {
+ if (!left || !right || !count || count > s->capacity || !atomic_load(&s->spectrumEnabled)) return false;
+ AMSpectrumRing *ring = s->ring;
+ uint64_t end = atomic_load_explicit(&ring->written, memory_order_acquire);
+ if (end == s->lastRead || end < count) return false;
+ for (uint32_t i = 0; i < count; ++i) {
+  uint64_t bits = atomic_load_explicit(&ring->frames[(end - count + i) & ring->mask], memory_order_acquire);
+  float pair[2];
+  memcpy(pair, &bits, sizeof(bits));
+  left[i] = pair[0];
+  right[i] = pair[1];
+ }
+ // If any slot came from a later lap, its acquire also observes the writer's
+ // reservation. Discard that window without ever delaying the producer.
+ if (atomic_load_explicit(&ring->reserved, memory_order_relaxed) - end > s->capacity - count) return false;
+ s->lastRead = end;
+ return true;
+}
 void AMSetMetering(AMRenderState *s, bool enabled) {
  atomic_store_explicit(&s->metering, enabled, memory_order_relaxed);
- if (!enabled) (void)AMTakeInputPeak(s);
+ if (!enabled) { AMSetSpectrum(s, false); (void)AMTakeInputPeak(s); }
 }
 float AMTakeInputPeak(AMRenderState *s) {
  return atomic_exchange_explicit(&s->inputPeak, -1, memory_order_relaxed);
@@ -89,7 +174,10 @@ OSStatus AMIOProc(AudioDeviceID d,const AudioTimeStamp *n,const AudioBufferList 
    if(right>peak) peak=right;
   }
  }
- if(metering && layoutValid && ip[0] && ip[1] && op[0] && op[1] && frames>0) AMAccumulatePeak(s,peak);
+ if(metering && layoutValid && ip[0] && ip[1] && op[0] && op[1] && frames>0) {
+  AMAccumulatePeak(s,peak);
+  captureSpectrum(s,ip[0],ip[1],is[0],is[1],frames);
+ }
  if(layoutValid&&ip[0]&&ip[1]&&op[0]&&op[1]) atomic_fetch_add_explicit(&s->renderedFrames,frames,memory_order_relaxed);
  atomic_fetch_add_explicit(&s->callbacks,1,memory_order_relaxed);
  atomic_fetch_add_explicit(&s->nonzeroFrames,nonzero,memory_order_relaxed);
@@ -114,6 +202,7 @@ static OSStatus AMMonitorIOProc(AudioDeviceID d, const AudioTimeStamp *n, const 
     if (r>peak) peak=r;
    }
    AMAccumulatePeak(s,peak);
+   captureSpectrum(s,left,right,leftStride,rightStride,leftFrames);
   }
  }
  atomic_fetch_sub_explicit(&s->inFlight,1,memory_order_release);
@@ -177,6 +266,12 @@ int AMSelfTest(void) {
  if(AMTakeInputPeak(s)!=0) return 13;
  AMMonitorIOProc(0,NULL,&source,NULL,NULL,NULL,s);
  if(AMTakeInputPeak(s)!=0.75f) return 14;
+ float l[2],r[2];
+ AMSetSpectrum(s,true);
+ AMMonitorIOProc(0,NULL,&source,NULL,NULL,NULL,s);
+ if(!AMReadSpectrum(s,l,r,2) || l[0]!=0 || r[0]!=-0.75f || AMReadSpectrum(s,l,r,2)) return 16;
+ AMSetSpectrum(s,false);
+ (void)AMTakeInputPeak(s);
  AMFenceOutput(s);
  AMMonitorIOProc(0,NULL,&source,NULL,NULL,NULL,s);
  if(AMTakeInputPeak(s)!=-1 || AMInFlight(s)!=0) return 15;

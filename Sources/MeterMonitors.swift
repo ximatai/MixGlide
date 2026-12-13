@@ -1,5 +1,16 @@
 import CoreAudio
 
+struct MeterReadout: Sendable {
+    var peaks: [String: Float] = [:]
+    var windows: [String: SpectrumWindow] = [:]
+    var showPermissionGuidance = false
+
+    mutating func collect(_ source: any MeterSource, id: String, spectrum: Bool) {
+        peaks[id] = source.takeInputPeak()
+        windows[id] = source.takeSpectrum(enabled: spectrum)
+    }
+}
+
 /// Owned synchronously by AudioController. These taps only observe applications
 /// whose processes are not already covered by a route or reserved for one.
 final class MeterMonitors {
@@ -23,8 +34,10 @@ final class MeterMonitors {
     var holdsAudioResources: Bool { hasStream || !pendingCleanup.isEmpty }
     var startFailed: Bool { failures.values.contains(where: \.audioStartFailed) }
 
-    func takePeaks() -> [String: Float] {
-        sessions.compactMapValues { $0.takeInputPeak() }
+    func readout(spectrumIDs: Set<String>) -> MeterReadout {
+        var result = MeterReadout()
+        for (id, session) in sessions { result.collect(session, id: id, spectrum: spectrumIDs.contains(id)) }
+        return result
     }
 
     func reconcile(_ apps: [AudioApp], excluding excluded: Set<AudioObjectID>) {

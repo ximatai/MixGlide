@@ -21,8 +21,10 @@ import Combine
     @Published private(set) var enabled = false
     @Published private(set) var liveMetersEnabled = false
     @Published private(set) var showMeterPermissionGuidance = false
+    let meterBands = CurrentValueSubject<[String: [Float]], Never>([:])
     let meterPeaks = CurrentValueSubject<[String: Float], Never>([:])
     private var meterPanelVisible = false
+    private var displayedMeterIDs: Set<String> = []
     private var meterTask: Task<Void, Never>?
     private var meterSubscription = MeterSubscription()
     @Published var needsConsent = false
@@ -605,26 +607,39 @@ import Combine
         updateMeterSubscription()
     }
 
+    private var spectrumDemand: Set<String> {
+        appearance.layout == .capsule ? displayedMeterIDs : []
+    }
+
     private func updateMeterSubscription() {
         guard meterSubscription.update(enabled: liveMetersEnabled, visible: meterPanelVisible) else { return }
         let generation = meterSubscription.generation
         let requested = meterSubscription.requested
         let controller = controller
         meterTask?.cancel()
+        if !meterBands.value.isEmpty { meterBands.send([:]) }
         if !meterPeaks.value.isEmpty { meterPeaks.send([:]) }
         if showMeterPermissionGuidance { showMeterPermissionGuidance = false }
         meterTask = Task { [weak self] in
             guard !Task.isCancelled else { return }
             await controller.setMetersRequested(requested, generation: generation)
             guard requested else { return }
+            let analyzer = SpectrumAnalyzer()
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
-                let readout = await controller.meterReadout(generation: generation)
+                guard let spectrumIDs = self?.spectrumDemand else { return }
+                let deadline = ContinuousClock.now.advanced(by: .milliseconds(spectrumIDs.isEmpty ? 65 : 33))
+                let readout = await controller.meterReadout(generation: generation, spectrumIDs: spectrumIDs)
                 guard !Task.isCancelled, let self else { return }
+                let bands = readout.windows.isEmpty ? [:] : await analyzer.analyze(readout.windows)
+                guard !Task.isCancelled else { return }
+                if self.spectrumDemand == spectrumIDs && self.meterBands.value != bands {
+                    self.meterBands.send(bands)
+                }
                 if self.meterPeaks.value != readout.peaks { self.meterPeaks.send(readout.peaks) }
                 if self.showMeterPermissionGuidance != readout.showPermissionGuidance {
                     self.showMeterPermissionGuidance = readout.showPermissionGuidance
                 }
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
             }
         }
     }
@@ -716,7 +731,10 @@ import Combine
         let unidentified = discoveryKnown && !controllerSleeping && visibility.hasUnidentifiedWebAudio
         if unidentified != hasUnidentifiedWebAudio { hasUnidentifiedWebAudio = unidentified }
         let rows = pinnedOrder.arrange(visible)
-        if apps != rows { apps = rows }
+        if apps != rows {
+            displayedMeterIDs = Set(rows.lazy.filter(\.controllable).map(\.id))
+            apps = rows
+        }
     }
     func retryAll() {
         guard !sceneChangePending else { return }
@@ -812,6 +830,7 @@ import Combine
     func shutdown() async {
         guard !closed else { return }; closed=true
         meterTask?.cancel()
+        meterBands.send([:])
         meterPeaks.send([:])
         _ = intent.advance()
         timer?.invalidate(); timer=nil

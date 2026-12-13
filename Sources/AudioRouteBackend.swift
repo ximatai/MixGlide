@@ -34,9 +34,14 @@ struct CoreAudioRouteBackend: AudioRouteBackend {
     }
 }
 
+protocol MeterSource: AnyObject {
+    func takeInputPeak() -> Float?
+    func takeSpectrum(enabled: Bool) -> SpectrumWindow?
+}
+
 /// Application sessions stay on AudioController. Monitoring and software master
 /// taps have different lifecycles and are deliberately outside this interface.
-protocol ApplicationAudioSession: AnyObject {
+protocol ApplicationAudioSession: MeterSource {
     var processes: [AudioObjectID] { get }
     var sourceMuteRequested: Bool { get }
     var outputID: AudioObjectID { get }
@@ -51,14 +56,12 @@ protocol ApplicationAudioSession: AnyObject {
     func silenceOutput()
     func close() -> Bool
     func setMetering(_ enabled: Bool)
-    func takeInputPeak() -> Float?
 }
 
 /// Read-only level monitors never control gain, output or source mute.
-protocol MeterSession: AnyObject {
+protocol MeterSession: MeterSource {
     var processes: [AudioObjectID] { get }
     func startMonitoring() throws
-    func takeInputPeak() -> Float?
     func close() -> Bool
 }
 

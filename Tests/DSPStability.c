@@ -11,6 +11,8 @@ static void exercise(unsigned rate) {
     assert(a && b);
     AMSetGain(b, 0.5f);
     AMSetMetering(a, true);
+    AMSetSpectrum(a, true);
+    float left[2048], right[2048];
     float ia[2048], ib[2048], oa[2048], ob[2048];
     unsigned frames = 0, callbacks = 0;
     float previous = 0;
@@ -41,10 +43,20 @@ static void exercise(unsigned rate) {
             assert(ob[2*i+1] == 0);
             previous = gain;
         }
+        if (callbacks % 6 == 5 && frames >= 2048) {
+            assert(AMReadSpectrum(a, left, right, 2048));
+            assert(!AMReadSpectrum(a, left, right, 2048));
+            for (unsigned i = 0; i < 2048; ++i) assert(left[i] == 1 && right[i] == -0.25f);
+        }
         if (callbacks % 9 == 8) assert(previous == target);
         frames += count;
         ++callbacks;
     }
+    AMSetMetering(a, false);
+    assert(!AMReadSpectrum(a, left, right, 2048));
+    AMSetMetering(a, true);
+    AMSetSpectrum(a, true);
+    assert(!AMReadSpectrum(a, left, right, 2048));
     AMFenceOutput(a);
     AMSetGain(a, 1);
     AudioBufferList in = {1, {{2, sizeof ia, ia}}}, out = {1, {{2, sizeof oa, oa}}};
@@ -59,7 +71,41 @@ static void exercise(unsigned rate) {
     printf("PASS: offline dual DSP %u Hz, %u frames per stream, %u callbacks per stream\n", rate, frames, callbacks);
 }
 
+static void latestWindow(unsigned rate, unsigned count) {
+    AMRenderState *s = AMCreate(rate, 0);
+    assert(s);
+    AMSetMetering(s, true);
+    AMSetSpectrum(s, true);
+    float input[512], output[512], left[8192], right[8192];
+    AudioBufferList in = {1, {{2, sizeof input, input}}}, out = {1, {{2, sizeof output, output}}};
+    unsigned end = 0;
+    for (unsigned poll = 0; poll < 20; ++poll) {
+        // Poll at 30Hz, then simulate a blocked UI and several ring wraps.
+        unsigned blocks = poll == 10 ? 512 : (rate + 7679) / 7680;
+        for (unsigned b = 0; b < blocks; ++b) {
+            for (unsigned i = 0; i < 256; ++i) {
+                input[2*i] = (float)(end + i) / 1048576;
+                input[2*i+1] = -input[2*i];
+            }
+            AMIOProc(0, NULL, &in, NULL, &out, NULL, s);
+            end += 256;
+        }
+        assert(AMReadSpectrum(s, left, right, count) == (end >= count));
+        if (end < count) continue;
+        for (unsigned i = 0; i < count; ++i) {
+            assert(left[i] == (float)(end - count + i) / 1048576 && right[i] == -left[i]);
+        }
+        assert(!AMReadSpectrum(s, left, right, count));
+    }
+    AMDestroy(s);
+    printf("PASS: latest contiguous stereo window at %u Hz including stalled reader\n", rate);
+}
+
 int main(void) {
+    latestWindow(44100, 2048);
+    latestWindow(96000, 4096);
+    latestWindow(192000, 8192);
+    latestWindow(384000, 8192);
     exercise(44100);
     exercise(48000);
     exercise(96000);

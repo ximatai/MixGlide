@@ -13,6 +13,8 @@ uint64_t AMCallbacks(AMRenderState *state);
 uint64_t AMRenderedFrames(AMRenderState *state);
 uint64_t AMNonzeroFrames(AMRenderState *state);
 void AMSetMetering(AMRenderState *state, bool enabled);
+void AMSetSpectrum(AMRenderState *state, bool enabled);
+bool AMReadSpectrum(AMRenderState *state, float *left, float *right, uint32_t count);
 float AMTakeInputPeak(AMRenderState *state);
 OSStatus AMIOProc(AudioDeviceID device, const AudioTimeStamp *now, const AudioBufferList *input,
  const AudioTimeStamp *inputTime, AudioBufferList *output, const AudioTimeStamp *outputTime, void *context);

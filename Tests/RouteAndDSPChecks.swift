@@ -161,20 +161,22 @@ enum RouteAndDSPChecks {
     private static func checkMeterPermissionFeedback() throws {
         let now = ContinuousClock.now
         var feedback = MeterPermissionFeedback()
-        try require(!feedback.needsGuidance(hasMonitoringStream: false, startFailed: false,
-                                            hasSignal: false, at: now), "Idle apps must not trigger guidance.")
-        try require(!feedback.needsGuidance(hasMonitoringStream: true, startFailed: false,
-                                            hasSignal: false, at: now), "Allow time for the first signal.")
-        try require(feedback.needsGuidance(hasMonitoringStream: true, startFailed: false,
-                                           hasSignal: false, at: now.advanced(by: .seconds(2))), "An active tap without signal needs guidance.")
-        try require(!feedback.needsGuidance(hasMonitoringStream: true, startFailed: false,
-                                            hasSignal: true, at: now.advanced(by: .seconds(3))), "Signal clears the guidance.")
-        try require(!feedback.needsGuidance(hasMonitoringStream: true, startFailed: false,
-                                            hasSignal: false, at: now.advanced(by: .seconds(6))), "Quiet passages after verified signal must not trigger guidance.")
-        feedback = MeterPermissionFeedback()
-        try require(feedback.needsGuidance(hasMonitoringStream: false, startFailed: true,
-                                           hasSignal: false, at: now), "A failed audio start needs immediate guidance.")
-        print("PASS: live-meter permission guidance distinguishes idle, startup, signal, and quiet playback")
+        func check(_ second: Int, appID: String? = "music", monitoring: Bool = true,
+                   samples: Bool = false, age: Int = 0) -> Bool {
+            let time = now.advanced(by: .seconds(second))
+            let apps = appID.map { [AudioApp(id: $0, name: $0, processes: [1], active: true, sourceDevices: [])] } ?? []
+            let activity = ProcessOutputActivity(apps: apps, observedAt: time.advanced(by: .seconds(-age)))
+            return feedback.needsGuidance(activity: activity, monitoring: monitoring, receivedSamples: samples, at: time)
+        }
+        try require(!check(0, appID: nil) && !check(7, appID: nil), "No activity, no guidance.")
+        try require(!check(8) && !check(12), "Allow startup time even for a failed meter.")
+        try require(check(13), "Sustained activity without buffers should offer help.")
+        try require(!check(14, samples: true) && !check(21, samples: true), "Zero-level buffers count as recovery.")
+        try require(!check(22) && !check(27, age: 3), "Expired activity cannot trigger guidance.")
+        try require(!check(28) && !check(33, appID: "other"), "A different app gets a fresh grace period.")
+        try require(!check(39, appID: "other", monitoring: false), "Stopping meters clears guidance.")
+        try require(!check(40) && check(45) && !check(46, appID: nil), "Playback ending clears guidance.")
+        print("PASS: meter guidance waits for sustained activity and clears on quiet buffers, idle or stale activity")
     }
 
     private static func checkVolumePercentInput() throws {
