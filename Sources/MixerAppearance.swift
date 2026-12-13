@@ -16,6 +16,7 @@ struct MixerAppearance: Equatable {
     var layout: Layout = .capsule
     var palette: Palette = .system
     var showPercent = true
+    var showSystemAudioProcesses = false
 }
 
 // Relative movement prevents a press on the high end from jumping to full volume.

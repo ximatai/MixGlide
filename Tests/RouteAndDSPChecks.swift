@@ -19,6 +19,7 @@ enum RouteAndDSPChecks {
         checkMixerStore()
         try checkUpgrade()
         try checkProcessOwners()
+        try checkSystemProcessVisibility()
         await checkMixerExperience()
         checkScanCadenceAndObservations()
         try checkIssuePresentation()
@@ -859,6 +860,41 @@ enum RouteAndDSPChecks {
         restored.muted = false
         restored.volume = 0
         try require(restored.customized && restored.gain == 0, "A zero-volume slider value must remain a customization.")
+    }
+
+    private static func checkSystemProcessVisibility() throws {
+        let helper = URL(fileURLWithPath: "/System/Library/CoreServices/Example.app")
+        try require(AppIdentityClassifier.isSystemHelper(helper, policy: .accessory)
+                    && !AppIdentityClassifier.isSystemHelper(helper, policy: .regular)
+                    && !AppIdentityClassifier.isSystemHelper(URL(fileURLWithPath: "/Applications/Menu.app"), policy: .accessory),
+                    "Regular apps and third-party menu apps are not system helpers.")
+        try require(AppIdentityClassifier.isSystemService(URL(fileURLWithPath: "/usr/libexec/example"))
+                    && AppIdentityClassifier.isSystemService(URL(fileURLWithPath: "/usr/sbin/example"))
+                    && !AppIdentityClassifier.isSystemService(URL(fileURLWithPath: "/usr/local/libexec/example")),
+                    "Only known system service directories qualify.")
+        let service = AudioApp(id: "example", name: "Service", processes: [7], active: true, sourceDevices: [])
+        let regular = AudioApp(id: "com.apple.example", name: "Player", processes: [8], active: true, sourceDevices: [])
+        try require(!AppIdentityClassifier.isSystemComponent(regular), "An identifier alone is not system service evidence.")
+        var visibility = PanelAppVisibility()
+        let now = ContinuousClock.now
+        func rows(show: Bool = false, pin: Bool = false, configured: Bool = false, warning: Bool = false,
+                  ignore: Bool = false, paused: Bool = false) -> [String] {
+            var policy = AudioManagementPolicy()
+            if ignore { policy.ignored = [service.id] }
+            return visibility.rows(paused ? [regular] : [service, regular],
+                                   pinned: pin ? [service.id: PinnedApplication(service)] : [:],
+                                   policy: policy, now: now, showSystemProcesses: show,
+                                   configured: { configured && $0 == service.id },
+                                   isSystemComponent: { $0.id == service.id },
+                                   needsAttention: { warning && $0.id == service.id },
+                                   isRunning: { _ in true }).map(\.id)
+        }
+        try require(rows() == [regular.id] && rows(show: true) == [service.id, regular.id]
+                    && rows(paused: true) == [regular.id], "The switch must also cover recently paused services.")
+        try require(rows(pin: true).contains(service.id) && rows(configured: true).contains(service.id)
+                    && rows(warning: true).contains(service.id), "Preserve pins, user settings and route warnings.")
+        try require(rows(show: true, ignore: true) == [regular.id], "Showing services cannot override Ignore.")
+        print("PASS: system component classification, display preference, unknown owners, recent rows and exceptions")
     }
 
     private static func checkPinnedApplicationVisibility() throws {

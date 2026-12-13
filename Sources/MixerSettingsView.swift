@@ -73,7 +73,7 @@ import ServiceManagement
             .formStyle(.grouped)
             .toggleStyle(.switch)
         }
-        .frame(width: 500, height: 420)
+        .frame(width: 500, height: 480)
         .background(Color(nsColor: .windowBackgroundColor))
         .preferredColorScheme(model.appearance.palette.scheme)
         .task(id: copyGeneration) {
@@ -182,6 +182,8 @@ import ServiceManagement
             }
             .pickerStyle(.segmented)
             Toggle(L10n.text("Show Percentages"), isOn: $model.appearance.showPercent)
+            Toggle(L10n.text("Show System Audio Processes"), isOn: $model.appearance.showSystemAudioProcesses)
+                .help(L10n.text("Show background services such as system sounds and Control Center in the panel."))
             Toggle(isOn: Binding(
                 get: { model.liveMetersEnabled },
                 set: { if $0 != model.liveMetersEnabled { model.toggleLiveMeters() } }

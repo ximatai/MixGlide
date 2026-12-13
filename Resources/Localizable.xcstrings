@@ -766,6 +766,40 @@
         }
       }
     },
+    "Show System Audio Processes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show System Audio Processes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示系统音频进程"
+          }
+        }
+      }
+    },
+    "Show background services such as system sounds and Control Center in the panel.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show background services such as system sounds and Control Center in the panel."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在面板中显示系统提示音、控制中心等后台服务。"
+          }
+        }
+      }
+    },
     "Technical Details": {
       "extractionState": "manual",
       "localizations": {

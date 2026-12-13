@@ -66,7 +66,7 @@ func checkMixerStore() {
     defer { defaults.removePersistentDomain(forName: domain) }
     let store = MixerPreferencesStore(defaults: defaults)
     precondition(store.appearance == MixerAppearance() && store.appearance.layout == .capsule)
-    let classic = MixerAppearance(layout: .classic, palette: .dark, showPercent: false)
+    let classic = MixerAppearance(layout: .classic, palette: .dark, showPercent: false, showSystemAudioProcesses: true)
     store.appearance = classic
     precondition(MixerPreferencesStore(defaults: defaults).appearance == classic)
     defaults.set(["layout": "future", "palette": "light"], forKey: "MixGlide.Appearance.v1")

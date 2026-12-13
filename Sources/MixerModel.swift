@@ -55,7 +55,10 @@ import Combine
     @Published private var memory = DeviceVolumeMemory()
     private let store: MixerPreferencesStore
     @Published var appearance: MixerAppearance {
-        didSet { if appearance != oldValue { store.appearance = appearance } }
+        didSet {
+            if appearance != oldValue { store.appearance = appearance }
+            if appearance.showSystemAudioProcesses != oldValue.showSystemAudioProcesses { refreshVisibleApps() }
+        }
     }
     @Published private(set) var volumeScenes: [VolumeScene] = []
     @Published private(set) var sceneChangePending = false
@@ -695,6 +698,8 @@ import Combine
         let visible: [AudioApp]
         if discoveryKnown {
             visible = visibility.rows(discoveredApps, pinned: pinned, policy: policy, now: .now,
+                                      showSystemProcesses: appearance.showSystemAudioProcesses,
+                                      configured: { self.preferences[$0]?.customized == true || self.memory.enabled($0) },
                                       needsAttention: { app in
                 switch self.rowIssue(for: app) {
                 case .safetyWarning, .routingFailed: return true

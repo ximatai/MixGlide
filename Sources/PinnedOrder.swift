@@ -31,16 +31,31 @@ struct PinnedOrder {
 // Display lifetime is independent of route lifetime. A pause can close
 // an audio process while its host app is still running.
 struct PanelAppVisibility {
-    private var recent: [String: (name: String, until: ContinuousClock.Instant)] = [:]
+    private struct Recent {
+        let name: String
+        let until: ContinuousClock.Instant
+        let url: URL?
+        let system: Bool
+    }
+    private var recent: [String: Recent] = [:]
     private(set) var hasUnidentifiedWebAudio = false
 
     mutating func rows(_ discovered: [AudioApp], pinned: [String: PinnedApplication],
                        policy: AudioManagementPolicy, now: ContinuousClock.Instant,
+                       showSystemProcesses: Bool = false, configured: (String) -> Bool = { _ in false },
+                       isSystemComponent: (AudioApp) -> Bool = AppIdentityClassifier.isSystemComponent,
                        needsAttention: (AudioApp) -> Bool, isRunning: (String) -> Bool) -> [AudioApp] {
         recent = recent.filter { now < $0.value.until && !policy.excludes($0.key) }
         let live = discovered.filter { !$0.processes.isEmpty && !policy.excludes($0.id) }
         for app in live where app.active {
-            recent[app.id] = (app.name, now.advanced(by: .seconds(8)))
+            // Service registrations are static. Avoid reading a plist on every scan.
+            let system: Bool
+            if app.url == nil, let previous = recent[app.id], previous.url == nil {
+                system = previous.system
+            } else {
+                system = isSystemComponent(app)
+            }
+            recent[app.id] = Recent(name: app.name, until: now.advanced(by: .seconds(8)), url: app.url, system: system)
         }
         var rows = live.filter { pinned[$0.id] != nil || recent[$0.id] != nil || needsAttention($0) }
         let missing = Set(pinned.keys).union(recent.keys).subtracting(live.map(\.id))
@@ -55,9 +70,13 @@ struct PanelAppVisibility {
         // Only collapse informational helpers, never an actual route warning.
         hasUnidentifiedWebAudio = false
         return rows.filter { app in
-            guard !app.hasResolvedOwner, !needsAttention(app) else { return true }
-            hasUnidentifiedWebAudio = true
-            return false
+            if !app.hasResolvedOwner {
+                if needsAttention(app) { return true }
+                hasUnidentifiedWebAudio = true
+                return false
+            }
+            guard !showSystemProcesses, recent[app.id]?.system == true else { return true }
+            return pinned[app.id] != nil || configured(app.id) || needsAttention(app)
         }
     }
 }
