@@ -56,3 +56,18 @@ gh release create "v$version" --verify-tag --draft --prerelease --latest=false \
 Wait for tag CI. In **Actions → Verify GitHub Release → Run workflow**, select main, enter the tag and leave **Publish the verified draft** off. The [verifier](../scripts/verify-release.sh) checks the exact Git commit, latest push CI, tag, draft assets, hashes, expected team, notarization tickets, Gatekeeper, the nested Sparkle binaries, both Ed25519 signatures and the exact versioned download URL. It checks the draft again after validation, including its title, notes and pre-release setting. Publication preserves the draft's pre-release setting. Published versions should retain the tag so that the matching source is available.
 
 Only after explicit publication approval, rerun that workflow with **Publish the verified draft** on. It repeats verification before publishing. Confirm the public release page, source links, DMG download and checksum. Update any remaining pre-release notices in both READMEs. There is no automatic upload from a pull request or beta build.
+
+## Offer a verified release to installed users
+
+1. Before the first rollout, enable **Settings → Pages → Build and deployment → Source → GitHub Actions** on the public repository. Reserve this Pages site for the update feed. Each deployment replaces the site with just `appcast.xml`. Confirm that the URL in `scripts/updates.plist` matches the site before shipping an updater-enabled build.
+2. After approving a rollout, run [Publish signed update feed](../.github/workflows/updates.yml) on main and select the exact public release tag for the current source. Use **First deployment only** exclusively for the initial 404. The workflow downloads public assets, verifies the DMG and signed XML, then checks the prior signed build number. It accepts an identical feed on retry. A different feed requires a higher build number. A failed check stops deployment.
+3. The workflow checks the SHA-256 of the XML served at the app's configured URL after deployment. A mismatch fails the workflow but does not undo the deployment. If this happens, compare the live feed to the original package before retrying.
+
+```sh
+url="$(plutil -extract SUFeedURL raw scripts/updates.plist)"
+curl -fsS "$url" -o "$PACKAGE_DIR/live.xml"
+cmp "$PACKAGE_DIR/live.xml" "$PACKAGE_DIR/appcast.xml"
+swift scripts/verify-appcast.swift "$PACKAGE_DIR"
+```
+
+4. On a test Mac, install a previous signed updater-enabled build under Applications. Check that an opted-out launch makes no update request. Try manual checking, opting in, a scheduled reminder without focus changes, postponing a restart while processing audio, and completing installation while idle. Verify the new build number, favorites, volume preferences, permission state and a single running instance. Verify the GitHub Releases link when offline checks fail. For a bad release, ship a corrected build with a higher number.

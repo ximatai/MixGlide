@@ -1,0 +1,100 @@
+name: Publish signed update feed
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release to offer to all users, including a preview if selected
+        required: true
+        type: string
+      first_feed:
+        description: First deployment only, when appcast.xml has never been published
+        required: true
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'ximatai/MixGlide' && github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      feed_url: ${{ steps.feed.outputs.url }}
+      feed_sha256: ${{ steps.feed.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the public release and prevent build number rollback
+        id: feed
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          FIRST_FEED: ${{ inputs.first_feed }}
+          SIGNING_TEAM: ${{ vars.MIXGLIDE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          version="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$TAG" != "v$version" || ! "$SIGNING_TEAM" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "Expected the current version tag and a configured signing team"
+            exit 1
+          fi
+          image="MixGlide-$version-arm64.dmg"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          mkdir package site
+          for file in "$image" SHA256SUMS appcast.xml; do
+            curl --proto '=https' -fsSL --retry 3 "$base/$file" -o "package/$file"
+          done
+          url="$(plutil -extract SUFeedURL raw scripts/updates.plist)"
+          status="$(curl --proto '=https' -sS --retry 3 -H 'Cache-Control: no-cache' -o previous.xml -w '%{http_code}' "$url")"
+          if [[ "$status" == 200 ]]; then
+            swift scripts/verify-appcast.swift package previous.xml
+          elif [[ "$status" == 404 && "$FIRST_FEED" == true ]]; then
+            swift scripts/verify-appcast.swift package
+          else
+            echo "Cannot establish previous update state (HTTP $status)"
+            exit 1
+          fi
+          ./scripts/verify-dmg.sh "package/$image" "$SIGNING_TEAM"
+          cp package/appcast.xml site/
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(shasum -a 256 site/appcast.xml | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Confirm the app receives the exact signed feed
+        env:
+          URL: ${{ needs.verify.outputs.feed_url }}
+          SHA256: ${{ needs.verify.outputs.feed_sha256 }}
+        run: |
+          for attempt in {1..12}; do
+            if curl --proto '=https' -fsS --max-time 15 -H 'Cache-Control: no-cache' "$URL" -o served.xml &&
+              echo "$SHA256  served.xml" | sha256sum -c -; then
+              exit 0
+            fi
+            echo "Waiting for GitHub Pages to serve the verified feed ($attempt/12)"
+            sleep 10
+          done
+          echo "::error::The live appcast did not match the verified release"
+          exit 1
