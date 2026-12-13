@@ -69,7 +69,7 @@ open build/MixGlide.app
 ## 开发与反馈
 
 - [贡献与测试](CONTRIBUTING.md) · [架构与边界](docs/ARCHITECTURE.md) · [验证记录](docs/VALIDATION.md)
-- [五分钟真机验收](docs/五分钟真机验收.md) · [内测说明](docs/BETA-0.3.0.md) · [路线图](docs/功能迭代路线图.md)
-- [发布流程](docs/RELEASE.md) · [提交问题](https://github.com/ximatai/MixGlide/issues/new)
+- [双音源验收](docs/五分钟真机验收.md) · [按改动选择验收项](docs/RELEASE.md#before-tagging)
+- [发布流程](docs/CLOUD-RELEASE.md#release) · [提交问题](https://github.com/ximatai/MixGlide/issues/new)
 
 MixGlide 采用 [GNU 通用公共许可证第 3 版](LICENSE)（GPL-3.0-only）。
