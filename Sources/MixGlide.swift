@@ -115,11 +115,14 @@ import ScreenCaptureKit
     func applicationDidBecomeActive(_ notification: Notification) { startupOptions?.refreshLogin() }
 
     @objc private func togglePanel() {
-        if statusPanel?.isVisible == true { statusPanel?.close(); return }
+        if let panel = statusPanel, panel.isVisible {
+            panel.recallOrClose()
+            return
+        }
         guard let button = statusItem?.button, let model, let startupOptions else { return }
         startupOptions.refreshLogin()
         panelSession.open(for: model)
-        let panel = MixerStatusPanel(anchor: button)
+        let panel = MixerStatusPanel(anchor: button, defaults: .standard)
         statusPanel = panel
         panel.delegate = self
         panel.show(MixerPanel(model: model, updates: updates, systemOutput: panelSession.output,
@@ -135,7 +138,7 @@ import ScreenCaptureKit
 
     private func openSettings(initialPage: MixerSettingsView.Page = .appearance) {
         guard let startupOptions, let model else { return }
-        statusPanel?.close()
+        statusPanel?.closeIfTransient()
         startupOptions.refreshLogin()
         if settingsWindow == nil {
             let view = MixerSettingsView(model: model, options: startupOptions, updates: updates,
@@ -170,7 +173,7 @@ import ScreenCaptureKit
 
     private func openVolumeScenes() {
         guard let model else { return }
-        statusPanel?.close()
+        statusPanel?.closeIfTransient()
         // Preserve an in-progress draft only when bringing a visible window forward.
         if scenesWindow?.isVisible != true {
             let controller = NSHostingController(rootView: VolumeScenesView(

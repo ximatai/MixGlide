@@ -1,6 +1,19 @@
 import AppKit
 import SwiftUI
 
+/// The window owns positioning. Views only need the mode and the available height.
+@MainActor @Observable final class PanelPlacement {
+    static let gripHeight: CGFloat = 26
+    fileprivate weak var window: MixerStatusPanel?
+    fileprivate var anchorX: CGFloat = 0
+    fileprivate var bounds: CGRect = .zero
+    fileprivate(set) var detached = false
+    fileprivate(set) var alwaysOnTop = true
+    fileprivate var height: CGFloat = 0
+    var contentHeight: CGFloat { height - (detached ? Self.gripHeight : 0) }
+    func toggleMode() { window?.setDetached(!detached) }
+}
+
 /// Becoming key must not activate the app in the middle of a menu's first click.
 @MainActor final class MixerStatusPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -12,7 +25,17 @@ import SwiftUI
     private var pendingClose = false
     private var pendingSize: CGSize?
 
-    init(anchor: NSStatusBarButton) {
+    let placement = PanelPlacement()
+    private let defaults: UserDefaults?
+    // The original pin preference described detachment. Keep it for existing installs.
+    private static let topKey = "MixGlide.PanelAlwaysOnTop"
+    private static let detachedKey = "MixGlide.PanelPinned"
+    private static let pointKey = "MixGlide.PanelTopLeft"
+    private var topLeft: CGPoint?
+    private var dragging = false
+
+    init(anchor: NSStatusBarButton, defaults: UserDefaults? = nil) {
+        self.defaults = defaults
         self.anchor = anchor
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
@@ -21,22 +44,65 @@ import SwiftUI
         backgroundColor = .clear
         hasShadow = true
         hidesOnDeactivate = false
-        level = .statusBar
-        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
+        placement.window = self
+        placement.alwaysOnTop = defaults?.object(forKey: Self.topKey) as? Bool ?? true
+        if let point = defaults?.string(forKey: Self.pointKey) {
+            let saved = NSPointFromString(point)
+            if saved.x.isFinite && saved.y.isFinite { topLeft = saved }
+        }
+        configure(detached: defaults?.bool(forKey: Self.detachedKey) == true)
+    }
+
+    private func configure(detached: Bool) {
+        placement.detached = detached
+        updateLevel()
+        collectionBehavior = detached ? [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+                                    : [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
+    }
+
+    private func updateLevel() {
+        level = placement.detached ? (placement.alwaysOnTop ? .floating : .normal) : .statusBar
+    }
+
+    fileprivate func toggleAlwaysOnTop() {
+        guard placement.detached else { return }
+        placement.alwaysOnTop.toggle()
+        updateLevel()
+        defaults?.set(placement.alwaysOnTop, forKey: Self.topKey)
+    }
+
+    func setDetached(_ detached: Bool) {
+        guard detached != placement.detached else { return }
+        pendingClose = false
+        if detached && topLeft == nil { topLeft = CGPoint(x: frame.minX, y: frame.maxY) }
+        if !detached, let anchor, let screen = anchor.window?.screen {
+            updateAnchor(anchor, screen: screen)
+        }
+        configure(detached: detached)
+        defaults?.set(detached, forKey: Self.detachedKey)
+        resize(to: frame.size)
+    }
+
+    func closeIfTransient() {
+        if !placement.detached { close() }
+    }
+
+    private func updateAnchor(_ button: NSStatusBarButton, screen: NSScreen) {
+        guard let window = button.window else { return }
+        placement.anchorX = window.convertToScreen(button.convert(button.bounds, to: nil)).midX
+        placement.bounds = screen.frame.insetBy(dx: 6, dy: 0)
+        placement.height = screen.visibleFrame.height
     }
 
     func show<Content: View>(_ content: Content) {
-        guard let anchor, let window = anchor.window, let screen = window.screen else { return }
-        let button = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-        let bounds = screen.frame.insetBy(dx: 6, dy: 0)
-        let root = content.fixedSize()
-            .padding(.top, 6)
-            .background(.regularMaterial)
-            .clipShape(PanelOutline(anchorX: button.midX, screen: bounds))
+        guard let anchor, let screen = anchor.window?.screen else { return }
+        updateAnchor(anchor, screen: screen)
+        placement.height = targetScreen(fallback: screen).visibleFrame.height
+        let root = PanelChrome(content: content, placement: placement)
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
                 guard let self, self.isVisible else { return }
                 // Moving the menu's anchor during tracking can cancel the selection.
-                if !self.menus.isEmpty { self.pendingSize = size }
+                if self.dragging || !self.menus.isEmpty { self.pendingSize = size }
                 else { self.resize(to: size) }
             }
         let host = NSHostingController(rootView: root)
@@ -44,18 +110,91 @@ import SwiftUI
         contentViewController = host
         resize(to: host.sizeThatFits(in: screen.visibleFrame.size))
         host.view.layoutSubtreeIfNeeded()
-        makeKeyAndOrderFront(nil)
+        presentPanel()
         observeDismissal()
     }
 
+    private var usesNormalLevel: Bool { placement.detached && !placement.alwaysOnTop }
+
+    private func presentPanel() {
+        makeKeyAndOrderFront(nil)
+        // A nonactivating panel can otherwise drop behind the active app again.
+        // Raise it once without changing its level or activating MixGlide.
+        if usesNormalLevel { orderFrontRegardless() }
+    }
+
+    func recallOrClose() {
+        if usesNormalLevel && isCovered {
+            presentPanel()
+        } else {
+            close()
+        }
+    }
+
+    // Only ordinary windows can be overtaken without changing the panel level.
+    // Query once per invocation. Quartz uses a top-left origin on the primary screen.
+    private var isCovered: Bool {
+        guard let primary = NSScreen.screens.first,
+              let windows = CGWindowListCopyWindowInfo(
+                [.optionOnScreenAboveWindow, .excludeDesktopElements], CGWindowID(windowNumber)
+              ) as? [[String: Any]] else { return !occlusionState.contains(.visible) }
+        let rect = CGRect(x: frame.minX, y: primary.frame.maxY - frame.maxY,
+                          width: frame.width, height: frame.height)
+        return windows.contains { window in
+            guard window[kCGWindowLayer as String] as? Int == NSWindow.Level.normal.rawValue,
+                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  let other = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
+            return !rect.intersection(other).isEmpty
+        }
+    }
+
+    private func targetScreen(fallback: NSScreen) -> NSScreen {
+        guard placement.detached, let topLeft else { return fallback }
+        let point = CGPoint(x: topLeft.x + 1, y: topLeft.y - 1)
+        return NSScreen.screens.first { $0.frame.contains(point) } ?? fallback
+    }
+
+    static func clamped(topLeft: CGPoint, size: CGSize, visible: CGRect) -> CGRect {
+        let x = max(visible.minX, min(topLeft.x, visible.maxX - size.width))
+        let y = min(visible.maxY, max(topLeft.y, visible.minY + size.height))
+        return CGRect(origin: CGPoint(x: x, y: y - size.height), size: size)
+    }
+
     private func resize(to size: CGSize) {
-        guard let anchor, let window = anchor.window, let screen = window.screen else { return }
-        let button = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-        let x = PanelOutline.leftEdge(width: size.width, anchorX: button.midX, screen: screen.frame.insetBy(dx: 6, dy: 0))
-        let target = CGRect(x: x, y: button.minY - size.height, width: size.width, height: size.height)
+        guard !dragging, let screen = anchor?.window?.screen ?? NSScreen.main else { return }
+        let x = PanelOutline.leftEdge(width: size.width, anchorX: placement.anchorX, screen: placement.bounds)
+        let y = anchor.flatMap { $0.window?.convertToScreen($0.convert($0.bounds, to: nil)).minY }
+            ?? screen.visibleFrame.maxY
+        let target: CGRect
+        if placement.detached {
+            let visible = targetScreen(fallback: screen).visibleFrame
+            if placement.height != visible.height { placement.height = visible.height }
+            target = Self.clamped(topLeft: topLeft ?? .init(x: x, y: y), size: size, visible: visible)
+        } else {
+            target = CGRect(x: x, y: y - size.height, width: size.width, height: size.height)
+        }
         guard frame != target else { return }
         setFrame(target, display: true)
         invalidateShadow()
+    }
+
+    fileprivate func movePanel(to point: CGPoint, pointer: CGPoint, finished: Bool) {
+        guard placement.detached else { return }
+        dragging = !finished
+        if !finished {
+            setFrameTopLeftPoint(point)
+            return
+        }
+        let visible = (NSScreen.screens.first { $0.frame.contains(pointer) } ?? screen ?? NSScreen.main)?.visibleFrame
+        let size = pendingSize ?? frame.size
+        pendingSize = nil
+        if let visible {
+            let target = Self.clamped(topLeft: point, size: size, visible: visible)
+            topLeft = CGPoint(x: target.minX, y: target.maxY)
+        } else { topLeft = point }
+        resize(to: size)
+        if let topLeft { defaults?.set(NSStringFromPoint(topLeft), forKey: Self.pointKey) }
     }
 
     private func observeDismissal() {
@@ -77,6 +216,7 @@ import SwiftUI
     }
 
     private func checkClick(_ event: NSEvent, local: Bool) {
+        guard !placement.detached else { return }
         // The status item's own action toggles the panel. Keep sheets and child popovers inside.
         if let window = event.window, window === anchor?.window { return }
         var parent = event.window
@@ -101,10 +241,13 @@ import SwiftUI
         outsideInteraction()
     }
 
-    @objc private func environmentChanged(_ note: Notification) { outsideInteraction() }
+    @objc private func environmentChanged(_ note: Notification) {
+        if placement.detached { resize(to: frame.size) }
+        else { outsideInteraction() }
+    }
 
     private func outsideInteraction() {
-        guard isVisible, attachedSheet == nil else { return }
+        guard !placement.detached, isVisible, attachedSheet == nil else { return }
         if menus.isEmpty { close() } else { pendingClose = true }
     }
 
@@ -136,15 +279,87 @@ import SwiftUI
     }
 }
 
+private struct PanelChrome<Content: View>: View {
+    let content: Content
+    let placement: PanelPlacement
+
+    var body: some View {
+        content.environment(placement).fixedSize()
+            .padding(.top, placement.detached ? 0 : 6)
+            .background(.regularMaterial)
+            .clipShape(PanelOutline(anchorX: placement.anchorX, screen: placement.bounds, detached: placement.detached))
+    }
+}
+
+struct PanelGrip: View {
+    let placement: PanelPlacement
+    let accent: Color
+
+    var body: some View {
+        HStack(spacing: 0) {
+            control("xmark", title: L10n.text("Close")) { placement.window?.close() }
+            Color.clear.frame(maxWidth: .infinity, minHeight: 24)
+                .overlay(PanelDragHandle()).help(L10n.text("Drag to move the mixer"))
+            control(placement.alwaysOnTop ? "pin.fill" : "pin",
+                    title: placement.alwaysOnTop ? L10n.text("Turn Off Always on Top") : L10n.text("Always on Top")) {
+                placement.window?.toggleAlwaysOnTop()
+            }
+            .foregroundStyle(placement.alwaysOnTop ? accent : Color.secondary)
+            control("menubar.arrow.up.rectangle", title: L10n.text("Return to Menu Bar"), action: placement.toggleMode)
+        }
+        .frame(height: 24)
+        .overlay {
+            Capsule().fill(.secondary.opacity(0.45)).frame(width: 38, height: 4)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+        .buttonStyle(.plain).padding(.horizontal, 9).padding(.top, 2)
+    }
+
+    private func control(_ symbol: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).frame(width: 28, height: 24).contentShape(Rectangle())
+        }
+        // Leave initial keyboard focus on the mixer's arrow-key navigation.
+        .focusable(false)
+        .focusEffectDisabled()
+        .help(title).accessibilityLabel(title)
+    }
+}
+
+private struct PanelDragHandle: NSViewRepresentable {
+    final class Handle: NSView {
+        private var offset = CGPoint.zero
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            offset = CGPoint(x: event.locationInWindow.x, y: event.locationInWindow.y - window.frame.height)
+        }
+        override func mouseDragged(with event: NSEvent) { move(event, finished: false) }
+        override func mouseUp(with event: NSEvent) { move(event, finished: true) }
+        private func move(_ event: NSEvent, finished: Bool) {
+            guard let panel = window as? MixerStatusPanel else { return }
+            let mouse = panel.convertPoint(toScreen: event.locationInWindow)
+            panel.movePanel(to: CGPoint(x: mouse.x - offset.x, y: mouse.y - offset.y),
+                            pointer: mouse, finished: finished)
+        }
+    }
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ view: Handle, context: Context) {}
+}
+
 private struct PanelOutline: Shape {
     let anchorX: CGFloat
     let screen: CGRect
+    let detached: Bool
 
     static func leftEdge(width: CGFloat, anchorX: CGFloat, screen: CGRect) -> CGFloat {
         max(screen.minX, min((anchorX - width / 2).rounded(), screen.maxX - width))
     }
 
     func path(in rect: CGRect) -> Path {
+        if detached { return Path(roundedRect: rect, cornerRadius: 20, style: .continuous) }
         let x = min(rect.width - 28, max(28, anchorX - Self.leftEdge(width: rect.width, anchorX: anchorX, screen: screen)))
         var path = Path(roundedRect: CGRect(x: 0, y: 6, width: rect.width, height: rect.height - 6),
                         cornerRadius: 20, style: .continuous)

@@ -100,6 +100,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
 
 @MainActor struct MixerPanel: View {
     @ObservedObject var model: MixerModel
+    @Environment(PanelPlacement.self) private var placement: PanelPlacement?
     @ObservedObject private var updates: UpdateController
     @StateObject private var systemOutput: SystemOutputModel
     @Environment(\.openWindow) private var openWindow
@@ -144,6 +145,10 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
 
     var body: some View {
         keyboardPanel
+        .padding(.top, placement?.detached == true ? PanelPlacement.gripHeight : 0)
+        .overlay(alignment: .top) {
+            if let placement, placement.detached { PanelGrip(placement: placement, accent: ramp.accent) }
+        }
         .background(MixerSurface())
         .environment(\.mixerRamp, ramp)
         .tint(model.appearance.themeColor.controlTint)
@@ -303,7 +308,9 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
         let capsule = model.appearance.layout == .capsule
         let fullHeight = CGFloat(rows.count) * model.appearance.layout.rowHeight + CGFloat(validationHeight)
         let extra = model.globalError != nil || model.permissionNotice != nil || (model.showIntroduction && !model.enabled) ? 100 : 0
-        let limit = capsule ? max(model.appearance.layout.rowHeight, screenHeight - 114 - CGFloat(extra)) : 420
+        let height = placement?.contentHeight ?? screenHeight
+        let available = max(model.appearance.layout.rowHeight, height - 114 - CGFloat(extra))
+        let limit = capsule ? available : (placement?.detached == true ? min(420, available) : 420)
         let overflow = fullHeight > limit
 
         return VStack(alignment: .leading, spacing: capsule ? 6 : 8) {
@@ -515,6 +522,13 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
     }
 
     @ViewBuilder private var headerActions: some View {
+        if let placement {
+            Button(placement.detached ? L10n.text("Return to Menu Bar") : L10n.text("Switch to Floating Window")) {
+                cancelVolumeInput()
+                placement.toggleMode()
+            }
+            Divider()
+        }
         Button(model.isSceneUndoPending ? L10n.text("Undo Volume Scene") : L10n.text("Undo Volume or Mute Change")) {
             volumeDraft = nil
             model.undoAudioChange { sceneUndoBlocked = true }
@@ -560,7 +574,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
         if let version = updates.availableVersion {
             Button(L10n.text("Update to %@…", version)) {
                 cancelVolumeInput()
-                dismissPanel?()
+                if placement?.detached != true { dismissPanel?() }
                 updates.check()
             }
             .disabled(!updates.canCheck)
