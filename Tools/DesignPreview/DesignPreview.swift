@@ -185,6 +185,7 @@ struct Preference {
         }
     }
 
+    func isOfflineFavorite(_ app: AudioApp) -> Bool { isPinned(app) && !app.active }
     func isPinned(_ app: AudioApp) -> Bool { pinnedAppIDs.contains(app.id) }
     func edit(_ app: AudioApp, _ change: (inout Preference) -> Void) {}
     func reset(_ app: AudioApp) {}
@@ -899,7 +900,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             let routed = titles(model.apps[1])
             guard header.contains(L10n.text("Settings…")), !header.contains(L10n.text("Find App…")),
                   !header.contains(L10n.text("Arrange Favorite Apps")),
-                  pinned.first == L10n.text("Unpin App"), routed.first == L10n.text("Pin App"),
+                  pinned.first == L10n.text("Remove from Favorites"), routed.first == L10n.text("Add to Favorites"),
                   !pinned.contains(L10n.text("Restore App Defaults…")),
                   routed.dropLast().last == L10n.text("Restore App Defaults…"),
                   pinned.last == L10n.text("Ignore This App…"),
@@ -1064,6 +1065,9 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         let model = MixerModel(previewOutputName: fixedSystemOutput ? displayName : nil, reference: args[1].contains("reference"), longDevice: args[1].contains("-longdevice-"))
         if args[1].contains("-readme-") {
             model.apps.removeAll { $0.id == "chat" }
+        }
+        if args[1].contains("-favorite-") {
+            model.apps[0].active = false
         }
         if args[1].contains("-meters-") {
             model.toggleLiveMeters()

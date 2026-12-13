@@ -256,6 +256,8 @@ EXTRACT
     done
     "$preview" verify-menus - -AppleLanguages '(zh-Hans)'
     "$preview" verify-menus - -AppleLanguages '(en)'
+    "$preview" system-fixed-comparison-reference-favorite-capsule-dark "$out/favorite-capsule.png" -AppleLanguages '(zh-Hans)'
+    "$preview" system-fixed-comparison-reference-favorite-classic-light "$out/favorite-classic.png" -AppleLanguages '(en)'
     "$preview" settings-verify-meters - -AppleLanguages '(zh-Hans)'
     "$preview" settings-verify-meters - -AppleLanguages '(en)'
     "$preview" verify-capsule meters

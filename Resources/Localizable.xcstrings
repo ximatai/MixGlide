@@ -426,19 +426,19 @@
         }
       }
     },
-    "Apps appear here when you pin, ignore, remember volume or choose an output for them.": {
+    "Apps appear here when you favorite, ignore, remember volume or choose an output for them.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apps appear here when you pin, ignore, remember volume or choose an output for them."
+            "value": "Apps appear here when you favorite, ignore, remember volume or choose an output for them."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在混音面板中置顶、忽略应用，开启设备音量记忆或指定输出后，可在这里管理。"
+            "value": "在混音面板中收藏、忽略应用，开启设备音量记忆或指定输出后，可在这里管理。"
           }
         }
       }
@@ -2919,20 +2919,20 @@
         }
       }
     },
-    "Pin App": {
-      "comment": "Prioritize this app while it is running.",
+    "Add to Favorites": {
+      "comment": "Keep this app in the mixer even when it is closed.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pin App"
+            "value": "Add to Favorites"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "置顶应用"
+            "value": "收藏应用"
           }
         }
       }
@@ -2955,20 +2955,20 @@
         }
       }
     },
-    "Unpin App": {
+    "Remove from Favorites": {
       "comment": "Return this app to the ordinary playback list.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unpin App"
+            "value": "Remove from Favorites"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消置顶"
+            "value": "取消收藏"
           }
         }
       }
@@ -3026,56 +3026,73 @@
         }
       }
     },
-    "Pin %@": {
-      "comment": "Pin menu action; %@ is the system-provided full application name.",
+    "Add %@ to Favorites": {
+      "comment": "Favorite menu action; %@ is the system-provided full application name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pin %@"
+            "value": "Add %@ to Favorites"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "置顶 %@"
+            "value": "收藏 %@"
           }
         }
       }
     },
-    "Unpin %@": {
-      "comment": "Pin menu action; %@ is the system-provided full application name.",
+    "Remove %@ from Favorites": {
+      "comment": "Favorite menu action; %@ is the system-provided full application name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unpin %@"
+            "value": "Remove %@ from Favorites"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消置顶 %@"
+            "value": "取消收藏 %@"
           }
         }
       }
     },
-    "Pinned": {
-      "comment": "Status of a pinned app.",
+    "Not running": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pinned"
+            "value": "Not running"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已置顶"
+            "value": "未运行"
+          }
+        }
+      }
+    },
+    "Favorite": {
+      "comment": "Status of a favorite app.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Favorite"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已收藏"
           }
         }
       }
@@ -3405,7 +3422,7 @@
       }
     },
     "%1$@ (%2$@)": {
-      "comment": "Disambiguates pinned apps with identical names. First placeholder is the app name; second is its bundle identifier.",
+      "comment": "Disambiguates favorite apps with identical names. First placeholder is the app name; second is its bundle identifier.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -3750,19 +3767,19 @@
         }
       }
     },
-    "No known or pinned apps to save.": {
+    "No known apps or favorites to save.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No known or pinned apps to save."
+            "value": "No known apps or favorites to save."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没有已知或已置顶的应用可保存。"
+            "value": "没有已知或已收藏的应用可保存。"
           }
         }
       }

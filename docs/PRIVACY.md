@@ -12,7 +12,7 @@ MixGlide 读取可用音频输出、应用标识和播放状态来显示面板�
 
 ## 保留哪些设置
 
-应用的本地偏好可以包含应用和设备的标识与名称、应用路径、音量与静音设置、输出分配、设备记忆、场景、置顶顺序、忽略列表、外观和快捷键偏好。它们保留在本机，供以后恢复配置。MixGlide 不要求账号，不跟踪用户，也不向开发者或第三方服务器发送数据。
+应用的本地偏好可以包含应用和设备的标识与名称、应用路径、音量与静音设置、输出分配、设备记忆、场景、收藏顺序、忽略列表、外观和快捷键偏好。它们保留在本机，供以后恢复配置。MixGlide 不要求账号，不跟踪用户，也不向开发者或第三方服务器发送数据。
 
 「设置 → 通用 → 复制诊断信息」只在你选择时把版本、处理状态和汇总数字复制到系统剪贴板，不含音频、应用名称、设备名称或标识符。是否分享由你决定。macOS 可能在本机系统日志中记录音频格式或操作错误，MixGlide 不上传这些日志。
 
@@ -32,7 +32,7 @@ For shared web audio processes, MixGlide checks the host app locally. It does no
 
 The dot beside the menu bar sliders indicates that an audio session is still held. This includes sessions waiting for a device or pending release. A session can be silent.
 
-MixGlide stores preferences locally, including app and device identifiers and names, app paths, volume and mute settings, routing, per-device memory, scenes, pins, ignored apps, appearance and shortcut preferences. It requires no account, does not track you and sends no data to the developer or third-party servers.
+MixGlide stores preferences locally, including app and device identifiers and names, app paths, volume and mute settings, routing, per-device memory, scenes, favorites, ignored apps, appearance and shortcut preferences. It requires no account, does not track you and sends no data to the developer or third-party servers.
 
 Choosing **Settings → General → Copy Diagnostics** places the version, processing status and aggregate counts on the system clipboard. The summary excludes audio, app and device names, and their identifiers. You decide whether to share it. macOS may retain local logs of audio formats and errors. MixGlide does not upload those logs.
 

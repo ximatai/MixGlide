@@ -923,10 +923,30 @@ enum RouteAndDSPChecks {
         let routedRows = routingApps([idle], preferences: [:])
         let snapshotRows = includeInactiveDiscovery(routedRows, discovered: [idle])
         try require(shown(snapshotRows, 0).isEmpty, "Never active idle clients stay hidden.")
-        try require(shown(snapshotRows, 0, pins: restored) == [idle], "Only a live pin is visible.")
-        try require(shown([], 0, pins: restored, running: [idle.id]).map(\.id) == [idle.id],
-                    "A running pin can close its audio stream.")
-        try require(shown([], 0, pins: restored).isEmpty, "Exited pins disappear.")
+        let mixed = shown(snapshotRows, 0, pins: restored)
+        try require(mixed == [idle, other] && visibility.offlineFavorites == [other.id],
+                    "Prefer the discovered favorite and include the offline one once.")
+        let silent = shown([], 0, pins: restored, running: [idle.id])
+        try require(silent.count == 2 && visibility.offlineFavorites == [other.id],
+                    "A running favorite without an audio stream is not offline.")
+        let exitedDuringFailure = visibility.retainedRows(silent, pinned: restored, policy: .init(),
+                                                           isRunning: { _ in false })
+        try require(visibility.offlineFavorites == Set(restored.keys),
+                    "Recheck silent favorites when discovery fails after exit.")
+        let relaunched = visibility.retainedRows(exitedDuringFailure, pinned: restored, policy: .init(),
+                                                 isRunning: { $0 == idle.id })
+        try require(relaunched.count == 2 && visibility.offlineFavorites == [other.id],
+                    "Refresh running status even during consecutive failures.")
+        try require(visibility.retainedRows(relaunched, pinned: [:], policy: .init(), isRunning: { _ in false }).isEmpty,
+                    "Removing silent favorites during a failed scan leaves no placeholders.")
+        let liveAndFavorite = shown([idle], 0, pins: restored)
+        let retained = visibility.retainedRows(liveAndFavorite, pinned: [:], policy: .init(), isRunning: { _ in false })
+        try require(retained.map(\.id) == [idle.id] && retained[0].processes.isEmpty,
+                    "Keep previously discovered identities without stale processes on failure.")
+        let offline = shown([], 0, pins: restored)
+        try require(offline.count == 2 && offline.allSatisfy { $0.processes.isEmpty && !$0.active }
+                    && visibility.offlineFavorites == Set(restored.keys), "Keep favorites after exit.")
+        try require(shown([], 0).isEmpty, "Removing offline favorites removes their rows.")
         try require(!shouldManageRoute(idle, preference: nil), "Pinning must not start processing.")
         var active = idle
         active.active = true
@@ -945,7 +965,7 @@ enum RouteAndDSPChecks {
         try require(shown([idle], 9).isEmpty && shown([idle], 9, warning: true) == [idle],
                     "Idle rows expire without suppressing safety failures.")
         try require(shown([active], 10) == [active] && shown([], 11).isEmpty, "Exit bypasses grace.")
-        try require(shown([idle], 12, pins: restored) == [idle], "Pin returns on relaunch.")
+        try require(shown([idle], 12, pins: restored) == [idle, other], "Relaunch replaces only the matching placeholder.")
         let exited = other
         try require(!shouldHoldInactiveSource(idle, preference: nil), "A pin alone must not prepare a mute tap.")
         try require(!shouldHoldInactiveSource(idle, preference: Preference(volume: 50, name: idle.name)),

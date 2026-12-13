@@ -118,6 +118,8 @@ private struct MeterForeground: PreferenceKey {
     let dragRowsFrozen: Bool
     let onTogglePin: () -> Void
     let onEditingVolume: (Bool) -> Void
+    @State private var favoriteIcon: NSImage?
+    private var offline: Bool { model.isOfflineFavorite(app) }
     @State private var sliderGesture: UUID?
     @State private var sliderEditing = false
     @State private var restoreVolumeValueFocus = false
@@ -187,7 +189,7 @@ private struct MeterForeground: PreferenceKey {
                 HStack(spacing: capsule ? 8 : 6) {
                     if !capsule && model.liveMetersEnabled {
                         Color.clear.frame(width: 4, height: 26).overlay {
-                            if app.controllable {
+                            if app.controllable && !app.processes.isEmpty {
                                 AppLevelMeter(model: model, appID: app.id, style: nil)
                                     .opacity(preference.muted ? 0.48 : 0.9)
                             }
@@ -212,7 +214,7 @@ private struct MeterForeground: PreferenceKey {
                 .padding(.horizontal, capsule ? 10 : 8)
                 .frame(height: model.appearance.layout.controlHeight)
                 .backgroundPreferenceValue(MeterForeground.self) { anchors in
-                    if capsule && model.liveMetersEnabled && app.controllable {
+                    if capsule && model.liveMetersEnabled && app.controllable && !app.processes.isEmpty {
                         GeometryReader { proxy in
                             AppLevelMeter(model: model, appID: app.id, style: model.appearance.meterStyle,
                                           foreground: anchors.map { proxy[$0] })
@@ -285,28 +287,29 @@ private struct MeterForeground: PreferenceKey {
 
     private func identity(_ state: MixerRowState, issue: MixerRowIssue?) -> some View {
         let warning = state == .attention || state == .paused || state == .unavailable
+        let status = offline && !warning ? L10n.text("Not running") : state.title
         // An unmanaged app may be playing through a different device of its own.
         let independentSource = !preference.customized && app.sourceDevices.count == 1 &&
             !app.sourceDevices.contains(model.defaultID) && model.devices.contains { app.sourceDevices.contains($0.id) }
         let followsSystem = preference.outputUID == nil && !independentSource
         let layout = capsule ? AnyLayout(HStackLayout(spacing: 5))
-            : AnyLayout(ClassicIdentityLayout(canStack: !warning && !followsSystem))
+            : AnyLayout(ClassicIdentityLayout(canStack: !warning && !offline && !followsSystem))
         return layout {
             VStack(alignment: .leading, spacing: 0) {
                 Text(app.name)
                     .font(.system(size: capsule ? 16 : 17, weight: capsule ? .medium : .semibold))
                     .foregroundStyle(preference.muted ? Color.secondary : .primary)
                     .allowsTightening(true).minimumScaleFactor(0.9)
-                if warning {
-                    Text(state.title).font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.orange).minimumScaleFactor(0.85)
+                if warning || offline {
+                    Text(status).font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(warning ? Color.orange : Color.secondary).minimumScaleFactor(0.85)
                 }
             }
             .lineLimit(1)
-            .help(app.name + " · " + state.title)
+            .help(app.name + " · " + status)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(audioStreamActive ? L10n.text("%@, audio stream active", app.name) : app.name)
-            .accessibilityValue([state.title, model.isPinned(app) ? L10n.text("Pinned") : nil].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityValue([status, model.isPinned(app) ? L10n.text("Favorite") : nil].compactMap { $0 }.joined(separator: ", "))
             .allowsHitTesting(!capsule)
             .anchorPreference(key: MeterForeground.self, value: .bounds) { [$0] }
 
@@ -315,7 +318,7 @@ private struct MeterForeground: PreferenceKey {
             if capsule {
                 Spacer(minLength: 0)
             }
-            outputMenu(issue: issue, followsSystem: followsSystem, warning: warning)
+            outputMenu(issue: issue, followsSystem: followsSystem, warning: warning || offline)
                 .anchorPreference(key: MeterForeground.self, value: .bounds) { followsSystem && !revealActions ? [] : [$0] }
                 .fixedSize()
                 .layoutPriority(1)
@@ -454,16 +457,27 @@ private struct MeterForeground: PreferenceKey {
         Group {
             if let url = app.url {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
+            } else if let favoriteIcon {
+                Image(nsImage: favoriteIcon).resizable()
             } else {
                 Image(systemName: "app").resizable()
             }
         }
+        .task(id: app.url == nil && model.isPinned(app) ? app.id : nil) {
+            guard app.url == nil, model.isPinned(app),
+                  let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.id) else {
+                favoriteIcon = nil
+                return
+            }
+            favoriteIcon = NSWorkspace.shared.icon(forFile: url.path)
+        }
+        .opacity(offline ? 0.64 : 1)
         .frame(width: capsule ? 32 : 38, height: capsule ? 32 : 38)
         .overlay(alignment: .topLeading) {
             if model.isPinned(app) {
-                Image(systemName: "pin.fill")
+                Image(systemName: "star.fill")
                     .font(.system(size: 8, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ramp.accent)
                     .frame(width: 13, height: 13)
                     .background(.regularMaterial, in: Circle())
                     .overlay(Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5))
@@ -574,8 +588,8 @@ private struct MeterForeground: PreferenceKey {
     }
 
     private var pinMenuItem: some View {
-        Button(model.isPinned(app) ? L10n.text("Unpin App") : L10n.text("Pin App"), action: onTogglePin)
-            .accessibilityLabel(model.isPinned(app) ? L10n.text("Unpin %@", app.name) : L10n.text("Pin %@", app.name))
+        Button(model.isPinned(app) ? L10n.text("Remove from Favorites") : L10n.text("Add to Favorites"), action: onTogglePin)
+            .accessibilityLabel(model.isPinned(app) ? L10n.text("Remove %@ from Favorites", app.name) : L10n.text("Add %@ to Favorites", app.name))
             .disabled(!app.controllable)
     }
 

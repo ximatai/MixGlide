@@ -39,6 +39,38 @@ struct PanelAppVisibility {
     }
     private var recent: [String: Recent] = [:]
     private(set) var hasUnidentifiedWebAudio = false
+    // A running app with no audio stream can also have a synthetic row.
+    private var favoritePlaceholders: Set<String> = []
+    private(set) var offlineFavorites: Set<String> = []
+
+    // Only the panel gets placeholders. Never infer a process or route from a saved identity.
+    private mutating func appendFavorites(to rows: inout [AudioApp], pinned: [String: PinnedApplication],
+                                          policy: AudioManagementPolicy, isRunning: (String) -> Bool) {
+        favoritePlaceholders.removeAll(keepingCapacity: true)
+        offlineFavorites.removeAll(keepingCapacity: true)
+        let present = Set(rows.map(\.id))
+        for (id, favorite) in pinned where !present.contains(id) && !policy.excludes(id) {
+            let row = AudioApp(id: id, name: favorite.name, processes: [], active: false, sourceDevices: [])
+            guard row.controllable else { continue }
+            favoritePlaceholders.insert(id)
+            if !isRunning(id) {
+                offlineFavorites.insert(id)
+                recent.removeValue(forKey: id)
+            }
+            rows.append(row)
+        }
+    }
+
+    // Keep last known live identities during a failed scan. Also cover cold starts
+    // before the first successful discovery and removal of an offline favorite.
+    mutating func retainedRows(_ previous: [AudioApp], pinned: [String: PinnedApplication],
+                               policy: AudioManagementPolicy, isRunning: (String) -> Bool) -> [AudioApp] {
+        var rows = previous.filter { !favoritePlaceholders.contains($0.id) && !policy.excludes($0.id) }.map {
+            AudioApp(id: $0.id, name: $0.name, url: $0.url, processes: [], active: false, sourceDevices: [])
+        }
+        appendFavorites(to: &rows, pinned: pinned, policy: policy, isRunning: isRunning)
+        return rows
+    }
 
     mutating func rows(_ discovered: [AudioApp], pinned: [String: PinnedApplication],
                        policy: AudioManagementPolicy, now: ContinuousClock.Instant,
@@ -58,14 +90,15 @@ struct PanelAppVisibility {
             recent[app.id] = Recent(name: app.name, until: now.advanced(by: .seconds(8)), url: app.url, system: system)
         }
         var rows = live.filter { pinned[$0.id] != nil || recent[$0.id] != nil || needsAttention($0) }
-        let missing = Set(pinned.keys).union(recent.keys).subtracting(live.map(\.id))
+        let missing = Set(recent.keys).subtracting(pinned.keys).subtracting(live.map(\.id))
         for id in missing.sorted() where !policy.excludes(id) {
-            guard isRunning(id), let name = pinned[id]?.name ?? recent[id]?.name else {
+            guard isRunning(id), let name = recent[id]?.name else {
                 recent.removeValue(forKey: id)
                 continue
             }
             rows.append(AudioApp(id: id, name: name, url: nil, processes: [], active: false, sourceDevices: []))
         }
+        appendFavorites(to: &rows, pinned: pinned, policy: policy, isRunning: isRunning)
         // Keep the audio inventory intact for held taps and ownership changes.
         // Only collapse informational helpers, never an actual route warning.
         hasUnidentifiedWebAudio = false

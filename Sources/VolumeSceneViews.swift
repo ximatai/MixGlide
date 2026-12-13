@@ -129,7 +129,7 @@ let volumeScenesWindowID = "volume-scenes"
                     .textFieldStyle(.roundedBorder)
             }
             if candidates.isEmpty {
-                Text(L10n.text("No known or pinned apps to save."))
+                Text(L10n.text("No known apps or favorites to save."))
                     .foregroundStyle(.secondary)
             } else if !showAll && rows.isEmpty {
                 Text(L10n.text("Choose Show All to browse other audio processes."))

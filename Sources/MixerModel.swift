@@ -568,6 +568,8 @@ import Combine
         applyPreference(next, replacing: previous, id: id, preserveAudioHistory: false, promptForConsent: false)
     }
 
+    func isOfflineFavorite(_ app: AudioApp) -> Bool { visibility.offlineFavorites.contains(app.id) }
+
     func isPinned(_ app: AudioApp) -> Bool { pinned[app.id] != nil }
 
     func togglePinned(_ app: AudioApp) {
@@ -715,6 +717,10 @@ import Combine
     private func refreshVisibleApps() {
         // A failed scan is not evidence of exit. Retain the last display
         // identities without passing stale processes back to the audio owner.
+        let previousOffline = visibility.offlineFavorites
+        let isRunning: (String) -> Bool = { id in
+            NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
+        }
         let visible: [AudioApp]
         if discoveryKnown {
             visible = visibility.rows(discoveredApps, pinned: pinned, policy: policy, now: .now,
@@ -725,20 +731,19 @@ import Combine
                 case .safetyWarning, .routingFailed: return true
                 default: return false
                 }
-            }, isRunning: { id in
-                NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
-            })
+            }, isRunning: isRunning)
         } else {
-            visible = apps.filter { !policy.excludes($0.id) }.map {
-                AudioApp(id: $0.id, name: $0.name, url: $0.url, processes: [], active: false, sourceDevices: [])
-            }
+            visible = visibility.retainedRows(apps, pinned: pinned, policy: policy, isRunning: isRunning)
         }
         let unidentified = discoveryKnown && !controllerSleeping && visibility.hasUnidentifiedWebAudio
         if unidentified != hasUnidentifiedWebAudio { hasUnidentifiedWebAudio = unidentified }
         let rows = pinnedOrder.arrange(visible)
         if apps != rows {
-            displayedMeterIDs = Set(rows.lazy.filter(\.controllable).map(\.id))
+            displayedMeterIDs = Set(rows.lazy.filter { $0.controllable && !$0.processes.isEmpty }.map(\.id))
             apps = rows
+        } else if previousOffline != visibility.offlineFavorites {
+            // A favorite can launch or quit without ever creating an audio stream.
+            objectWillChange.send()
         }
     }
     func retryAll() {

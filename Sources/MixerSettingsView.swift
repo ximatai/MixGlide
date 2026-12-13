@@ -116,7 +116,7 @@ import ServiceManagement
         let nameCounts = Dictionary(grouping: rows, by: \.name).mapValues(\.count)
         Section {
             if rows.isEmpty {
-                Text(L10n.text("Apps appear here when you pin, ignore, remember volume or choose an output for them."))
+                Text(L10n.text("Apps appear here when you favorite, ignore, remember volume or choose an output for them."))
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(rows) { app in
@@ -136,7 +136,7 @@ import ServiceManagement
         let name = duplicate ? app.name + " · " + app.id : app.name
         let summary = [
             app.ignored ? L10n.text("Ignored") : nil,
-            app.pinned ? L10n.text("Pinned") : nil,
+            app.pinned ? L10n.text("Favorite") : nil,
             app.remembersVolume ? L10n.text("Device Memory") : nil,
             app.outputUID == nil ? nil : app.outputName ?? L10n.text("Selected device")
         ].compactMap { $0 }.joined(separator: " · ")
@@ -154,7 +154,7 @@ import ServiceManagement
             if app.pinned || app.remembersVolume || app.outputUID != nil {
                 Menu {
                     if app.pinned {
-                        Button(L10n.text("Unpin App")) { model.unpinSavedApp(app.id) }
+                        Button(L10n.text("Remove from Favorites")) { model.unpinSavedApp(app.id) }
                     }
                     if let uid = app.outputUID {
                         Button(L10n.text("Follow System")) { confirmation = .follow(app, uid) }

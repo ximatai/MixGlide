@@ -1146,9 +1146,90 @@ func checkRouteActivation() async {
     print("PASS: restored meters start on panel open, publish peaks, release on close and stay off after opt-out")
 }
 
+@MainActor private func checkFavoriteBeforeConsent() async {
+    let suite = "local.mixglide.favorite-consent." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = MixerPreferencesStore(defaults: defaults)
+    let hardware = TestHardware()
+    hardware.omitPlayer.withLock { $0 = true }
+    store.savePins(["1": PinnedApplication(name: "Meeting")])
+    let model = MixerModel(store: store, backend: hardware)
+    await waitForMixer { model.outputInventoryKnown && model.apps.count == 1 }
+    let favorite = model.apps[0]
+    precondition(model.showIntroduction && model.isOfflineFavorite(favorite))
+    model.setVolume(for: favorite, to: 35)
+    precondition(!model.needsConsent && !store.enabled)
+    await model.shutdown()
+    precondition(hardware.opened.withLock { $0.isEmpty })
+
+    let reopened = MixerModel(store: store, backend: hardware)
+    await waitForMixer { reopened.outputInventoryKnown && reopened.apps.count == 1 }
+    precondition(reopened.preference(favorite).volume == 35 && reopened.isOfflineFavorite(favorite))
+    hardware.omitPlayer.withLock { $0 = false }
+    reopened.retryAll()
+    await waitForMixer { reopened.apps.first?.processes == [1] }
+    precondition(!reopened.needsConsent && !store.enabled && !reopened.holdsAudioResources)
+    precondition(hardware.opened.withLock { $0.isEmpty })
+    reopened.setVolume(for: reopened.apps[0], to: 40)
+    precondition(reopened.needsConsent && !store.enabled)
+    reopened.needsConsent = false
+    reopened.toggleEnabled()
+    await waitForMixer { hardware.lastApplicationGain.withLock { $0 == 0.4 } }
+    precondition(store.enabled && !store.showIntroduction)
+    await reopened.shutdown()
+    print("PASS: offline favorite survives restart and waits for consent before processing")
+}
+
+@MainActor private func checkOfflineFavorites() async {
+    let suite = "local.mixglide.favorites." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = MixerPreferencesStore(defaults: defaults)
+    let hardware = TestHardware()
+    hardware.omitPlayer.withLock { $0 = true }
+    store.enabled = true
+    let pins = ["1": PinnedApplication(name: "Meeting"), "2": PinnedApplication(name: "Other")]
+    store.savePins(pins)
+    store.saveOrder(PinnedOrder(saved: ["2", "1"], pins: pins))
+    let model = MixerModel(store: store, backend: hardware)
+    precondition(model.apps.map(\.id) == ["2", "1"])
+    await waitForMixer { model.outputInventoryKnown && model.canRetryCurrentRowIssue }
+    let offline = model.apps[1]
+    precondition(model.isOfflineFavorite(offline) && offline.processes.isEmpty)
+    model.setVolume(for: offline, to: 35)
+    model.toggleMute(for: offline)
+    await waitForMixer { model.canRetryCurrentRowIssue }
+    precondition(!model.needsConsent && !model.holdsAudioResources && hardware.opened.withLock { $0.isEmpty })
+    await model.shutdown()
+
+    let reopened = MixerModel(store: store, backend: hardware)
+    await waitForMixer { reopened.outputInventoryKnown && reopened.canRetryCurrentRowIssue }
+    precondition(reopened.apps.map(\.id) == ["2", "1"] && reopened.preference(offline).muted)
+    precondition(reopened.preference(offline).volume == 35 && !reopened.holdsAudioResources)
+    reopened.unpinSavedApp("2")
+    reopened.toggleMute(for: offline)
+    await waitForMixer { reopened.canRetryCurrentRowIssue }
+    precondition(hardware.opened.withLock { $0.isEmpty })
+    hardware.omitPlayer.withLock { $0 = false }
+    reopened.retryAll()
+    await waitForMixer { reopened.apps.first?.processes == [1] && hardware.lastApplicationGain.withLock { $0 == 0.35 } }
+    precondition(reopened.apps.count == 1 && !reopened.isOfflineFavorite(offline))
+    hardware.omitPlayer.withLock { $0 = true }
+    reopened.retryAll()
+    await waitForMixer { reopened.isOfflineFavorite(offline) && !reopened.holdsAudioResources }
+    reopened.togglePinned(reopened.apps[0])
+    precondition(reopened.apps.isEmpty && store.loadPins().pins.isEmpty)
+    await reopened.shutdown()
+    precondition(store.routes()["1"]?.volume == 35)
+    print("PASS: offline favorites keep order, preset volume and mute, rejoin once and retain volume after removal")
+}
+
 @MainActor func checkMixerExperience() async {
     await checkLiveMeterPreference()
     await checkManagedApps()
+    await checkFavoriteBeforeConsent()
+    await checkOfflineFavorites()
     let suite = "local.mixglide.experience." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -1308,13 +1389,13 @@ func checkRouteActivation() async {
     bridge.omitPlayer.withLock { $0 = true }
     bridge.discoveryFails.withLock { $0 = false }
     restored.retryAll()
-    await waitForMixer { restored.globalError == nil && restored.apps.isEmpty }
-    precondition(restored.isPinned(one) && restored.preference(one).volume == 62)
+    await waitForMixer { restored.globalError == nil && restored.isOfflineFavorite(one) }
+    precondition(restored.apps.map(\.id) == ["1"] && restored.preference(one).volume == 62)
     bridge.omitPlayer.withLock { $0 = false }
     restored.retryAll()
-    await waitForMixer { restored.apps.map(\.id) == ["1"] }
-    precondition(restored.isPinned(one) && restored.preference(one).volume == 62)
-    print("PASS: failed scan keeps identity, confirmed exit hides pin, relaunch keeps volume and pin")
+    await waitForMixer { restored.apps.first?.processes == [1] }
+    precondition(!restored.isOfflineFavorite(one) && restored.isPinned(one) && restored.preference(one).volume == 62)
+    print("PASS: failed scan keeps identity, confirmed exit keeps favorite, relaunch restores live row")
     await restored.shutdown()
     var policy = AudioManagementPolicy()
     var mixed = other

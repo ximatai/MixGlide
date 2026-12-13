@@ -34,7 +34,7 @@ Audio processing starts disabled on first use. A dot by the menu bar icon means 
 | --- | --- |
 | Adjust one app quickly | In Capsule, scroll over its row. Hold Option to scroll a long list. |
 | Route an app or remember a level per output | Hover over the row and click **…** or its output name. Choose an eligible device or **Follow System**. |
-| Pin or ignore an app | Open its row menu. Manage saved settings in **Settings → Apps**. |
+| Favorite or ignore an app | Choose **Add to Favorites** from the row menu to keep the app at the top and preset volume and mute while it’s closed. Removing a favorite preserves its volume. Manage favorites and ignored apps in **Settings → Apps**. |
 | Switch between mixes | Open **… → Volume Scenes** in the header. Preview the changes before applying them. |
 | Change the accent color | MixGlide follows the macOS accent color by default. Pick one of six presets under **Settings → Appearance → Accent Color** to customize sliders, selections and live levels in both layouts. |
 | Show live levels | Enable **Live Levels** in the header menu or under **Settings → Appearance**. Both show **Level Style** only when Live Levels is on in Capsule layout. Live Levels is off by default. MixGlide remembers the switch, style and color across launches and monitors levels only while the mixer panel is open. The horizontal fill shows the volume setting. Classic layout shows a meter beside each eligible app icon. |
