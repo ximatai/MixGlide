@@ -12,6 +12,7 @@ import ScreenCaptureKit
     private var audioIndicator: AnyCancellable?
     private var statusPanel: MixerStatusPanel?
     private let panelSession = MixerPanelSession()
+    private let updates = UpdateController()
     private var startupOptions: StartupOptions?
     private var scenesWindow: NSWindow?
     private var settingsWindow: NSWindow?
@@ -21,6 +22,7 @@ import ScreenCaptureKit
         let shortcut = PanelShortcut { [weak self] in self?.togglePanel() }
         let startupOptions = StartupOptions.live(shortcut: shortcut)
         self.startupOptions = startupOptions
+        updates.start { [weak model] in model?.holdsAudioResources == true }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem = item
         if let button = item.button {
@@ -69,7 +71,7 @@ import ScreenCaptureKit
                 to: folder.appendingPathComponent("MenuMark-\(UUID().uuidString).view.png"), options: .withoutOverwriting)
         }
         guard CommandLine.arguments.contains("--review-settings"), statusPanel?.isVisible == true, settingsWindow == nil else { return }
-        openSettings()
+        openSettings(initialPage: args.contains("--review-general") ? .general : .appearance)
         try? await Task.sleep(for: .milliseconds(650))
         guard let settingsWindow, let content = settingsWindow.contentView else { return }
         await captureReview(content, in: settingsWindow, folder: folder, name: "Settings")
@@ -114,7 +116,7 @@ import ScreenCaptureKit
         let panel = MixerStatusPanel(anchor: button)
         statusPanel = panel
         panel.delegate = self
-        panel.show(MixerPanel(model: model, systemOutput: panelSession.output,
+        panel.show(MixerPanel(model: model, updates: updates, systemOutput: panelSession.output,
                               screenHeight: button.window?.screen?.visibleFrame.height,
                               showSettings: { [weak self] in self?.openSettings() },
                               showVolumeScenes: { [weak self] in self?.openVolumeScenes() },
@@ -125,14 +127,14 @@ import ScreenCaptureKit
         }
     }
 
-    private func openSettings() {
+    private func openSettings(initialPage: MixerSettingsView.Page = .appearance) {
         guard let startupOptions, let model else { return }
         statusPanel?.close()
         startupOptions.refreshLogin()
         if settingsWindow == nil {
-            let view = MixerSettingsView(model: model, options: startupOptions,
+            let view = MixerSettingsView(model: model, options: startupOptions, updates: updates,
                                          showVolumeScenes: { [weak self] in self?.openVolumeScenes() },
-                                         copyDiagnostics: model.copyDiagnostics)
+                                         copyDiagnostics: model.copyDiagnostics, page: initialPage)
             let window = MixerWindow(contentViewController: NSHostingController(rootView: view))
             window.closesOnEscape = true
             window.title = L10n.text("MixGlide Settings")

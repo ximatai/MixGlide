@@ -6,7 +6,8 @@ let fm = FileManager.default
 let root = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("build").resolvingSymlinksInPath()
 let identifier = "com.aruistar.mixglide"
 let predecessor = "local.appmixer.prototype"
-let reviewSettings = ProcessInfo.processInfo.environment["MIXGLIDE_REVIEW_SETTINGS"] == "1"
+let reviewPage = ProcessInfo.processInfo.environment["MIXGLIDE_REVIEW_SETTINGS"]
+let reviewSettings = reviewPage == "1" || reviewPage == "general"
 let session = UUID().uuidString
 
 func instances() -> [NSRunningApplication] {
@@ -36,6 +37,7 @@ func launch(_ app: URL, review: Bool) async throws -> NSRunningApplication {
         config.activates = false
         config.arguments = ["--review-panel", session]
         if reviewSettings { config.arguments.append("--review-settings") }
+        if reviewPage == "general" { config.arguments.append("--review-general") }
     }
     return try await NSWorkspace.shared.openApplication(at: app, configuration: config)
 }

@@ -1,6 +1,6 @@
 # Contributing to MixGlide
 
-MixGlide targets Apple Silicon and macOS 26 or later. Use Xcode 27.1 or later and its command line tools. The application target has no third-party dependencies.
+MixGlide targets Apple Silicon and macOS 26 or later. Use Xcode 27.1 or later and its command line tools. The application target uses [Sparkle](https://sparkle-project.org/). Keep its Xcode package reference, Package.resolved and [license](Resources/Sparkle-LICENSE.txt) in sync. The first build needs network access to resolve that package.
 
 ## Test a change
 

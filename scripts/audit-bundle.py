@@ -91,7 +91,7 @@ for symbol in (b"_proc_pidinfo", b"_proc_pidpath",
     require(symbol not in executable, "Legacy process lookup or settings URL present")
 # Swift can inline strings of up to 15 bytes directly into instructions.
 # Exercise the short switches in the beta tests instead of scanning for them.
-for flag in (b"--review-settings", b"--acceptance-check", b"--beta-import-preferences",
+for flag in (b"--review-settings", b"--review-general", b"--acceptance-check", b"--beta-import-preferences",
              b"--beta-verify-preferences", b"--beta-collect-review", b"--beta-processing", b"--localization-check"):
     require((flag in executable) == args.beta, "Unexpected local review command set: " + flag.decode())
 if not args.beta:

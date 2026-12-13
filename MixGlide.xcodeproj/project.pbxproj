@@ -5,6 +5,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		2A53255E0000000000000072 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 2A53255E0000000000000071 /* Sparkle */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		2A53255E0000000000000001 /* MixGlide.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MixGlide.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2A53255E0000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -54,6 +58,7 @@
 				2A53255E0000000000000011 /* Resources */,
 			);
 			name = MixGlide;
+			packageProductDependencies = (2A53255E0000000000000071 /* Sparkle */,);
 			productName = MixGlide;
 			productReference = 2A53255E0000000000000001 /* MixGlide.app */;
 			productType = "com.apple.product-type.application";
@@ -70,6 +75,7 @@
 			knownRegions = (en, "zh-Hans", Base,);
 			mainGroup = 2A53255E0000000000000020;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (2A53255E0000000000000070 /* XCRemoteSwiftPackageReference "Sparkle" */,);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 2A53255E0000000000000021 /* Products */;
 			projectDirPath = "";
@@ -79,7 +85,7 @@
 /* End PBXProject section */
 
 		2A53255E0000000000000040 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		2A53255E0000000000000041 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		2A53255E0000000000000041 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (2A53255E0000000000000072 /* Sparkle in Frameworks */,); runOnlyForDeploymentPostprocessing = 0; };
 		2A53255E0000000000000042 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 
 /* Begin XCBuildConfiguration section */
@@ -135,6 +141,22 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		2A53255E0000000000000070 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {kind = exactVersion; version = 2.10.1; };
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		2A53255E0000000000000071 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 2A53255E0000000000000070 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 2A53255E0000000000000031 /* Project object */;
 }

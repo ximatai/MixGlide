@@ -886,8 +886,10 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             model.enabled = true
             model.showOutputComparison = true
             model.showRouteIssues = false
+            let updates = UpdateController()
             let panel = MixerPanel(previewModel: model, width: model.appearance.layout.panelWidth, draft: nil,
-                                   previewSystemOutput: SystemOutputModel(backend: PreviewSystemOutputBackend(reading: nil, options: [])))
+                                   previewSystemOutput: SystemOutputModel(backend: PreviewSystemOutputBackend(reading: nil, options: [])),
+                                   previewUpdates: updates)
             func titles(_ app: AudioApp?) -> [String] {
                 let menu = panel.previewMenu(for: app)
                 menu.update()
@@ -896,6 +898,14 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 return result
             }
             let header = titles(nil)
+            let offer = L10n.text("Update to %@…", "1.2.3")
+            precondition(!header.contains(offer))
+            updates.previewDistribution(version: "1.2.3")
+            let pending = titles(nil)
+            precondition(pending.filter { $0 == offer }.count == 1 && pending.filter { $0 != offer } == header)
+            updates.previewDistribution()
+            precondition(titles(nil) == header)
+            print("PASS: scheduled update adds one menu item and restores the original menu after dismissal")
             model.toggleLiveMeters()
             let styleTitle = L10n.text("Level Style")
             guard !header.contains(styleTitle) else { print("FAIL: style without levels"); exit(1) }
@@ -1021,7 +1031,10 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             if args[1].contains("empty") { model.ignoredApps = [:] }
             let page: MixerSettingsView.Page = args[1].contains("general") ? .general :
                 (args[1].contains("ignored") ? .apps : .appearance)
-            let settings = MixerSettingsView(model: model, options: options, showVolumeScenes: {}, copyDiagnostics: { false })
+            let updates = UpdateController()
+            if page == .general { updates.previewDistribution() }
+            let settings = MixerSettingsView(model: model, options: options, updates: updates,
+                                             showVolumeScenes: {}, copyDiagnostics: { false }, page: page)
             if args[1] == "settings-verify-meters" {
                 try verifyMeterChoices(settings, model: model)
                 return
@@ -1031,7 +1044,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                     .preferredColorScheme(dark ? .dark : .light), to: args[2], appearance: dark ? .darkAqua : .aqua)
                 return
             }
-            try render(settings.previewPage(page)
+            try render(settings
                 .preferredColorScheme(dark ? .dark : .light), to: args[2], appearance: dark ? .darkAqua : .aqua)
             return
         }

@@ -1,5 +1,11 @@
 # Architecture and retrospective
 
+## Application updates
+
+`AppDelegate` owns one [UpdateController](../Sources/UpdateController.swift) for the application lifetime. The panel and settings observe it. Sparkle owns scheduling, consent, skipped versions and the last check date. No update preferences or network work run through the mixer or its audio controller. Background offers add a menu action without bringing a window forward. The existing meter warning takes priority for the badge.
+
+A download can outlast a change in playback. Just before relaunch the updater reads the current audio-use state through a closure. The user can defer the restart. A confirmed update uses the ordinary termination request, which flushes pending preferences and waits for the audio controller to shut down before replying to AppKit. Local builds never start the updater. See [release signing and rollout](RELEASE.md) for the separate distribution step.
+
 ## MixGlide 0.3.0 · WebKit host discovery
 
 HAL first checks whether a WebKit service is embedded in a matching app. A shared service can also be identified by the optional macOS responsibility lookup isolated in [WebKitHost.swift](../Sources/WebKitHost.swift). The lookup is undocumented and dynamically resolved. A regular running app, matching bundle metadata and the same responsible PID before and after reading the host are required. A missing symbol or an invalid or changed host leaves the service unresolved. The mixer never selects a browser based on which window is frontmost, which device is playing or which browsers are running.

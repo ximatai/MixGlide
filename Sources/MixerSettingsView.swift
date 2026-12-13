@@ -10,6 +10,7 @@ import ServiceManagement
     private var ramp: ThemeColor.Ramp { model.appearance.themeColor.ramp(in: scheme) }
     @ObservedObject var model: MixerModel
     @ObservedObject var options: StartupOptions
+    @ObservedObject var updates: UpdateController
     let showVolumeScenes: () -> Void
     let copyDiagnostics: () -> Bool
     @State private var showingPrivacy = false
@@ -30,16 +31,10 @@ import ServiceManagement
     }
 
     enum Page: Hashable { case appearance, general, apps }
-    @State private var page = Page.appearance
+    @State private(set) var page = Page.appearance
 
     #if PRODUCTION_PANEL
     var previewPrivacy: some View { privacyPolicy }
-
-    func previewPage(_ page: Page) -> Self {
-        var view = self
-        view._page = State(initialValue: page)
-        return view
-    }
     #endif
 
     var body: some View {
@@ -59,6 +54,7 @@ import ServiceManagement
                     appearanceControls
                 case .general:
                     startupControls
+                    softwareUpdate
                     diagnostics
                 case .apps:
                     Section {
@@ -316,8 +312,8 @@ import ServiceManagement
         }
     }
 
-    private var diagnostics: some View {
-        Section {
+    private var softwareUpdate: some View {
+        Section(L10n.text("Software Update")) {
             HStack {
                 Image(nsImage: NSApplication.shared.applicationIconImage)
                     .resizable().frame(width: 32, height: 32).accessibilityHidden(true)
@@ -326,8 +322,42 @@ import ServiceManagement
                     Text(verbatim: "MixGlide \(version) (\(build))").monospacedDigit()
                 }
                 Spacer()
+                if updates.availability == .ready {
+                    Button(updates.availableVersion.map { L10n.text("Update to %@…", $0) }
+                           ?? L10n.text("Check for Updates…"), action: updates.check)
+                        .disabled(!updates.canCheck)
+                } else {
+                    Link(L10n.text("View Releases on GitHub"), destination: UpdateController.releases)
+                }
+            }
+            if updates.availability == .ready {
+                Toggle(L10n.text("Automatically Check for Updates"), isOn: Binding(
+                    get: { updates.automaticallyChecks }, set: updates.setAutomaticChecks
+                ))
+                HStack {
+                    if let last = updates.lastCheck {
+                        Text(L10n.text("Last check attempt %@", last.formatted(date: .abbreviated, time: .shortened)))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Link(L10n.text("View Releases on GitHub"), destination: UpdateController.releases)
+                }
+                .font(.callout)
+            } else {
+                Text(updates.availability == .local
+                     ? L10n.text("Local builds do not check for updates.")
+                     : L10n.text("Updates are unavailable. Download the latest release from GitHub."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var diagnostics: some View {
+        Section {
+            HStack {
                 Button(L10n.text("Privacy Policy")) { showingPrivacy = true }
                     .buttonStyle(.link)
+                Spacer()
                 Button {
                     copied = copyDiagnostics()
                     copyGeneration &+= 1
@@ -352,9 +382,11 @@ import ServiceManagement
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("Privacy Policy")).font(.title2.bold())
             Text(L10n.text("Audio stays on your Mac")).font(.headline)
-            Text(L10n.text("MixGlide reads app and output information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never uses the microphone, saves recordings, tracks you or sends data to a server."))
+            Text(L10n.text("MixGlide reads app and output information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never uses the microphone, saves recordings, tracks you or uploads audio."))
             Text(L10n.text("Settings and diagnostics")).font(.headline)
             Text(L10n.text("Your app and device identifiers, names, app paths, sound settings and scenes stay in local preferences until changed or removed. Only you can choose to copy a diagnostic summary. It contains no audio, app names or device names."))
+            Text(L10n.text("Software Update")).font(.headline)
+            Text(L10n.text("Update checks contact GitHub and include the app version. Automatic checks are optional. Updates are installed only with your approval."))
             Text(L10n.text("Your controls")).font(.headline)
             Text(L10n.text("Pause processing, turn off software volume and live levels, or quit to stop all processing. Original playback may be louder. Revoke system audio access in System Settings under Privacy & Security."))
             HStack {

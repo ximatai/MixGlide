@@ -154,23 +154,6 @@
         }
       }
     },
-    "MixGlide reads app and output information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never uses the microphone, saves recordings, tracks you or sends data to a server.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "MixGlide reads app and output information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never uses the microphone, saves recordings, tracks you or sends data to a server."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "MixGlide 读取应用和输出设备信息来显示调音面板。应用调音、软件音量和实时电平仅在内存中处理系统音频。MixGlide 不使用麦克风，不保存录音，不跟踪你，也不向服务器发送数据。"
-          }
-        }
-      }
-    },
     "Audio stays on your Mac": {
       "extractionState": "manual",
       "localizations": {
@@ -5325,6 +5308,227 @@
           "stringUnit": {
             "state": "translated",
             "value": "已单独调音的应用不能用于验证总音量。请用另一个未单独调音的应用在此设备上播放，再点「重试」。原有音量设置会保留。"
+          }
+        }
+      }
+    },
+    "MixGlide reads app and output information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never uses the microphone, saves recordings, tracks you or uploads audio.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MixGlide reads app and output information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never uses the microphone, saves recordings, tracks you or uploads audio."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MixGlide 读取应用和输出设备信息来展示混音面板。调节应用音量、使用软件音量或实时电平时，只在内存中处理系统音频。MixGlide 不使用麦克风，不保存录音，不跟踪你，也不上传音频。"
+          }
+        }
+      }
+    },
+    "Software Update": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Software Update"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "软件更新"
+          }
+        }
+      }
+    },
+    "Last check attempt %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last check attempt %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次尝试检查更新 %@"
+          }
+        }
+      }
+    },
+    "View Releases on GitHub": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View Releases on GitHub"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 GitHub 查看版本"
+          }
+        }
+      }
+    },
+    "Update to %@…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update to %@…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新至 %@…"
+          }
+        }
+      }
+    },
+    "Check for Updates…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查更新…"
+          }
+        }
+      }
+    },
+    "Automatically Check for Updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically Check for Updates"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动检查更新"
+          }
+        }
+      }
+    },
+    "Local builds do not check for updates.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local builds do not check for updates."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机测试版不检查更新。"
+          }
+        }
+      }
+    },
+    "Updates are unavailable. Download the latest release from GitHub.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates are unavailable. Download the latest release from GitHub."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法检查更新，可前往 GitHub 下载最新版本。"
+          }
+        }
+      }
+    },
+    "Restart MixGlide to update?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart MixGlide to update?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要重启 MixGlide 完成更新吗？"
+          }
+        }
+      }
+    },
+    "Audio processing will pause briefly. Apps may play at their original, louder volume until MixGlide restarts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio processing will pause briefly. Apps may play at their original, louder volume until MixGlide restarts."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新时会短暂中断调音。MixGlide 重新启动前，应用可能恢复原始音量，声音可能变大。"
+          }
+        }
+      }
+    },
+    "Update and Restart": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update and Restart"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新并重启"
+          }
+        }
+      }
+    },
+    "Update checks contact GitHub and include the app version. Automatic checks are optional. Updates are installed only with your approval.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update checks contact GitHub and include the app version. Automatic checks are optional. Updates are installed only with your approval."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查更新时会访问 GitHub，并发送应用版本号。你可以选择是否自动检查，安装前会征得你的同意。"
           }
         }
       }

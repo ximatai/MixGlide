@@ -100,6 +100,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
 
 @MainActor struct MixerPanel: View {
     @ObservedObject var model: MixerModel
+    @ObservedObject private var updates: UpdateController
     @StateObject private var systemOutput: SystemOutputModel
     @Environment(\.openWindow) private var openWindow
     private var panelWidth: CGFloat { model.appearance.layout.panelWidth }
@@ -123,9 +124,10 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
     @State private var expiredActivityDeadline: ContinuousClock.Instant?
     @FocusState private var focusedControl: MixerPanelFocus?
 
-    init(model: MixerModel, systemOutput: SystemOutputModel, screenHeight: CGFloat? = nil, showSettings: @escaping () -> Void,
-         showVolumeScenes: @escaping () -> Void, dismissPanel: @escaping () -> Void) {
+    init(model: MixerModel, updates: UpdateController, systemOutput: SystemOutputModel, screenHeight: CGFloat? = nil,
+         showSettings: @escaping () -> Void, showVolumeScenes: @escaping () -> Void, dismissPanel: @escaping () -> Void) {
         self.model = model
+        self.updates = updates
         _systemOutput = StateObject(wrappedValue: systemOutput)
         if let screenHeight { self.screenHeight = screenHeight }
         self.showSettings = showSettings
@@ -425,6 +427,11 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
         }
     }
 
+    private var actionNotice: String? {
+        if showMeterWarning { return L10n.text("Live levels unavailable") }
+        return updates.availableVersion.map { L10n.text("Update to %@…", $0) }
+    }
+
     private var header: some View {
         let slim = model.appearance.layout == .capsule
         return HStack(spacing: slim ? 5 : 8) {
@@ -449,8 +456,8 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
                         .accessibilityHidden(true)
                 }
                 .overlay(alignment: .topTrailing) {
-                    if showMeterWarning {
-                        Circle().fill(.orange).frame(width: 6, height: 6).padding(2)
+                    if showMeterWarning || updates.availableVersion != nil {
+                        Circle().fill(showMeterWarning ? Color.orange : ramp.accent).frame(width: 6, height: 6).padding(2)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
@@ -461,8 +468,8 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
                 .mixerHover()
                 .focused($focusedControl, equals: .actions)
                 .accessibilityLabel(L10n.text("MixGlide Actions"))
-                .accessibilityValue(showMeterWarning ? L10n.text("Live levels unavailable") : "")
-                .help(showMeterWarning ? L10n.text("Live levels unavailable") : L10n.text("MixGlide Actions"))
+                .accessibilityValue(actionNotice ?? "")
+                .help(actionNotice ?? L10n.text("MixGlide Actions"))
         }
         .padding(.horizontal, 9)
         .frame(minHeight: slim ? 32 : 40)
@@ -550,6 +557,14 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
             Button(L10n.text("About Web Audio…")) { showingWebAudioHelp = true }
         }
         Divider()
+        if let version = updates.availableVersion {
+            Button(L10n.text("Update to %@…", version)) {
+                cancelVolumeInput()
+                dismissPanel?()
+                updates.check()
+            }
+            .disabled(!updates.canCheck)
+        }
         settingsAction
         Button(L10n.text("Quit MixGlide"), action: requestQuit)
     }

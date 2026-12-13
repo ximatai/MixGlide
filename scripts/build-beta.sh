@@ -18,6 +18,9 @@ fi
 cp -R Info.plist MixGlide.entitlements MixGlide.xcconfig Sources Tests Resources scripts Tools "$dest/verified/"
 mkdir "$dest/verified/MixGlide.xcodeproj"
 cp -R MixGlide.xcodeproj/project.pbxproj MixGlide.xcodeproj/xcshareddata "$dest/verified/MixGlide.xcodeproj/"
+pins=MixGlide.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+mkdir -p "$dest/verified/$pins"
+cp "$pins/Package.resolved" "$dest/verified/$pins/"
 cd "$dest/verified"
 ./scripts/check.sh 2>&1 | tee check.log
 ./Tests/run-headless-acceptance.sh 2>&1 | tee acceptance.log

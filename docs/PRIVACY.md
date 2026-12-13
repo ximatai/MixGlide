@@ -1,6 +1,6 @@
 # MixGlide 隐私政策
 
-更新于 2026 年 12 月 13 日，适用于 macOS 版 MixGlide 0.3.0。
+更新于 2026 年 12 月 13 日，适用于 macOS 版 MixGlide。
 
 ## 音频留在你的 Mac 上
 
@@ -12,9 +12,15 @@ MixGlide 读取可用音频输出、应用标识和播放状态来显示面板�
 
 ## 保留哪些设置
 
-应用的本地偏好可以包含应用和设备的标识与名称、应用路径、音量与静音设置、输出分配、设备记忆、场景、收藏顺序、忽略列表、外观和快捷键偏好。它们保留在本机，供以后恢复配置。MixGlide 不要求账号，不跟踪用户，也不向开发者或第三方服务器发送数据。
+应用的本地偏好可以包含应用和设备的标识与名称、应用路径、音量与静音设置、输出分配、设备记忆、场景、收藏顺序、忽略列表、外观和快捷键偏好。它们保留在本机，供以后恢复配置。MixGlide 不要求账号，不跟踪用户，也不上传这些设置。
 
 「设置 → 通用 → 复制诊断信息」只在你选择时把版本、处理状态和汇总数字复制到系统剪贴板，不含音频、应用名称、设备名称或标识符。是否分享由你决定。macOS 可能在本机系统日志中记录音频格式或操作错误，MixGlide 不上传这些日志。
+
+## 软件更新
+
+支持应用内更新的分发版使用 Sparkle 向 GitHub Pages 请求更新清单，下载由 GitHub Releases 提供。手动检查或同意自动检查后，GitHub 及其分发服务会收到网络请求所需的 IP 地址、MixGlide 和 Sparkle 版本等信息。更新请求不包含音频、应用列表、音量设置或诊断摘要。系统信息统计已关闭。
+
+你可以在「设置 → 通用 → 软件更新」关闭自动检查。检查偏好、上次检查时间和跳过的版本保存在本机。安装前由你确认。本机测试版和已发布的 0.3.0 预览版不会主动检查更新。点击 GitHub 链接会在浏览器中打开相应网页。
 
 ## 关闭和清除
 
@@ -24,7 +30,7 @@ MixGlide 读取可用音频输出、应用标识和播放状态来显示面板�
 
 ## Local processing and storage
 
-Updated December 13, 2026 for MixGlide 0.3.0 on macOS.
+Updated December 13, 2026 for MixGlide on macOS.
 
 MixGlide reads output devices, app identities and playback activity to display its mixer. When you use per-app volume, mute, routing, software volume or live levels, the app processes system audio in memory. Software volume covers the selected output. Live levels are off by default. MixGlide saves your choice locally and monitors levels for eligible apps only while the mixer panel is open. MixGlide never uses the microphone, saves recordings or uploads audio.
 
@@ -32,9 +38,15 @@ For shared web audio processes, MixGlide checks the host app locally. It does no
 
 The dot beside the menu bar icon indicates that an audio session is still held. This includes sessions waiting for a device or pending release. A session can be silent.
 
-MixGlide stores preferences locally, including app and device identifiers and names, app paths, volume and mute settings, routing, per-device memory, scenes, favorites, ignored apps, appearance and shortcut preferences. It requires no account, does not track you and sends no data to the developer or third-party servers.
+MixGlide stores preferences locally, including app and device identifiers and names, app paths, volume and mute settings, routing, per-device memory, scenes, favorites, ignored apps, appearance and shortcut preferences. It requires no account, does not track you and does not upload your preferences.
 
 Choosing **Settings → General → Copy Diagnostics** places the version, processing status and aggregate counts on the system clipboard. The summary excludes audio, app and device names, and their identifiers. You decide whether to share it. macOS may retain local logs of audio formats and errors. MixGlide does not upload those logs.
+
+## Software updates
+
+In supported releases, Sparkle requests the update feed from GitHub Pages and downloads updates from GitHub Releases. When you check manually or opt into automatic checks, GitHub and its delivery services receive your IP address and request details including the MixGlide and Sparkle versions. System profiling is off. Update requests exclude audio, app lists, sound settings and diagnostics.
+
+Turn off automatic checks in **Settings → General → Software Update**. Your update preferences, last check time and skipped versions stay on this Mac. You choose when to install. Local test builds and the published 0.3.0 preview do not check for updates. GitHub links open in your browser.
 
 ## Stopping processing and removing data
 

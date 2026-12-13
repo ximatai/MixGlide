@@ -22,6 +22,8 @@ Turn down a browser without interrupting your music. Send one player to a differ
 
 This public preview requires macOS 26 or later. The app and disk image are signed with Developer ID and notarized by Apple. Quit any running copy, open the DMG and drag MixGlide to Applications. You can also [build from source](#build-from-source).
 
+**Updates.** The published 0.3.0 preview requires one manual upgrade to a release with the updater. In supported releases, use **Settings → General → Software Update** to check manually or opt into daily checks. An accent dot on **…** in the mixer signals a new version. Choose when to install and restart. A restart briefly interrupts processing and can restore louder audio. Local test builds only link to GitHub Releases.
+
 1. Open MixGlide and click its menu bar icon (Dual Sliders by default). Play something at a low listening level.
 2. Drag an app row left or right. Confirm **Start processing** if prompted. macOS may request **System Audio Recording** access. If it asks you to reopen MixGlide, relaunch the same copy.
 3. Click an app icon in Capsule to mute it, or use the speaker button in Classic. Click a percentage to enter a value from 0 to 100.
@@ -51,7 +53,7 @@ Audio processing starts disabled on first use. A dot by the menu bar icon means 
 
 ## Build from source
 
-Use Apple Silicon, macOS 26 or later and Xcode 27.1 or later. The layered icon requires the newer Xcode toolchain. No third-party Swift packages are needed.
+Use Apple Silicon, macOS 26 or later and Xcode 27.1 or later. The layered icon requires the newer Xcode toolchain. Xcode downloads the pinned [Sparkle](https://sparkle-project.org/) package on the first build.
 
 ```sh
 git clone https://github.com/ximatai/MixGlide.git

@@ -95,9 +95,12 @@ if sys.argv[3] == "--readme":
     panel = panel.replace('Image(systemName: "ellipsis")', 'Image(systemName: "ellipsis").foregroundStyle(Color.primary).drawingGroup()', 1)
 # Seed isolated draft or system output state into the production views.
 output_fixture = "_systemOutput = StateObject(wrappedValue: previewSystemOutput)" if "@StateObject private var systemOutput" in panel else ""
+if "var updates: UpdateController" in panel:
+    output_fixture += "\n        _updates = ObservedObject(wrappedValue: previewUpdates)"
 panel += """
 extension MixerPanel {
-    init(previewModel: MixerModel, width: CGFloat, draft: MixerVolumeDraft?, previewSystemOutput: SystemOutputModel) {
+    init(previewModel: MixerModel, width: CGFloat, draft: MixerVolumeDraft?, previewSystemOutput: SystemOutputModel,
+         previewUpdates: UpdateController = UpdateController()) {
         _model = ObservedObject(wrappedValue: previewModel)
         panelWidth = width
         _volumeDraft = State(initialValue: draft)
@@ -233,7 +236,7 @@ EXTRACT
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
-    Sources/MixerStatusPanel.swift Sources/Localization.swift Sources/OutputProfile.swift Sources/StartupOptions.swift Sources/ManagedApp.swift Sources/MixerSettingsView.swift -framework Carbon -framework ServiceManagement Sources/VolumePercent.swift Sources/ProcessOutputActivity.swift Sources/SpectrumLayout.swift Sources/MixGlideMark.swift Sources/ThemeColor.swift Sources/MixerAppearance.swift Sources/CapsuleWheel.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
+    Sources/MixerStatusPanel.swift Sources/Localization.swift Sources/OutputProfile.swift Sources/StartupOptions.swift Sources/UpdateController.swift Sources/ManagedApp.swift Sources/MixerSettingsView.swift -framework Carbon -framework ServiceManagement Sources/VolumePercent.swift Sources/ProcessOutputActivity.swift Sources/SpectrumLayout.swift Sources/MixGlideMark.swift Sources/ThemeColor.swift Sources/MixerAppearance.swift Sources/CapsuleWheel.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
   if [[ "$1" == --readme ]]; then
     # Simulated apps only. Never use local review captures in documentation.
     mkdir -p "$out/readme"

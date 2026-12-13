@@ -14,14 +14,22 @@ cleanup_build_stage() {
 trap cleanup_build_stage EXIT
 # Build the real target. Only the isolated beta includes the local review,
 # preference handoff and offline test commands. Never provision an account here.
-xcodebuild -quiet -project MixGlide.xcodeproj -scheme MixGlide \
+xcodebuild -quiet -onlyUsePackageVersionsFromResolvedFile -project MixGlide.xcodeproj -scheme MixGlide \
   -configuration Release -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$stage/DerivedData" -jobs 4 \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+  OTHER_LDFLAGS='$(inherited) -Wl,-dead_strip_dylibs' \
   SWIFT_ACTIVE_COMPILATION_CONDITIONS=LOCAL_BETA \
   COMPILER_INDEX_STORE_ENABLE=NO build
 products="$stage/DerivedData/Build/Products/Release"
 app="$products/MixGlide.app"
+# LOCAL_BETA never starts the public updater. Omit the unused ad-hoc
+# framework so the local app can keep Hardened Runtime library validation.
+if otool -L "$app/Contents/MacOS/MixGlide" | grep -F Sparkle.framework >/dev/null; then
+  print -u2 "Unexpected Sparkle dependency in local beta"
+  exit 1
+fi
+rm -rf "$app/Contents/Frameworks/Sparkle.framework"
 # Xcode disables hardened runtime with ad-hoc signing. Use the production
 # entitlement allowlist and exercise the same runtime locally.
 codesign --force --sign - --options runtime --entitlements MixGlide.entitlements "$app"
