@@ -45,14 +45,16 @@ case "$1 $2" in
     id=125
     preview=true
     body=reviewed
-    if [[ "$TEST_CASE" == stable ]]; then preview=false; fi
+    target="$GITHUB_SHA"
+    if [[ "$TEST_CASE" == stable || "$TEST_CASE" == wrong_target ]]; then preview=false; fi
+    if [[ "$TEST_CASE" == wrong_target ]]; then target=other; fi
     if [[ "$TEST_CASE" == swapped && -e "$FIXTURE/verified" ]]; then id=126; fi
     if [[ "$TEST_CASE" == changed_channel && -e "$FIXTURE/verified" ]]; then preview=false; fi
     if [[ "$TEST_CASE" == changed_notes && -e "$FIXTURE/verified" ]]; then body=changed; fi
     digest="$(printf abc | shasum -a 256 | awk '{print $1}')"
-    jq -n --arg tag "$RELEASE_TAG" --argjson id "$id" --arg d "sha256:$digest" --arg test "$TEST_CASE" \
+    jq -n --arg target "$target" --arg tag "$RELEASE_TAG" --argjson id "$id" --arg d "sha256:$digest" --arg test "$TEST_CASE" \
       --argjson preview "$preview" --arg body "$body" '
-      {databaseId:$id, tagName:$tag, isDraft:($test!="not_draft"), isPrerelease:$preview, body:$body,
+      {databaseId:$id, targetCommitish:$target, tagName:$tag, isDraft:($test!="not_draft"), isPrerelease:$preview, body:$body,
        assets: (["MixGlide-"+($tag|ltrimstr("v"))+"-arm64.dmg", "SHA256SUMS"] +
        (if $test=="missing_feed" then [] else ["appcast.xml"] end) +
        (if $test=="extra" then ["other"] else [] end) | map({name:., state:"uploaded", digest:$d}))}' ;;
@@ -69,6 +71,10 @@ chmod +x "$fixture/bin/"* "$fixture/scripts/"*.sh
 export TEST_CASE=success
 "$fixture/scripts/verify-release.sh"
 [[ -e "$fixture/verified" && ! -e "$fixture/published" ]]
+for TEST_CASE in success wrong_target; do
+  if EXPECT_STABLE=1 "$fixture/scripts/verify-release.sh" >/dev/null 2>&1; then exit 1; fi
+done
+TEST_CASE=stable EXPECT_STABLE=1 "$fixture/scripts/verify-release.sh"
 export PUBLISH=true
 for TEST_CASE in success stable; do
   rm -f "$fixture/verified"

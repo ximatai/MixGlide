@@ -1,6 +1,14 @@
 name: Publish signed update feed
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      first_feed:
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       tag:
