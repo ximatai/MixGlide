@@ -19,12 +19,17 @@ out="$(mktemp -d "$PWD/build/$kind.XXXXXX")"
 archive="$out/MixGlide.xcarchive"
 printf 'Local archive: %s\n' "$archive"
 trap 'rm -rf "$out/DerivedData"' EXIT
-xcodebuild -quiet -project MixGlide.xcodeproj -scheme MixGlide \
+xcodebuild -quiet -onlyUsePackageVersionsFromResolvedFile -project MixGlide.xcodeproj -scheme MixGlide \
   -configuration Release -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$out/DerivedData" -archivePath "$archive" -jobs 3 \
   "${signing[@]}" COMPILER_INDEX_STORE_ENABLE=NO archive
+# Keep only the pinned Sparkle release tools after DerivedData is removed.
+tools="$out/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin"
+mkdir "$out/sparkle-bin"
+cp "$tools"/{generate_appcast,generate_keys} "$out/sparkle-bin/"
 python3 scripts/audit-bundle.py "${audit[@]}" "$archive/Products/Applications/MixGlide.app"
 ./scripts/check-localization.sh --resources-only "$archive/Products/Applications/MixGlide.app"
 if [[ "${1:-}" == --test-dmg ]]; then
   ./scripts/package-release.sh --test-dmg "$archive"
+  ./Tests/run-update-checks.sh "$archive/Products/Applications/MixGlide.app" "$out/sparkle-bin"
 fi

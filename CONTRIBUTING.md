@@ -12,7 +12,7 @@ Run these commands from the project root.
 ./Tests/run-release-checks.sh
 ```
 
-These are the checks run in [GitHub Actions](.github/workflows/ci.yml). They exercise the controller with simulated hardware and DSP buffers, compile and inspect a Release archive, mount a temporary test DMG read-only and test notarization and draft publication with simulated services. No real audio is played. Never distribute a local test image.
+These are the checks run in [GitHub Actions](.github/workflows/ci.yml). They exercise the controller with simulated hardware and DSP buffers, compile and inspect a Release archive, mount a temporary test DMG read-only, verify a signed Sparkle feed with a disposable test key and test notarization and draft publication with simulated services. No real audio is played. Never distribute a local test image.
 
 For local UI work, `./scripts/build-beta.sh --live-readonly` produces an isolated beta and runs additional checks against the Mac's audio inventory. It builds two optional tone players without starting playback. Keep a low physical listening level during manual checks. Do not infer audible isolation from an activity icon or a simulated test.
 

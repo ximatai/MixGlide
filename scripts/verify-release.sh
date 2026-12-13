@@ -25,21 +25,22 @@ draft() {
   gh release view "$tag" --repo "$repo" --json databaseId,tagName,isDraft,isPrerelease,targetCommitish,name,body,assets |
     jq -ceS --arg tag "$tag" --arg image "$image" '
       select(.isDraft and .tagName == $tag and (.isPrerelease | type == "boolean"))
-      | select((.assets | map(.name) | sort) == ([$image, "SHA256SUMS"] | sort))
+      | select((.assets | map(.name) | sort) == ([$image, "SHA256SUMS", "appcast.xml"] | sort))
       | select(all(.assets[]; .state == "uploaded" and (.digest | startswith("sha256:"))))
       | {id: .databaseId, isPrerelease, targetCommitish, name, body,
          assets: [.assets[] | {name, digest}] | sort_by(.name)}'
 }
 verify_commit
-before="$(draft)" || die "Expected a draft with only the DMG and SHA256SUMS"
+before="$(draft)" || die "Expected the DMG, SHA256SUMS and appcast.xml in the draft"
 dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mixglide-release.XXXXXX")"
 trap 'rm -rf "$dir"' EXIT
-gh release download "$tag" --repo "$repo" --dir "$dir" --pattern "$image" --pattern SHA256SUMS
-for file in "$image" SHA256SUMS; do
+gh release download "$tag" --repo "$repo" --dir "$dir" --pattern "$image" --pattern SHA256SUMS --pattern appcast.xml
+for file in "$image" SHA256SUMS appcast.xml; do
   digest="$(shasum -a 256 "$dir/$file" | awk '{print $1}')"
   jq -e --arg name "$file" --arg digest "sha256:$digest" 'any(.assets[]; .name == $name and .digest == $digest)' <<< "$before" >/dev/null ||
     die "Downloaded file differs from draft: $file"
 done
+swift scripts/verify-appcast.swift "$dir"
 ./scripts/verify-dmg.sh "$dir/$image" "$SIGNING_TEAM"
 verify_commit
 [[ "$(draft)" == "$before" ]] || die "The draft changed during verification"

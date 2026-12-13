@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check a signed macOS product without launching it or accessing any user data."""
 import argparse
+import json
 from pathlib import Path
 import plistlib
 import subprocess
@@ -9,6 +10,19 @@ import subprocess
 def require(condition, message):
     if not condition:
         raise SystemExit("FAIL: " + message)
+
+
+def verify_signature(path, team, developer_id):
+    identity = "Developer ID Application" if developer_id else "Apple Development"
+    signature = subprocess.check_output(
+        ["codesign", "-dvvv", str(path)], stderr=subprocess.STDOUT, text=True).splitlines()
+    require(any(line.startswith(f"Authority={identity}:") for line in signature),
+            f"Expected a {identity} signature on {path.name}")
+    require(f"TeamIdentifier={team}" in signature, f"Unexpected signing team for {path.name}")
+    require(any(line.startswith("CodeDirectory ") and "runtime" in line for line in signature),
+            f"Hardened Runtime is disabled for {path.name}")
+    if developer_id:
+        require(any(line.startswith("Timestamp=") for line in signature), f"No secure timestamp on {path.name}")
 
 
 parser = argparse.ArgumentParser()
@@ -28,17 +42,27 @@ subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=T
 team = args.developer_id if args.developer_id is not None else args.development_team
 if team is not None:
     require(bool(team), "Missing team identifier")
-    identity = "Developer ID Application" if args.developer_id else "Apple Development"
-    signature = subprocess.check_output(
-        ["codesign", "-dvvv", str(app)], stderr=subprocess.STDOUT, text=True).splitlines()
-    require(any(line.startswith(f"Authority={identity}:") for line in signature),
-            f"Expected a {identity} signature")
-    require(f"TeamIdentifier={team}" in signature, "Unexpected signing team")
-    require(any(line.startswith("CodeDirectory ") and "runtime" in line for line in signature),
-            "Hardened Runtime is disabled")
-    if args.developer_id:
-        require(any(line.startswith("Timestamp=") for line in signature), "No secure timestamp")
-    print(f"PASS: {identity} signature, expected team and Hardened Runtime")
+    verify_signature(app, team, args.developer_id)
+    print("PASS: expected signature, team and Hardened Runtime")
+framework = contents / "Frameworks/Sparkle.framework"
+if not args.debug:
+    linked = b"@rpath/Sparkle.framework/" in subprocess.check_output(["otool", "-L", str(binary)])
+    require(linked != args.beta, "Unexpected Sparkle linkage for this build")
+if args.beta:
+    require(not framework.exists(), "Local beta must not embed the updater")
+else:
+    sparkle = plistlib.loads((framework / "Resources/Info.plist").read_bytes())
+    pins = root / "MixGlide.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+    version = next(p["state"]["version"] for p in json.loads(pins.read_text())["pins"] if p["identity"] == "sparkle")
+    require(sparkle["CFBundleIdentifier"] == "org.sparkle-project.Sparkle" and
+            sparkle["CFBundleShortVersionString"] == version, "Unexpected Sparkle version")
+    require((resources / "Sparkle-LICENSE.txt").read_bytes() == (root / "Resources/Sparkle-LICENSE.txt").read_bytes(),
+            "Missing Sparkle license")
+    for component in ("XPCServices/Installer.xpc", "XPCServices/Downloader.xpc", "Autoupdate", "Updater.app", "Sparkle"):
+        helper = framework / component
+        require(helper.exists(), f"Missing Sparkle component: {component}")
+        if args.developer_id:
+            verify_signature(helper, team, args.developer_id)
 source = plistlib.loads((root / "Info.plist").read_bytes())
 info = plistlib.loads((contents / "Info.plist").read_bytes())
 for key, value in source.items():
@@ -70,6 +94,14 @@ required = {"com.apple.security.app-sandbox", "com.apple.security.device.audio-i
 require(all(entitlements.get(key) is True for key in required), "Missing sandbox or audio capability")
 allowed = required | {"com.apple.application-identifier", "com.apple.developer.team-identifier",
                       "com.apple.security.get-task-allow", "keychain-access-groups"}
+expected = plistlib.loads((root / "scripts/updates.plist").read_bytes()) if args.developer_id else {}
+require({k: v for k, v in info.items() if k.startswith("SU")} == expected,
+        "Unexpected Sparkle configuration for this build")
+if args.developer_id:
+    lookup_key = "com.apple.security.temporary-exception.mach-lookup.global-name"
+    allowed.add(lookup_key)
+    require(entitlements.get(lookup_key) == ["com.aruistar.mixglide-spks", "com.aruistar.mixglide-spki"],
+            "Unexpected Sparkle installer Mach services")
 require(set(entitlements) <= allowed and (args.debug or not entitlements.get("com.apple.security.get-task-allow")),
         "Unexpected entitlement or debugging enabled")
 executable = binary.read_bytes()

@@ -24,6 +24,10 @@ cat > "$fixture/scripts/verify-dmg.sh" <<'MOCK'
 [[ "$2" == TESTDEMO12 && "$TEST_CASE" != bad_signature ]] || exit 1
 touch "$FIXTURE/verified"
 MOCK
+cat > "$fixture/bin/swift" <<'MOCK'
+#!/bin/zsh
+[[ "$1" == scripts/verify-appcast.swift && -f "$2/appcast.xml" && "$TEST_CASE" != bad_feed ]] || exit 1
+MOCK
 cat > "$fixture/bin/gh" <<'MOCK'
 #!/bin/zsh
 set -eu
@@ -50,11 +54,13 @@ case "$1 $2" in
       --argjson preview "$preview" --arg body "$body" '
       {databaseId:$id, tagName:$tag, isDraft:($test!="not_draft"), isPrerelease:$preview, body:$body,
        assets: (["MixGlide-"+($tag|ltrimstr("v"))+"-arm64.dmg", "SHA256SUMS"] +
+       (if $test=="missing_feed" then [] else ["appcast.xml"] end) +
        (if $test=="extra" then ["other"] else [] end) | map({name:., state:"uploaded", digest:$d}))}' ;;
   "release download")
     while [[ "$1" != --dir ]]; do shift; done
     printf abc > "$2/MixGlide-${RELEASE_TAG#v}-arm64.dmg"
     printf abc > "$2/SHA256SUMS"
+    printf abc > "$2/appcast.xml"
     if [[ "$TEST_CASE" == tamper ]]; then printf changed >> "$2/SHA256SUMS"; fi ;;
   *) exit 1 ;;
 esac
@@ -70,11 +76,15 @@ for TEST_CASE in success stable; do
   [[ -e "$fixture/published" ]]
   rm "$fixture/published"
 done
-for TEST_CASE in failed_ci not_draft tamper bad_signature extra swapped changed changed_channel changed_notes; do
+for TEST_CASE in failed_ci not_draft tamper bad_signature missing_feed bad_feed extra swapped changed changed_channel changed_notes; do
   rm -f "$fixture/verified"
   if "$fixture/scripts/verify-release.sh" >/dev/null 2>&1 || [[ -e "$fixture/published" ]]; then
     print -u2 "Unexpected success for $TEST_CASE"
     exit 1
   fi
+  if [[ "$TEST_CASE" == bad_feed && -e "$fixture/verified" ]]; then
+    print -u2 "The disk image was opened before verifying the signed feed"
+    exit 1
+  fi
 done
-print "PASS: simulated verification, preview and stable publication, and nine publication blockers"
+print "PASS: simulated verification, preview and stable publication, and eleven publication blockers"

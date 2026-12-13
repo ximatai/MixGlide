@@ -55,6 +55,9 @@ if [[ -n "$team" ]]; then
   archives=("$out"/source/build/release.*/MixGlide.xcarchive)
   (( ${#archives} == 1 )) || die "Expected a single archive"
   archive="$archives[1]"
+  tools="${archive:h}/sparkle-bin"
+  [[ "$("$tools/generate_keys" --account com.aruistar.mixglide -p)" == \
+     "$(plutil -extract SUPublicEDKey raw scripts/updates.plist)" ]] || die "Sparkle signing key does not match the pinned public key"
 fi
 sourceApp="$archive/Products/Applications/MixGlide.app"
 python3 scripts/audit-bundle.py "$sourceApp"
@@ -62,7 +65,7 @@ ditto "$sourceApp" "$app"
 cp LICENSE "$stage/LICENSE.txt"
 ln -s /Applications "$stage/Applications"
 if [[ -n "$team" ]]; then
-  codesign --force --sign "$identity" --options runtime --timestamp --entitlements MixGlide.entitlements "$app"
+  ./scripts/sign-distribution.sh "$app" "$identity"
   python3 scripts/audit-bundle.py --developer-id "$team" "$app"
   ditto -c -k --keepParent --norsrc "$app" "$out/application.zip"
   notarize "$out/application.zip" application
@@ -76,4 +79,7 @@ if [[ -n "$team" ]]; then
 fi
 (cd "$out"; shasum -a 256 "$name.dmg" > SHA256SUMS)
 ./scripts/verify-dmg.sh "$dmg" "$verification"
+if [[ -n "$team" ]]; then
+  ./scripts/generate-appcast.sh "$tools" "$out"
+fi
 print "Verified $dmg"

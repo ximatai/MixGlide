@@ -6,16 +6,24 @@ MixGlide is distributed as one free, GPL-3.0-only application. The app ID is `co
 
 [MixGlide CI](../.github/workflows/ci.yml) runs on pushes to main, version tags, pull requests and manual dispatches. The [Xcode 27 runner](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md) supports the layered icon. Xcode 26 failed to compile this asset. The app still targets macOS 26. CI has read-only repository access and uses no signing credentials. See [local checks](../CONTRIBUTING.md).
 
+## Update channel
+
+MixGlide uses [Sparkle 2](https://sparkle-project.org/documentation/) for one public channel. The app checks the signed [GitHub Pages feed](https://ximatai.github.io/MixGlide/appcast.xml) and downloads the same notarized DMG as a manual install. Selecting a preview for this feed offers it to **all** users on that channel. Publishing a GitHub Release alone leaves the feed unchanged. The public 0.3.0 (56) preview needs one manual upgrade.
+
+The signing Mac stores the Sparkle Ed25519 key in the login Keychain under account `com.aruistar.mixglide`. Only its public key belongs in [updates.plist](../scripts/updates.plist). Keep an encrypted offline backup before the first distribution and follow [Sparkle’s key management guidance](https://sparkle-project.org/documentation/). On a new signing Mac, restore the same key before packaging. A newly generated key cannot sign updates for existing installs. Do not send a private key to GitHub Actions. Forks must use their own feed, download URLs and signing identity.
+
+The Xcode project pins the Sparkle package and binary checksum through Swift Package Manager. When upgrading Sparkle, refresh the embedded license, check the nested helper layout and exercise the signed-feed tests. Only the distribution signing step merges the update configuration and grants the two installer Mach lookups. The main app keeps its sandbox without general outbound network access. The downloader and installer use Sparkle’s XPC services. Local builds have a manual Releases link. The beta script removes the unused framework before ad hoc signing.
+
 ## Before tagging
 
 1. Review [browser and hardware checks](BETA-0.3.0.md) on the minimum and current OS. Verify authorization, independent playback, reconnect, mute, sleep, VoiceOver and exit behavior. Check for unexpected permission requests and original sound returning at a higher level. Record outstanding tests in preview notes and complete them before a stable release.
 2. Review the exact source, asset rights, commit metadata, release notes, [privacy statement](PRIVACY.md) and [license](../LICENSE). Make the corresponding source available to recipients alongside the binaries. Do not include private captures or local diagnostics.
-3. Update the version and build number in `Info.plist`, both READMEs and release notes. Merge the reviewed changes into main. Verify [CI](https://github.com/ximatai/MixGlide/actions/workflows/ci.yml) is green on that exact commit.
+3. Update the version and build number in `Info.plist`, both READMEs and release notes. Always increment the numeric `CFBundleVersion` beyond every published build, including public previews. Merge the reviewed changes into main. Verify [CI](https://github.com/ximatai/MixGlide/actions/workflows/ci.yml) is green on that exact commit.
 4. Configure a [Developer ID Application identity](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) on the signing Mac. Keep the private key in the local keychain. For [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), use a local `asc` profile with certificate read access and Notary API access, or a `notarytool` keychain profile. Set the **non-secret** GitHub Actions repository variable `MIXGLIDE_TEAM_ID` to the ten-character signing team ID. Never put passwords, private keys or signing archives in source control or pull request workflows.
 
 ## Build on the signing Mac
 
-Start from a clean checkout of the approved main commit. Set `TEAM_ID` to the team identifier. Create the version tag once, after final approval of the source. The following commands use the active `asc` profile. The signing Mac for the first preview used `asc` 7.13.0.
+Start from a clean checkout of the approved main commit. Set `TEAM_ID` to the team identifier. Create the version tag once, after final approval of the source. Optionally set `UPDATE_NOTES` to an absolute path to a reviewed bilingual UTF-8 plain text summary to embed in the signed update. The following commands use the active `asc` profile. The signing Mac for the first preview used `asc` 7.13.0.
 
 ```sh
 version="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
@@ -31,19 +39,20 @@ To use Apple's command-line tool instead, set `NOTARY_PROFILE` to the name of an
 ./scripts/package-release.sh --notarize "$TEAM_ID" "$NOTARY_PROFILE"
 ```
 
-Both modes build from a fresh export of the tagged commit, rerun the offline tests and archive Release. The script signs the app with a secure timestamp, requests Apple notarization, staples the ticket, creates a DMG with the license and Applications shortcut, signs and notarizes the image, then verifies the mounted app and checksum. The app and image are sent to Apple. Nothing is published to GitHub by this command. For a failed `notarytool` submission, inspect the submission ID in the package directory and use `xcrun notarytool log` with the same profile.
+Both modes build from a fresh export of the tagged commit, rerun the offline tests and archive Release. The script signs the app with a secure timestamp, requests Apple notarization, staples the ticket, creates a DMG with the license and Applications shortcut, signs and notarizes the image, then verifies the mounted app and checksum. After verification, the pinned `generate_appcast` tool signs the final DMG bytes and embeds a signature in `appcast.xml`. Review the first Keychain access prompt on the signing Mac. The package script checks both signatures against the pinned public key. Editing the feed or replacing the DMG invalidates the signatures. The app and image are sent to Apple. Nothing is published to GitHub by this command. For a failed `notarytool` submission, inspect the submission ID in the package directory and use `xcrun notarytool log` with the same profile.
 
 ## Verify and publish
 
-Check the installation on a separate test account before a stable release. Set `PACKAGE_DIR` to the package directory printed above and `NOTES` to the reviewed release notes file. Use only the DMG and its SHA256SUMS. Leave the archive, intermediate ZIP and notarization responses on the signing Mac. For a public preview, keep the pre-release flag and list any pending hardware tests in the notes.
+Check the installation on a separate test account before a stable release. Set `PACKAGE_DIR` to the package directory printed above and `NOTES` to the reviewed release notes file. Attach exactly the DMG, SHA256SUMS and signed appcast.xml. Leave the archive, intermediate ZIP and notarization responses on the signing Mac. For a public preview, keep the pre-release flag and list any pending hardware tests in the notes.
 
 ```sh
 git push origin "refs/tags/v$version"
 gh release create "v$version" --verify-tag --draft --prerelease --latest=false \
   --target "$(git rev-parse HEAD)" --title "MixGlide $version · Public Preview" \
-  --notes-file "$NOTES" "$PACKAGE_DIR/MixGlide-$version-arm64.dmg" "$PACKAGE_DIR/SHA256SUMS"
+  --notes-file "$NOTES" "$PACKAGE_DIR/MixGlide-$version-arm64.dmg" "$PACKAGE_DIR/SHA256SUMS" \
+  "$PACKAGE_DIR/appcast.xml"
 ```
 
-Wait for tag CI. In **Actions → Verify GitHub Release → Run workflow**, select main, enter the tag and leave **Publish the verified draft** off. The [verifier](../scripts/verify-release.sh) checks the exact Git commit, latest push CI, tag, draft assets, hashes, expected team, notarization tickets, Gatekeeper and app contents. It checks the draft again after validation, including its title, notes and pre-release setting. Publication preserves the draft's pre-release setting. Published versions should retain the tag so that the matching source is available.
+Wait for tag CI. In **Actions → Verify GitHub Release → Run workflow**, select main, enter the tag and leave **Publish the verified draft** off. The [verifier](../scripts/verify-release.sh) checks the exact Git commit, latest push CI, tag, draft assets, hashes, expected team, notarization tickets, Gatekeeper, the nested Sparkle binaries, both Ed25519 signatures and the exact versioned download URL. It checks the draft again after validation, including its title, notes and pre-release setting. Publication preserves the draft's pre-release setting. Published versions should retain the tag so that the matching source is available.
 
 Only after explicit publication approval, rerun that workflow with **Publish the verified draft** on. It repeats verification before publishing. Confirm the public release page, source links, DMG download and checksum. Update any remaining pre-release notices in both READMEs. There is no automatic upload from a pull request or beta build.
