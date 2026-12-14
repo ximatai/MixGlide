@@ -78,19 +78,6 @@ struct MixerSurface: View {
     }
 }
 
-struct MeterStylePicker: View {
-    @Binding var selection: MixerAppearance.MeterStyle
-
-    var body: some View {
-        Picker(L10n.text("Level Style"), selection: $selection) {
-            ForEach(MixerAppearance.MeterStyle.allCases, id: \.self) { style in
-                Text(style.title).tag(style)
-            }
-        }
-        .pickerStyle(.menu)
-    }
-}
-
 enum MeterScale {
     static func level(_ peak: Float) -> CGFloat {
         guard peak.isFinite else { return 0 }

@@ -273,9 +273,9 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
     private var panelShortcuts: some View {
         // The native menu only exists while open. Keep its shortcuts on the panel.
         ZStack {
+            if volumeDraft == nil { undoAction }
             settingsAction
-            Button(L10n.text("Quit MixGlide"), action: requestQuit)
-                .keyboardShortcut("q")
+            quitAction
         }
         .hidden()
         .accessibilityHidden(true)
@@ -416,7 +416,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
 
     private var meterPermissionGuidance: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(L10n.text("Live levels unavailable")).font(.headline)
+            Text(L10n.text("Live Levels Unavailable")).font(.headline)
             Text(L10n.text("If you hear audio but see no levels, check MixGlide under Privacy & Security → Screen & System Audio Recording in System Settings."))
                 .fixedSize(horizontal: false, vertical: true)
             systemSettingsButton
@@ -435,8 +435,11 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
     }
 
     private var actionNotice: String? {
-        if showMeterWarning { return L10n.text("Live levels unavailable") }
-        return updates.availableVersion.map { L10n.text("Update to %@…", $0) }
+        let notices = [
+            showMeterWarning ? L10n.text("Live Levels Unavailable") : nil,
+            updates.availableVersion == nil ? nil : updates.actionTitle
+        ].compactMap { $0 }
+        return notices.isEmpty ? nil : notices.joined(separator: " · ")
     }
 
     private var header: some View {
@@ -527,13 +530,14 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
                 cancelVolumeInput()
                 placement.toggleMode()
             }
+            if placement.detached {
+                Toggle(L10n.text("Always on Top"), isOn: Binding(
+                    get: { placement.alwaysOnTop },
+                    set: { if $0 != placement.alwaysOnTop { placement.toggleAlwaysOnTop() } }
+                ))
+            }
             Divider()
         }
-        Button(model.isSceneUndoPending ? L10n.text("Undo Volume Scene") : L10n.text("Undo Volume or Mute Change")) {
-            volumeDraft = nil
-            model.undoAudioChange { sceneUndoBlocked = true }
-        }
-        .disabled(model.sceneChangePending || (!model.canUndoAudioChange && !model.isSceneUndoPending))
         Button(L10n.text("Volume Scenes…")) {
             cancelVolumeInput()
             if let showVolumeScenes { showVolumeScenes() }
@@ -542,19 +546,12 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
                 openWindow(id: volumeScenesWindowID)
             }
         }
+        undoAction
+        Divider()
         Toggle(L10n.text("Live Levels"), isOn: Binding(
             get: { model.liveMetersEnabled },
             set: { if $0 != model.liveMetersEnabled { model.toggleLiveMeters() } }
         ))
-        if model.appearance.showsMeterStyle(liveMetersEnabled: model.liveMetersEnabled) {
-            MeterStylePicker(selection: $model.appearance.meterStyle)
-        }
-        if showMeterWarning {
-            Button { showingMeterHelp = true } label: {
-                Label(L10n.text("Live levels unavailable"), systemImage: "exclamationmark.triangle")
-            }
-        }
-        Divider()
         Button(model.enabled ? L10n.text("Pause audio processing") : L10n.text("Enable audio processing")) {
             if model.enabled {
                 model.toggleEnabled()
@@ -563,24 +560,60 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
             }
         }
         .disabled(model.sceneChangePending)
-        if showRetryAll {
-            Button(L10n.text("Retry All")) { model.retryAll() }
+        let retry = showRetryAll
+        if showMeterWarning || retry || model.hasUnidentifiedWebAudio {
+            Divider()
+        }
+        if showMeterWarning {
+            Button { showingMeterHelp = true } label: {
+                Label(L10n.text("Live Levels Unavailable…"), systemImage: "exclamationmark.triangle")
+            }
+        }
+        if retry {
+            Button(L10n.text("Retry Audio Connections")) { model.retryAll() }
                 .disabled(model.sceneChangePending)
         }
         if model.hasUnidentifiedWebAudio {
-            Button(L10n.text("About Web Audio…")) { showingWebAudioHelp = true }
+            Button(L10n.text("Web Audio Controls…")) { showingWebAudioHelp = true }
         }
         Divider()
-        if let version = updates.availableVersion {
-            Button(L10n.text("Update to %@…", version)) {
-                cancelVolumeInput()
-                if placement?.detached != true { dismissPanel?() }
-                updates.check()
-            }
-            .disabled(!updates.canCheck)
-        }
         settingsAction
+        Button {
+            cancelVolumeInput()
+            if placement?.detached != true { dismissPanel?() }
+            if updates.availability == .ready {
+                updates.check()
+            } else {
+                NSWorkspace.shared.open(UpdateController.releases)
+            }
+        } label: {
+            if updates.availableVersion != nil {
+                Label {
+                    Text(updates.actionTitle)
+                } icon: {
+                    Image(systemName: "circle.fill").symbolRenderingMode(.palette).foregroundStyle(ramp.accent)
+                }
+            } else {
+                Text(updates.actionTitle)
+            }
+        }
+        .disabled(updates.availability == .ready && !updates.canCheck)
+        Divider()
+        quitAction
+    }
+
+    private var quitAction: some View {
         Button(L10n.text("Quit MixGlide"), action: requestQuit)
+            .keyboardShortcut("q")
+    }
+
+    private var undoAction: some View {
+        Button(model.isSceneUndoPending ? L10n.text("Undo Volume Scene") : L10n.text("Undo Last Adjustment")) {
+            volumeDraft = nil
+            model.undoAudioChange { sceneUndoBlocked = true }
+        }
+        .disabled(model.sceneChangePending || (!model.canUndoAudioChange && !model.isSceneUndoPending))
+        .keyboardShortcut("z")
     }
 
     private var settingsAction: some View {

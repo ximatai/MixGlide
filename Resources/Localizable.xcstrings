@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Checking for Updates…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking for Updates…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查更新…"
+          }
+        }
+      }
+    },
+    "Volume %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volume %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音量 %@"
+          }
+        }
+      }
+    },
     "Web audio": {
       "extractionState": "manual",
       "localizations": {
@@ -18,19 +52,19 @@
         }
       }
     },
-    "About Web Audio…": {
+    "Web Audio Controls…": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "About Web Audio…"
+            "value": "Web Audio Controls…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关于网页音频…"
+            "value": "网页音频调节说明…"
           }
         }
       }
@@ -1582,19 +1616,36 @@
         }
       }
     },
-    "Live levels unavailable": {
+    "Live Levels Unavailable": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Live levels unavailable"
+            "value": "Live Levels Unavailable"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "暂时无法显示实时电平"
+            "value": "实时电平不可用"
+          }
+        }
+      }
+    },
+    "Live Levels Unavailable…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Levels Unavailable…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时电平不可用…"
           }
         }
       }
@@ -3399,20 +3450,20 @@
         }
       }
     },
-    "Undo Volume or Mute Change": {
+    "Undo Last Adjustment": {
       "comment": "Menu command that undoes one completed volume or mute adjustment.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Undo Volume or Mute Change"
+            "value": "Undo Last Adjustment"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "撤销调音或静音"
+            "value": "撤销上次调节"
           }
         }
       }
@@ -4496,19 +4547,19 @@
         }
       }
     },
-    "Retry All": {
+    "Retry Audio Connections": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Retry All"
+            "value": "Retry Audio Connections"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重试全部应用"
+            "value": "重试音频连接"
           }
         }
       }
