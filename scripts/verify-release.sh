@@ -1,11 +1,11 @@
 #!/bin/zsh
-# Only a manual dispatch from main can request publication. No signing key is needed.
+# Verify a draft from the original release tag. No signing key is needed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { print -u2 -- "$1"; exit 1; }
 repo=ximatai/MixGlide
-[[ "${GITHUB_REPOSITORY:-}" == "$repo" && "${GITHUB_REF:-}" == refs/heads/main &&
-   "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]] || die "Use the manual workflow on main"
+[[ "${GITHUB_REPOSITORY:-}" == "$repo" && "${GITHUB_REF:-}" == "refs/tags/$RELEASE_TAG" &&
+   ( "${GITHUB_EVENT_NAME:-}" == push || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ) ]] || die "Use the release tag"
 [[ "${SIGNING_TEAM:-}" =~ '^[A-Z0-9]{10}$' ]] || die "Set the MIXGLIDE_TEAM_ID repository variable"
 version="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
 tag="v$version"
@@ -34,7 +34,7 @@ verify_commit
 before="$(draft)" || die "Expected the DMG, SHA256SUMS and appcast.xml in the draft"
 if [[ "${EXPECT_STABLE:-}" == 1 ]]; then
   jq -e --arg sha "$sha" '.isPrerelease == false and .targetCommitish == $sha' <<< "$before" >/dev/null ||
-    die "Expected the stable draft for the approved commit"
+    die "Expected the stable draft for the tagged commit"
 fi
 dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mixglide-release.XXXXXX")"
 trap 'rm -rf "$dir"' EXIT
@@ -44,7 +44,9 @@ for file in "$image" SHA256SUMS appcast.xml; do
   jq -e --arg name "$file" --arg digest "sha256:$digest" 'any(.assets[]; .name == $name and .digest == $digest)' <<< "$before" >/dev/null ||
     die "Downloaded file differs from draft: $file"
 done
-swift scripts/verify-appcast.swift "$dir"
+curl --proto '=https' -fsS --retry 3 -H 'Cache-Control: no-cache' \
+  "$(plutil -extract SUFeedURL raw scripts/updates.plist)" -o "$dir/previous.xml"
+swift scripts/verify-appcast.swift "$dir" "$dir/previous.xml"
 ./scripts/verify-dmg.sh "$dir/$image" "$SIGNING_TEAM"
 verify_commit
 [[ "$(draft)" == "$before" ]] || die "The draft changed during verification"

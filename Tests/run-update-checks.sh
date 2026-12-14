@@ -62,28 +62,35 @@ let xml = try String(contentsOfFile: "package/appcast.xml", encoding: .utf8)
 let body = xml.components(separatedBy: "<!-- sparkle-signatures:").first!
 let build = Bundle(path: FileManager.default.currentDirectoryPath + "/stage/MixGlide.app")!
     .object(forInfoDictionaryKey: "CFBundleVersion") as! String
-for delta in [-1, 0, 1] {
+let version = Bundle(path: FileManager.default.currentDirectoryPath + "/stage/MixGlide.app")!
+    .object(forInfoDictionaryKey: "CFBundleShortVersionString") as! String
+for (label, delta, priorVersion) in [("older", -1, "0.0.0"), ("same", 0, "0.0.0"), ("higher", 1, "0.0.0"),
+                                     ("same-version", -1, version), ("higher-version", -1, "99.0.0")] {
     let prior = Int(build)! + delta
     let content = body.replacingOccurrences(of: "<sparkle:version>\(build)</sparkle:version>",
-                                            with: "<sparkle:version>\(prior)</sparkle:version>") + "\n"
+                                            with: "<sparkle:version>\(prior)</sparkle:version>")
+        .replacingOccurrences(of: "<sparkle:shortVersionString>\(version)</sparkle:shortVersionString>",
+                              with: "<sparkle:shortVersionString>\(priorVersion)</sparkle:shortVersionString>") + "\n"
     let bytes = Data(content.utf8)
     let signature = try key.signature(for: bytes).base64EncodedString()
     let signed = content + "<!-- sparkle-signatures:\nedSignature: \(signature)\nlength: \(bytes.count)\n-->\n"
-    try signed.write(toFile: "prior-\(delta).xml", atomically: true, encoding: .utf8)
+    try signed.write(toFile: "prior-\(label).xml", atomically: true, encoding: .utf8)
 }
 SWIFT
 swiftc scripts/verify-appcast.swift -o verify
 cp package/appcast.xml original.xml
 ./verify package original.xml
-./verify package prior--1.xml
+./verify package prior-older.xml
 reject() {
   if ./verify package "$@" >/dev/null 2>&1; then
     print -u2 'Unexpected success verifying invalid update'
     exit 1
   fi
 }
-reject prior-0.xml
-reject prior-1.xml
+reject prior-same.xml
+reject prior-higher.xml
+reject prior-same-version.xml
+reject prior-higher-version.xml
 echo 'modified' >> package/appcast.xml
 reject
 cp original.xml package/appcast.xml

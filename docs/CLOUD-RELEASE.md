@@ -1,34 +1,34 @@
 # Cloud distribution
 
-Use the protected GitHub environments for stable releases. Starting a run from a new computer requires GitHub access only. The hosted Mac builds, signs and notarizes the release.
-
 ## Release
 
-1. Check Actions access in `ximatai/MixGlide` and look for an existing release first.
-   For an existing draft, verify its tag matches the current main SHA, inspect the three attachments and skip to the draft path in step 4. For a public release, check rollout status in step 5.
-   Review the [checks for this change](RELEASE.md#before-tagging). Merge the version in
-   `Info.plist`, a build number higher than every published build (including previews)
-   and bilingual `docs/RELEASE-X.Y.Z.md` through a PR. Wait for main CI on that commit.
-   Keep main at that SHA through rollout.
-2. Run [Build and distribute MixGlide](../.github/workflows/distribute.yml) on `main` with the exact tag, e.g. `v0.4.1`. Use `draft` for installation testing or `publish` for an authorized direct rollout. Both create a real tag. For a rehearsal use [verify](#verify-the-setup-without-publishing).
-3. Review the SHA, tag, workflow changes and mode before approving `production`. The hosted Mac checks the archive, signs and notarizes the app and DMG, signs the feed and verifies the draft.
-4. With `publish`, the feed workflow starts automatically. With `draft`, test the signed installer, run [Verify GitHub Release](../.github/workflows/release.yml) on `main` with the same tag and Publish enabled, approve `production` again, then continue to step 5.
-5. Check the public release and the feed run for this tag. If rollout has not started, run [Publish signed update feed](../.github/workflows/updates.yml) on `main` with the same tag and `first_feed=false`. Use the existing run if one is in progress. Approve `github-pages` when prompted.
-6. Verify Latest, the DMG, SHA256SUMS and signed appcast.xml. Compare the live feed with the signed XML. Update both README download links through a PR if needed.
+Pushing one protected version tag authorizes the entire stable rollout, including Apple signing and notarization, GitHub Latest and Sparkle. No second approval is required. A new computer needs Git and authorized GitHub access only.
 
-Never overwrite published assets or move a conflicting tag. If only Pages failed, retry only the feed. For an expired archive before draft creation, rerun all build jobs.
+1. Check existing tags, releases and Actions runs in `ximatai/MixGlide`. For an existing tag, see [recovery](#recovery). For a test build, use the [local checks](../CONTRIBUTING.md#test-a-change) without pushing a tag.
+2. Complete the [checks for this change](RELEASE.md#before-tagging). Merge the new version, a build higher than all previous builds and bilingual `docs/RELEASE-X.Y.Z.md` via PR. Review the signing inputs and workflows. Confirm [protections](#one-time-setup) and successful main push CI for the exact commit. Keep main at this commit through rollout.
+3. Only after authorization to go live, push one tag matching Info.plist. Substitute the reviewed SHA and version below.
+
+```sh
+git fetch origin main --tags
+test "$(git rev-parse origin/main)" = "$REVIEWED_SHA" &&
+  git tag -a "v$VERSION" "$REVIEWED_SHA" -m "MixGlide $VERSION" &&
+  git push origin "refs/tags/v$VERSION"
+```
+
+4. Follow [Build and distribute MixGlide](../.github/workflows/distribute.yml) through draft verification, publication and Pages. Verify Latest, download the three assets, verify the DMG and signed appcast, and compare the live XML byte for byte. Update both README links via PR.
+
+## Recovery
+
+- Before a draft exists, check Apple submission history if the submission outcome is unclear. Rerun failed jobs for transient errors, or the whole run if its archive expired.
+- For a complete draft, retry the publication job. If the original run cannot resume, run `gh workflow run release.yml --ref "v$VERSION"` to verify and publish it, then start the feed separately. Stop and inspect incomplete or conflicting drafts.
+- For a public release, retry the failed feed job or run `gh workflow run updates.yml --ref "v$VERSION"` if no rollout is active. An identical signed feed is safe to redeploy. A changed feed requires a higher version and build.
+- Never move a release tag or replace published assets. For a source correction, use a new version and build.
 
 ## One-time setup
 
-For solo maintenance, require a pull request and a passing Apple Silicon check on
-main, with zero required peer approvals. Administrators retain an
-emergency path. Review all changes to build inputs, scripts, workflows and owners
-before approving production. Repository administrators can change these settings.
+Require a PR and passing Apple Silicon CI on main. Solo maintenance uses zero peer approvals and an administrator emergency path. Use two active tag rulesets on `v*`. Restrict creation to the designated release team, and prohibit updates and deletions without bypass. Check team membership before tagging. Administrators can change these settings.
 
-Limit both GitHub environments to the main branch. Require the designated maintainer as reviewer for each, permit
-self-review and disable environment bypass. Keep github-pages free of signing secrets.
-The Pages approval controls when the published build reaches installed clients.
-Use the existing repository variable MIXGLIDE_TEAM_ID.
+Allow only tags matching `v*.*.*` in both `production` and `github-pages`, with no branch access or required reviewers. Keep signing secrets out of Pages. Use the repository variable MIXGLIDE_TEAM_ID.
 
 After review, a signing administrator must provision these **production environment**
 secrets in GitHub Settings. Keep encrypted offline backups, including the original
@@ -45,19 +45,4 @@ Sparkle key. Never attach private material to issues, artifacts, logs or chat.
 
 When upgrading Sparkle, review the generator and update its digest in `scripts/check-sparkle-tool.sh` alongside the dependency lockfile.
 
-Use dedicated credentials where possible. The Sparkle public key must still match
-scripts/updates.plist. If a key is missing, stop and restore the backup. Never replace
-it just to make a release pass. Treat every production approval as authorization for
-the selected workflow revision to use the signing material.
-
-## Verify the setup without publishing
-
-Run **Build and distribute MixGlide** from main with the version in Info.plist
-(prefixed with `v`) and the default **verify** mode. Check the SHA and approve production.
-This signs and submits the app and DMG to Apple for real notarization, validates both
-tickets and tests Sparkle signing. It creates no tag, release or Pages deployment.
-The signed files stay on the temporary runner.
-
-## Offline rehearsal
-
-See [local checks](../CONTRIBUTING.md#test-a-change) for the CI commands. They use simulated services and disposable keys. Use `verify` to exercise real signing and notarization.
+Keep the original Sparkle key matching scripts/updates.plist. Restore missing credentials from backup. Never rotate the key just to make a release pass.

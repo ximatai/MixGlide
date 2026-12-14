@@ -23,7 +23,7 @@ elif [[ ( $# == 3 && ( "$method" == --notarize || "$method" == --cloud ) && -n "
   revision="$(git rev-parse HEAD)"
   if [[ "$method" == --cloud ]]; then
     [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_SHA:-}" == "$revision" &&
-       "${RELEASE_TAG:-}" == "v$version" && "${GITHUB_REF:-}" == refs/heads/main ]] || die "Wrong cloud release"
+       "${RELEASE_TAG:-}" == "v$version" && "${GITHUB_REF:-}" == "refs/tags/$RELEASE_TAG" ]] || die "Wrong cloud release"
   else
     [[ "$(git rev-parse --verify "refs/tags/v$version^{commit}")" == "$revision" ]] || die "HEAD must match v$version"
   fi
@@ -45,14 +45,26 @@ dmg="$out/$name.dmg"
 notarize() {
   local submission="$1" result="$out/$2.json"
   if [[ "$method" == --notarize-asc ]]; then
-    python3 scripts/notarize-asc.py "$identity" "$submission" "$result"
+    python3 scripts/notarize-asc.py "$identity" "$submission" "$result" || die "ASC notarization failed"
     return
   fi
   local -a auth=(--keychain-profile "$profile")
   if [[ "$method" == --cloud ]]; then
     auth=(--keychain-profile mixglide-ci --keychain "$profile")
   fi
-  xcrun notarytool submit "$submission" "${auth[@]}" --wait --timeout 45m --output-format json > "$result"
+  local rc
+  if xcrun notarytool submit "$submission" "${auth[@]}" --wait --timeout 45m --output-format json > "$result" 2> "$result.err"; then
+    :
+  else
+    rc=$?
+    cat "$result.err" >&2
+    # Only this local format rejection is known to precede submission.
+    if [[ "$2" == image && $rc == 64 && ! -s "$result" ]] &&
+       grep -q 'must be a zip archive .*UDIF disk image' "$result.err"; then
+      return 64
+    fi
+    die "Notarization command failed ($rc). Check Apple submission history before retrying."
+  fi
   [[ "$(plutil -extract status raw "$result")" == Accepted ]] || die "Notarization failed. See $result"
 }
 
@@ -82,12 +94,23 @@ if [[ -n "$team" ]]; then
   notarize "$out/application.zip" application
   xcrun stapler staple "$app"
 fi
-hdiutil create -quiet -fs HFS+ -format UDZO -srcfolder "$stage" -volname MixGlide "$dmg"
-if [[ -n "$team" ]]; then
+for attempt in 1 2 3; do
+  hdiutil create -ov -quiet -fs HFS+ -format UDZO -srcfolder "$stage" -volname MixGlide "$dmg"
+  [[ -n "$team" ]] || break
   codesign --sign "$identity" --timestamp "$dmg"
-  notarize "$dmg" image
-  xcrun stapler staple "$dmg"
-fi
+  codesign --verify --strict "$dmg"
+  if hdiutil verify "$dmg"; then
+    if notarize "$dmg" image; then
+      xcrun stapler staple "$dmg"
+      break
+    else
+      [[ $? == 64 ]] || die "Image notarization failed"
+    fi
+  fi
+  (( attempt < 3 )) || die "Disk image validation failed after three attempts"
+  print -u2 "Rebuilding disk image after local validation failure (attempt $attempt)"
+  sleep 3
+done
 (cd "$out"; shasum -a 256 "$name.dmg" > SHA256SUMS)
 ./scripts/verify-dmg.sh "$dmg" "$verification"
 if [[ "$method" == --cloud ]]; then

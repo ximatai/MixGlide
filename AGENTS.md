@@ -1,8 +1,8 @@
 # MixGlide 正式发版
 
 - 默认走 [GitHub Actions 云端发布](docs/CLOUD-RELEASE.md#release)。先核对上游仓库、Actions 权限、目标版本及已有发布进度。发起云端任务无需本机 Xcode、私钥或替换应用。
-- 按[变更范围验收](docs/RELEASE.md#before-tagging)，说明验证结果和未测风险。仅准备版本时不发布。需要安装验收用 `draft`，明确授权直接上线才用 `publish`。
-- 提供运行链接、提交 SHA、标签和模式，提醒维护者审批 `production` 和后续的 `github-pages`。不要绕过审批或索取私钥。核对公开下载和线上更新源后汇报结果。
+- 按[变更范围验收](docs/RELEASE.md#before-tagging)，说明验证结果和未测风险。仅准备版本或测试时不要推标签。推送正式标签会自动签名、公证、公开发布并更新 Sparkle，无需再次审批。
+- 仅在明确授权上线、复核工作流和标签保护、确认目标为最新 main 且该提交的 push CI 通过后，才推送单个匹配版本的标签。不要移动标签、覆盖附件或索取私钥。失败时从已有进度恢复。提供运行链接、SHA 和标签，核对公开下载及线上更新源。
 
 # MixGlide 本机开发与验证
 
