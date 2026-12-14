@@ -1,6 +1,19 @@
 import Foundation
 import Combine
 
+enum OutputVolumeControl: CaseIterable, Sendable {
+    case main, virtualMain
+
+    static func read(using readValue: (Self) -> Float?) -> (control: Self, value: Double)? {
+        for control in allCases {
+            if let value = readValue(control), value.isFinite, (0...1).contains(value) {
+                return (control, Double(value))
+            }
+        }
+        return nil
+    }
+}
+
 struct SystemOutputDevice: Equatable, Sendable {
     let objectID: UInt32
     let uid: String
@@ -11,6 +24,9 @@ struct SystemOutputReading: Equatable, Sendable {
     let name: String
     var volume: Double?
     var muted: Bool?
+    var volumeControl: OutputVolumeControl = .main
+
+    var activeControl: OutputVolumeControl? { volume == nil ? nil : volumeControl }
 }
 
 struct SystemOutputOption: Identifiable, Equatable, Sendable {
@@ -165,8 +181,10 @@ struct SystemOutputMonitoring {
     private let backend: any SystemOutputBackend
     private var session: UUID?
     private var device: SystemOutputDevice?
+    private var volumeControl: OutputVolumeControl?
     private var epoch: UInt64?
     private var observing = false
+    private var interactive = false
     private struct OutputRequest {
         let id = UUID()
         let uid: String
@@ -199,8 +217,20 @@ struct SystemOutputMonitoring {
         self.playVolumeFeedback = playVolumeFeedback
     }
 
-    func start() {
-        guard session == nil else { return }
+    // A menu-bar speaker needs readings, never device choices or permission to write.
+    func start(interactive: Bool = true) {
+        if session != nil {
+            guard self.interactive != interactive else { return }
+            if observing {
+                endInteraction()
+                self.interactive = interactive
+                refresh()
+                return
+            }
+            // A failed system subscription cannot notify us when it recovers.
+            stop()
+        }
+        self.interactive = interactive
         let session = UUID()
         self.session = session
         observing = backend.startObserving { [weak self] in
@@ -210,17 +240,24 @@ struct SystemOutputMonitoring {
         refresh()
     }
 
-    func stop() {
-        guard session != nil else { return }
-        session = nil
-        observing = false
+    private func endInteraction() {
         finishOutputRequest()
         finishVolumeRequest()
         latestVolumeSubmission = nil
         dragFeedback = nil
-        backend.stopObserving()
+        // Invalidate prior control tokens and errors even on the same device.
         device = nil
+        volumeControl = nil
         epoch = nil
+    }
+
+    func stop() {
+        guard session != nil else { return }
+        session = nil
+        observing = false
+        interactive = false
+        endInteraction()
+        backend.stopObserving()
         state = SystemOutputControlState()
     }
 
@@ -333,31 +370,49 @@ struct SystemOutputMonitoring {
             return nil
         }
         // Preserve the real value if it changed externally between UI actions.
-        if live.volume != state.volume || live.muted != state.muted {
+        if live.activeControl != volumeControl || live.volume != state.volume || live.muted != state.muted {
             refresh()
             guard token == state.token, backend.topologyEpoch == epoch,
                   let latest = backend.read(), latest.device == device,
+                  state.volume == nil || latest.activeControl == volumeControl,
                   token == state.token, backend.topologyEpoch == epoch else { return nil }
             return (device, epoch, latest)
         }
         return (device, epoch, live)
     }
 
+    private func monitoredReading() -> SystemOutputReading? {
+        var reading = backend.read()
+        // Rebind once if a device changed controls while installing its listeners.
+        // Never publish a level backed by a listener for a different property.
+        for attempt in 0...1 {
+            let monitoring = backend.monitor(observing ? reading : nil)
+            guard var current = reading else { return nil }
+            if monitoring.volume || monitoring.mute {
+                guard let confirmed = backend.read(), confirmed.device == current.device else { return nil }
+                let changed = current.activeControl != confirmed.activeControl ||
+                    (current.muted == nil) != (confirmed.muted == nil)
+                if changed && attempt == 0 {
+                    reading = confirmed
+                    continue
+                }
+                current = confirmed
+            }
+            if !observing || !monitoring.volume || current.activeControl != reading?.activeControl {
+                current.volume = nil
+            }
+            if !observing || !monitoring.mute { current.muted = nil }
+            return current
+        }
+        return nil
+    }
+
     private func refresh(writeResult: (device: SystemOutputDevice, issue: SystemOutputIssue?)? = nil,
                          selectionFailed: Bool = false, feedbackID: UUID? = nil, finalVolumeCheck: UUID? = nil) {
         guard let session else { return }
         let before = backend.topologyEpoch
-        var inventory = backend.outputInventory()
-        var reading = backend.read()
-        let monitoring = backend.monitor(observing ? reading : nil)
-        if (monitoring.volume || monitoring.mute), let first = reading {
-            // An external change just before the listener was installed may not
-            // deliver an event. Publish a read made after the subscription.
-            let confirmed = backend.read()
-            reading = confirmed?.device == first.device ? confirmed : nil
-        }
-        if !observing || !monitoring.volume { reading?.volume = nil }
-        if !observing || !monitoring.mute { reading?.muted = nil }
+        var inventory = interactive ? backend.outputInventory() : nil
+        var reading = monitoredReading()
         let after = backend.topologyEpoch
         if before != after {
             reading = nil
@@ -374,17 +429,17 @@ struct SystemOutputMonitoring {
             }
         }
         let sameTarget = reading?.device == device && epoch == after
-        let sameControls = (state.volume != nil) == (reading?.volume != nil)
+        let sameControls = volumeControl == reading?.activeControl
             && (state.muted != nil) == (reading?.muted != nil)
-        let interactive = observing && pendingOutput == nil && (reading?.volume != nil || reading?.muted != nil)
-        let token = interactive ? (sameTarget && sameControls ? state.token : nil)
+        let canAdjust = interactive && observing && pendingOutput == nil && (reading?.volume != nil || reading?.muted != nil)
+        let token = canAdjust ? (sameTarget && sameControls ? state.token : nil)
             ?? SystemOutputToken(identity: UUID()) : nil
-        var issue = sameTarget ? state.issue : nil
-        if let writeResult, writeResult.device == reading?.device { issue = writeResult.issue }
+        var issue = sameTarget && sameControls ? state.issue : nil
+        if let writeResult, sameControls, writeResult.device == reading?.device { issue = writeResult.issue }
         if switchFailed { issue = .selectionFailed }
         var feedbackRequest: VolumeRequest?
         if let request = pendingVolume {
-            if reading?.device != request.device || request.epoch != after || token == nil {
+            if reading?.device != request.device || request.epoch != after || !sameControls || token == nil {
                 finishVolumeRequest()
             } else if let volume = reading?.volume {
                 // A reversal can match the old device value before either write has landed.
@@ -418,6 +473,7 @@ struct SystemOutputMonitoring {
             issue: issue
         )
         device = reading?.device
+        volumeControl = reading?.activeControl
         epoch = after
         if next != state { state = next }
         if let feedbackRequest, let token {
@@ -435,7 +491,7 @@ struct SystemOutputMonitoring {
         if latestVolumeSubmission == request.id,
            self.session == session, state.token == token, pendingOutput == nil, volumeFeedbackEnabled(),
            backend.topologyEpoch == request.epoch,
-           let live = backend.read(), live.device == request.device,
+           let live = backend.read(), live.device == request.device, live.activeControl == volumeControl,
            live.volume.map({ volumeMatches($0, request.target) }) == true,
            backend.topologyEpoch == request.epoch, latestVolumeSubmission == request.id,
            self.session == session, state.token == token, pendingOutput == nil {

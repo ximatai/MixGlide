@@ -177,6 +177,27 @@ func checkMixerStore() {
     let classic = MixerAppearance(layout: .classic, palette: .dark, showPercent: false, showSystemAudioProcesses: true)
     store.appearance = classic
     precondition(MixerPreferencesStore(defaults: defaults).appearance == classic)
+    var output = SystemOutputControlState(defaultUID: "speakers")
+    for (value, symbol) in [(0, "speaker.fill"), (1, "speaker.wave.1.fill"), (33, "speaker.wave.1.fill"),
+                            (34, "speaker.wave.2.fill"), (66, "speaker.wave.2.fill"),
+                            (67, "speaker.wave.3.fill"), (100, "speaker.wave.3.fill")] {
+        output.volume = Double(value) / 100
+        precondition(SpeakerIndicator(output: output, software: nil).symbol == symbol)
+    }
+    output.muted = true
+    precondition(SpeakerIndicator(output: output, software: nil).symbol == "speaker.slash.fill")
+    output.muted = nil
+    output.volume = nil
+    var software = SoftwareOutputState(uid: "speakers")
+    software.volume = 0.25
+    precondition(SpeakerIndicator(output: output, software: software).percent == nil)
+    software.phase = .active
+    precondition(SpeakerIndicator(output: output, software: software).percent == 25)
+    software.muted = true
+    precondition(SpeakerIndicator(output: output, software: software).muted)
+    output.defaultUID = "other"
+    precondition(!SpeakerIndicator(output: output, software: software).muted)
+    print("PASS: speaker bands, mute, active software volume and device changes")
     for icon in MixGlideMark.allCases {
         var expected = classic
         expected.menuBarIcon = icon

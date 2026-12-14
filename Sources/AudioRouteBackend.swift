@@ -87,11 +87,12 @@ protocol SoftwareOutputBackend: Sendable {
 
 extension CoreAudioRouteBackend: SoftwareOutputBackend {
     func supportsSoftwareOutput(_ output: OutputDevice) throws -> Bool {
-        var nativeVolume = HAL.address(kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeOutput)
-        var writable: DarwinBoolean = false
-        let hasNativeVolume = AudioObjectIsPropertySettable(output.id, &nativeVolume, &writable) == noErr && writable.boolValue
+        // A temporary read failure must not activate software volume over a hardware control.
+        guard !OutputVolumeControl.allCases.contains(where: { HAL.canWriteVolume(output.id, control: $0) }) else {
+            return false
+        }
         let streams = try HAL.ids(output.id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput)
-        guard !hasNativeVolume, streams.count == 1, let stream = streams.first else { return false }
+        guard streams.count == 1, let stream = streams.first else { return false }
         return try HAL.streamFormat(stream).mChannelsPerFrame == 2
     }
     func ownAudioProcess() -> AudioObjectID? { HAL.ownAudioProcess() }

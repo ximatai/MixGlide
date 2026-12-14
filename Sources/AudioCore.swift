@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import CoreAudio
+import AudioToolbox
 import Darwin
 import Synchronization
 import OSLog
@@ -29,7 +30,24 @@ struct CachedProcessOwner {
         self.pid == pid && rawBundle == bundle && !bundle.hasPrefix("com.apple.WebKit.")
     }
 }
+extension OutputVolumeControl {
+    var selector: AudioObjectPropertySelector {
+        switch self {
+        case .main: kAudioDevicePropertyVolumeScalar
+        case .virtualMain: kAudioHardwareServiceDeviceProperty_VirtualMainVolume
+        }
+    }
+}
+
 enum HAL {
+    // Core Audio's virtual main control preserves the balance of the preferred channels.
+    static func canWriteVolume(_ object: AudioObjectID, control: OutputVolumeControl) -> Bool {
+        var property = address(control.selector, kAudioDevicePropertyScopeOutput)
+        var writable: DarwinBoolean = false
+        return AudioObjectHasProperty(object, &property) &&
+            AudioObjectIsPropertySettable(object, &property, &writable) == noErr && writable.boolValue
+    }
+
     static func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
         .init(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     }

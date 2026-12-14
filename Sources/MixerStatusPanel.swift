@@ -12,6 +12,7 @@ import SwiftUI
     fileprivate var height: CGFloat = 0
     var contentHeight: CGFloat { height - (detached ? Self.gripHeight : 0) }
     func toggleMode() { window?.setDetached(!detached) }
+    func toggleAlwaysOnTop() { window?.toggleAlwaysOnTop() }
 }
 
 /// Becoming key must not activate the app in the middle of a menu's first click.
@@ -302,7 +303,7 @@ struct PanelGrip: View {
                 .overlay(PanelDragHandle()).help(L10n.text("Drag to move the mixer"))
             control(placement.alwaysOnTop ? "pin.fill" : "pin",
                     title: placement.alwaysOnTop ? L10n.text("Turn Off Always on Top") : L10n.text("Always on Top")) {
-                placement.window?.toggleAlwaysOnTop()
+                placement.toggleAlwaysOnTop()
             }
             .foregroundStyle(placement.alwaysOnTop ? accent : Color.secondary)
             control("menubar.arrow.up.rectangle", title: L10n.text("Return to Menu Bar"), action: placement.toggleMode)

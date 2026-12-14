@@ -16,6 +16,14 @@ import Sparkle
     @Published private(set) var lastCheck: Date?
     @Published private(set) var availableVersion: String?
 
+    @Published private var checking = false
+
+    var actionTitle: String {
+        guard availability == .ready else { return L10n.text("View Releases on GitHub") }
+        if let availableVersion { return L10n.text("Update to %@…", availableVersion) }
+        return checking && !canCheck ? L10n.text("Checking for Updates…") : L10n.text("Check for Updates…")
+    }
+
     #if !LOCAL_BETA && !DEBUG && !PRODUCTION_PANEL
     private var controller: SPUStandardUpdaterController?
     private var audioInUse: () -> Bool = { false }
@@ -44,18 +52,21 @@ import Sparkle
     }
 
     func check() {
-        guard canCheck else { return }
+        guard canCheck, let controller else { return }
         NSApp.activate()
-        controller?.checkForUpdates(nil)
+        // Sparkle may bring an existing update window forward instead of fetching a feed.
+        checking = !controller.updater.sessionInProgress
+        controller.checkForUpdates(nil)
     }
     #else
     func start(audioInUse: @escaping () -> Bool) {}
     func setAutomaticChecks(_ enabled: Bool) {}
     func check() {}
     #if PRODUCTION_PANEL
-    func previewDistribution(version: String? = nil) {
+    func previewDistribution(version: String? = nil, canCheck: Bool = true, checking: Bool = false) {
         availability = .ready
-        canCheck = true
+        self.canCheck = canCheck
+        self.checking = checking
         automaticallyChecks = true
         lastCheck = .now
         availableVersion = version
@@ -66,6 +77,14 @@ import Sparkle
 
 #if !LOCAL_BETA && !DEBUG && !PRODUCTION_PANEL
 extension UpdateController: SPUUpdaterDelegate, @preconcurrency SPUStandardUserDriverDelegate {
+    func updater(_ updater: SPUUpdater, didFinishLoading appcast: SUAppcast) {
+        checking = false
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        checking = false
+    }
+
     // Background checks on a dockless app should never take focus during a call.
     var supportsGentleScheduledUpdateReminders: Bool { true }
 
@@ -76,6 +95,7 @@ extension UpdateController: SPUUpdaterDelegate, @preconcurrency SPUStandardUserD
 
     func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,
                                                    state: SPUUserUpdateState) {
+        checking = false
         if !handleShowingUpdate { availableVersion = update.displayVersionString }
     }
 
@@ -84,6 +104,7 @@ extension UpdateController: SPUUpdaterDelegate, @preconcurrency SPUStandardUserD
     }
 
     func standardUserDriverWillFinishUpdateSession() {
+        checking = false
         availableVersion = nil
     }
 

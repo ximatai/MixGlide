@@ -527,7 +527,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 if menu.item(withTitle: L10n.text("Switch to Floating Window")) != nil { detachMenu = menu }
                 let settings = menu.item(withTitle: L10n.text("Settings…"))
                 if settings?.isEnabled == true { settingsShortcut = settings?.keyEquivalent }
-                undoVisible = menu.item(withTitle: L10n.text("Undo Volume or Mute Change"))?.isHidden == false
+                undoVisible = menu.item(withTitle: L10n.text("Undo Last Adjustment"))?.isHidden == false
                 stayedOpen = true
                 menu.cancelTracking()
             }
@@ -738,8 +738,8 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         try click(366, 48)
         precondition(model.appearance.meterStyle == .gradient && !model.liveMetersEnabled)
         precondition(model.appearance.menuBarIcon == .sliders)
-        func iconMask(_ icon: MixGlideMark, inUse: Bool) -> [UInt8] {
-            let image = icon.statusImage(inUse: inUse)
+        func iconMask(_ icon: MixGlideMark, inUse: Bool, symbol: String = "speaker.wave.2.fill") -> [UInt8] {
+            let image = icon.statusImage(inUse: inUse, speakerSymbol: symbol)
             precondition(image.isTemplate && image.size == NSSize(width: 18, height: 18))
             guard let data = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data) else {
                 preconditionFailure("Cannot render menu bar icon \(icon)")
@@ -752,6 +752,15 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             }
             return mask
         }
+        var speakers = Set<[UInt8]>()
+        for level in [-1, 0, 1, 50, 100] {
+            let output = SystemOutputControlState(volume: Double(max(level, 0)) / 100, muted: level < 0)
+            let symbol = SpeakerIndicator(output: output, software: nil).symbol
+            let idle = iconMask(.speaker, inUse: false, symbol: symbol)
+            let active = iconMask(.speaker, inUse: true, symbol: symbol)
+            precondition(idle.contains { $0 > 0 } && speakers.insert(idle).inserted && idle != active)
+        }
+        print("PASS: five distinct fixed-size speaker icons with independent audio indicators")
         var masks = Set<[UInt8]>()
         for (i, icon) in MixGlideMark.allCases.enumerated().reversed() {
             try click(230 + 68 * i, 217)
@@ -982,42 +991,40 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 print("Menu", app?.name ?? "MixGlide", result)
                 return result
             }
+            precondition(titles(nil).contains(L10n.text("View Releases on GitHub")))
+            updates.previewDistribution()
             let header = titles(nil)
+            let check = L10n.text("Check for Updates…")
             let offer = L10n.text("Update to %@…", "1.2.3")
-            precondition(!header.contains(offer))
+            precondition(header.suffix(3) == [L10n.text("Settings…"), check, L10n.text("Quit MixGlide")])
+            precondition(header.filter { $0 == check }.count == 1)
+            updates.previewDistribution(canCheck: false)
+            precondition(titles(nil) == header)
+            let busy = panel.previewMenu(for: nil)
+            busy.update()
+            precondition(busy.item(withTitle: check)?.isEnabled == false)
+            updates.previewDistribution(canCheck: false, checking: true)
+            precondition(titles(nil) == header.map { $0 == check ? L10n.text("Checking for Updates…") : $0 })
+            print("PASS: background work disables checking without claiming a manual check")
             updates.previewDistribution(version: "1.2.3")
-            let pending = titles(nil)
-            precondition(pending.filter { $0 == offer }.count == 1 && pending.filter { $0 != offer } == header)
+            precondition(titles(nil) == header.map { $0 == check ? offer : $0 })
             updates.previewDistribution()
             precondition(titles(nil) == header)
-            print("PASS: scheduled update adds one menu item and restores the original menu after dismissal")
+            print("PASS: scheduled update replaces the check action in place")
             model.toggleLiveMeters()
-            let styleTitle = L10n.text("Level Style")
-            guard !header.contains(styleTitle) else { print("FAIL: style without levels"); exit(1) }
-            for style in MixerAppearance.MeterStyle.allCases.reversed() {
-                let menu = panel.previewMenu(for: nil)
-                menu.update()
-                guard let choices = menu.item(withTitle: styleTitle)?.submenu else {
-                    print("FAIL: missing style menu", menu.items); exit(1)
-                }
-                choices.update()
-                guard let index = choices.items.firstIndex(where: { $0.title == style.title }) else {
-                    print("FAIL: missing style", style, choices.items); exit(1)
-                }
-                choices.performActionForItem(at: index)
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-                guard model.appearance.meterStyle == style, model.liveMetersEnabled else {
-                    print("FAIL: style selection", style, model.appearance.meterStyle); exit(1)
-                }
+            for layout in [MixerAppearance.Layout.classic, .capsule] {
+                model.appearance.layout = layout
+                precondition(!titles(nil).contains(L10n.text("Level Style")))
             }
-            model.appearance.layout = .classic
-            guard !titles(nil).contains(styleTitle) else { print("FAIL: capsule style in classic"); exit(1) }
-            model.appearance.layout = .capsule
-            print("PASS: live meter style menu selections")
+            print("PASS: meter styles stay in settings")
             model.showMeterPermissionGuidance = true
-            guard titles(nil).contains(L10n.text("Live levels unavailable")) else {
+            guard titles(nil).contains(L10n.text("Live Levels Unavailable…")) else {
                 print("FAIL: missing meter help"); exit(1)
             }
+            updates.previewDistribution(version: "1.2.3")
+            let notices = titles(nil)
+            precondition(notices.contains(offer) && notices.contains(L10n.text("Live Levels Unavailable…")))
+            updates.previewDistribution()
             model.showMeterPermissionGuidance = false
             model.toggleLiveMeters()
             let pinned = titles(model.apps[0])
@@ -1043,7 +1050,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 print("FAIL: stable header and memory actions"); exit(1)
             }
             model.showRouteIssues = true
-            guard !header.contains(L10n.text("Retry All")), titles(nil).contains(L10n.text("Retry All")) else {
+            guard !header.contains(L10n.text("Retry Audio Connections")), titles(nil).contains(L10n.text("Retry Audio Connections")) else {
                 print("FAIL: contextual retry action"); exit(1)
             }
             print("PASS: native header, contextual retry, pinned, routed and memory menus")

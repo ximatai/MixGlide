@@ -328,8 +328,7 @@ import ServiceManagement
                 }
                 Spacer()
                 if updates.availability == .ready {
-                    Button(updates.availableVersion.map { L10n.text("Update to %@…", $0) }
-                           ?? L10n.text("Check for Updates…"), action: updates.check)
+                    Button(updates.actionTitle, action: updates.check)
                         .disabled(!updates.canCheck)
                 } else {
                     Link(L10n.text("View Releases on GitHub"), destination: UpdateController.releases)

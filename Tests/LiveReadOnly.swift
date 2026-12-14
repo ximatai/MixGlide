@@ -101,7 +101,14 @@ import CoreAudio
                 else { throw Check.ownership }
                 model.appearance = MixerAppearance(layout: cycle.isMultiple(of: 2) ? .classic : .capsule,
                                                    palette: cycle == 2 ? .light : .system, showPercent: cycle != 3)
+                if cycle.isMultiple(of: 2) {
+                    session.setSpeakerVisible(true)
+                    guard output.state.defaultUID != nil, output.state.token == nil,
+                      output.state.outputDevices.isEmpty else { throw Check.observation }
+                }
                 session.open(for: model)
+                session.setSpeakerVisible(false)
+
                 // Release the previous view *after* starting observation for this session.
                 withExtendedLifetime(oldHost) {}
                 oldHost = nil
@@ -113,7 +120,7 @@ import CoreAudio
                 guard output.state.defaultUID != nil, !output.state.outputDevices.isEmpty else {
                     throw Check.observation
                 }
-                let panel = MixerPanel(model: model, systemOutput: output, showSettings: {},
+                let panel = MixerPanel(model: model, updates: UpdateController(), systemOutput: output, showSettings: {},
                                        showVolumeScenes: {}, dismissPanel: {})
                 let host = NSHostingView(rootView: panel)
                 let size = host.fittingSize
@@ -121,7 +128,11 @@ import CoreAudio
                 host.frame = CGRect(origin: .zero, size: size)
                 host.layoutSubtreeIfNeeded()
                 oldHost = host
+                session.setSpeakerVisible(true)
                 session.close()
+                guard output.state.defaultUID != nil, output.state.token == nil,
+                      output.state.outputDevices.isEmpty else { throw Check.observation }
+                session.setSpeakerVisible(false)
                 guard output.state.defaultUID == nil else { throw Check.observation }
                 guard HAL.defaultOutput() == initial else { throw Check.readingChanged }
                 print("PASS: listener and offscreen panel cycle \(cycle)")

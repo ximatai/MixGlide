@@ -73,7 +73,7 @@ private final class ProfileBackend: AudioRouteBackend {
         try await measure("closed")
         func openHost() -> NSHostingView<MixerPanel> {
             session.open(for: model)
-            let panel = MixerPanel(model: model, systemOutput: session.output, showSettings: {},
+            let panel = MixerPanel(model: model, updates: UpdateController(), systemOutput: session.output, showSettings: {},
                                    showVolumeScenes: {}, dismissPanel: {})
             let host = NSHostingView(rootView: panel)
             host.frame = CGRect(origin: .zero, size: host.fittingSize)
