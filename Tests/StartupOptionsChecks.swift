@@ -27,7 +27,7 @@ import Carbon
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let installed = root.appendingPathComponent("Applications/MixGlide.app")
-        let temporary = root.appendingPathComponent("build/MixGlide.app")
+        let temporary = root.appendingPathComponent("build/local.noindex/MixGlide.app")
         let other = root.appendingPathComponent("Applications but not really/MixGlide.app")
         try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)

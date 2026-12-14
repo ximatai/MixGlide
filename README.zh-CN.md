@@ -61,7 +61,7 @@
 git clone https://github.com/ximatai/MixGlide.git
 cd MixGlide
 ./scripts/build.sh
-open build/MixGlide.app
+open build/local.noindex/MixGlide.app
 ```
 
 该命令生成带诊断入口的本地临时签名内测包。也可以打开 `MixGlide.xcodeproj`，选择共享的 MixGlide 方案。正式归档不包含本机验收命令。

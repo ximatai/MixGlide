@@ -61,7 +61,7 @@ Use Apple Silicon, macOS 26 or later and Xcode 27.1 or later. The layered icon r
 git clone https://github.com/ximatai/MixGlide.git
 cd MixGlide
 ./scripts/build.sh
-open build/MixGlide.app
+open build/local.noindex/MixGlide.app
 ```
 
 This builds an ad hoc signed local beta with diagnostic commands. For the regular app, open `MixGlide.xcodeproj` and select the shared MixGlide scheme. The release archive excludes local review commands.

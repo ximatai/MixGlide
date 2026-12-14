@@ -8,7 +8,9 @@ fi
 version="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
 number="$(plutil -extract CFBundleVersion raw -o - Info.plist)"
 mkdir -p build
-dest="$(mktemp -d "$PWD/build/$version-beta.$number.XXXXXX")"
+# Keep the candidate directly under build/ for replace-running and panel review.
+dest="$PWD/build/$version-beta.$number.$(uuidgen).noindex"
+mkdir -m 700 "$dest"
 printf 'Candidate directory: %s\n' "$dest"
 mkdir "$dest/verified"
 if [[ -f "docs/BETA-$version.md" ]]; then
@@ -29,10 +31,10 @@ if [[ "${1:-}" == --live-readonly ]]; then
 fi
 ./scripts/build-fixtures.sh 2>&1 | tee fixtures.log
 for name in "Tone A" "Tone B"; do
-  codesign --verify --deep --strict "build/$name.app"
-  ditto "build/$name.app" "$dest/$name.app"
+  codesign --verify --deep --strict "build/local.noindex/$name.app"
+  ditto "build/local.noindex/$name.app" "$dest/$name.app"
 done
-app=build/MixGlide.app
+app=build/local.noindex/MixGlide.app
 [[ ! -e "$app/Contents/MacOS/MixGlide.dSYM" ]]
 ditto "$app" "$dest/MixGlide.app"
 cd "$dest"

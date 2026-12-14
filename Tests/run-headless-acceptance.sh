@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-app=build/MixGlide.app
+app=build/local.noindex/MixGlide.app
 binary="$app/Contents/MacOS/MixGlide"
 info="$app/Contents/Info.plist"
 
@@ -16,7 +16,7 @@ require_plist_value() {
 }
 
 if [[ ! -x "$binary" ]]; then
-    printf 'FAIL: build/MixGlide.app is missing. Run ./scripts/build.sh first.\n' >&2
+    printf 'FAIL: build/local.noindex/MixGlide.app is missing. Run ./scripts/build.sh first.\n' >&2
     exit 1
 fi
 
