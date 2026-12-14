@@ -3,7 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 if (( $# == 0 )); then
-  bundle=build/MixGlide.app
+  bundle=build/local.noindex/MixGlide.app
   mode=beta
 elif (( $# == 2 )) && [[ "$1" == --resources-only ]]; then
   bundle="$2"

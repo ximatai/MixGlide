@@ -5,6 +5,15 @@ import AppKit
 @MainActor final class MixerWindow: NSWindow {
     var closesOnEscape = false
 
+    func presentFromMixer() {
+        // The menu panel is nonactivating. Activation can still be pending when
+        // AppKit orders this window, so raise it once at its normal level.
+        collectionBehavior.insert(.moveToActiveSpace)
+        NSApp.activate()
+        makeKeyAndOrderFront(nil)
+        orderFrontRegardless()
+    }
+
     // A settings form can have no SwiftUI focus after dismissing a sheet.
     // Give sheets and input methods first use of Escape. The scenes window
     // has its own navigation, so it never opts in.

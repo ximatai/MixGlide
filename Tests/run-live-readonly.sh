@@ -10,11 +10,11 @@ elif (( $# != 0 )); then
   echo "Usage: $0 [--performance]" >&2
   exit 2
 fi
-if [[ "$entry" == Tests/LiveReadOnly.swift && -x build/MixGlide.app/Contents/MacOS/MixGlide ]]; then
-  python3 scripts/audit-bundle.py --beta build/MixGlide.app
+if [[ "$entry" == Tests/LiveReadOnly.swift && -x build/local.noindex/MixGlide.app/Contents/MacOS/MixGlide ]]; then
+  python3 scripts/audit-bundle.py --beta build/local.noindex/MixGlide.app
   # Inspect the actual sandboxed app before the isolated model and panel checks.
   # Filter identifiers before logging anything.
-  build/MixGlide.app/Contents/MacOS/MixGlide --inventory | awk '
+  build/local.noindex/MixGlide.app/Contents/MacOS/MixGlide --inventory | awk '
     /^Default output ID: / { output = $4 + 0 }
     /^OUTPUT id=/ { devices++ }
     /^APP bundle=/ { apps++ }

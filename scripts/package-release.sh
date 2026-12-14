@@ -37,7 +37,7 @@ fi
 mkdir -p build
 out="$(mktemp -d "$PWD/build/package.XXXXXX")"
 print "Package directory: $out"
-stage="$out/stage"
+stage="$out/stage.noindex"
 mkdir "$stage"
 app="$stage/MixGlide.app"
 dmg="$out/$name.dmg"

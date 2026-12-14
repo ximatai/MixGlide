@@ -2,12 +2,12 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-mkdir -p build
+mkdir -p build/local.noindex
 # Stage a clean package so old catalog files and debug symbols cannot ship.
-stage="$(mktemp -d "$ROOT/build/.mixglide.XXXXXX")"
+stage="$(mktemp -d "$ROOT/build/local.noindex/.mixglide.XXXXXX")"
 cleanup_build_stage() {
-  if [[ -d "$stage/previous.app" && ! -e build/MixGlide.app ]]; then
-    mv "$stage/previous.app" build/MixGlide.app || return 1
+  if [[ -d "$stage/previous.app" && ! -e build/local.noindex/MixGlide.app ]]; then
+    mv "$stage/previous.app" build/local.noindex/MixGlide.app || return 1
   fi
   rm -rf "$stage"
 }
@@ -34,15 +34,15 @@ rm -rf "$app/Contents/Frameworks/Sparkle.framework"
 # entitlement allowlist and exercise the same runtime locally.
 codesign --force --sign - --options runtime --entitlements MixGlide.entitlements "$app"
 codesign --verify --strict "$app"
-if ps -axo comm= | grep -Fx "$ROOT/build/MixGlide.app/Contents/MacOS/MixGlide" >/dev/null; then
+if ps -axo comm= | grep -Fx "$ROOT/build/local.noindex/MixGlide.app/Contents/MacOS/MixGlide" >/dev/null; then
   printf 'MixGlide is running at the build destination. Use ./scripts/build-beta.sh for an isolated package.\n' >&2
   exit 1
 fi
-if [[ -d build/MixGlide.app ]]; then
-  mv build/MixGlide.app "$stage/previous.app"
+if [[ -d build/local.noindex/MixGlide.app ]]; then
+  mv build/local.noindex/MixGlide.app "$stage/previous.app"
 fi
-mv "$app" build/MixGlide.app
+mv "$app" build/local.noindex/MixGlide.app
 if [[ -d "$products/MixGlide.app.dSYM" ]]; then
-  ditto "$products/MixGlide.app.dSYM" build/MixGlide.dSYM
+  ditto "$products/MixGlide.app.dSYM" build/local.noindex/MixGlide.dSYM
 fi
-printf 'Built %s/build/MixGlide.app\n' "$ROOT"
+printf 'Built %s/build/local.noindex/MixGlide.app\n' "$ROOT"

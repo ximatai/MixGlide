@@ -47,6 +47,9 @@ import SwiftUI
                     display: true)
                 w.makeKeyAndOrderFront(nil)
                 w.orderFrontRegardless()
+                if mode == "settings", let child = NSRunningApplication(processIdentifier: proc.processIdentifier) {
+                    NSRunningApplication.current.activate(from: child, options: [])
+                }
             }
             await wait(25)
         }
@@ -89,7 +92,7 @@ import SwiftUI
             }
             print("PASS", description)
         }
-        func above(_ panel: MixerStatusPanel) -> Bool {
+        func above(_ panel: NSWindow) -> Bool {
             let list = NSWindow.windowNumbers(options: .allApplications) ?? []
             guard let i = list.firstIndex(of: NSNumber(value: panel.windowNumber)),
                 let j = list.firstIndex(of: NSNumber(value: coverID))
@@ -167,6 +170,33 @@ import SwiftUI
         verify(anchored.level == .statusBar && anchored.isVisible, "anchored mode preserved")
         await trigger("menu")
         verify(!anchored.isVisible, "menu closes anchored mode")
+
+        let settings = MixerWindow(
+            contentRect: CGRect(x: center.x - 120, y: center.y - 60, width: 240, height: 120),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        settings.isReleasedWhenClosed = false
+        defer { settings.close() }
+        for action in ["first show", "recall"] {
+            // Give the covering process focus, as if the user switched to it.
+            if let cover = NSRunningApplication(processIdentifier: getppid()) {
+                NSApp.yieldActivation(to: cover)
+            }
+            try await obscure("settings")
+            for _ in 0..<20 where NSWorkspace.shared.frontmostApplication?.processIdentifier != getppid() {
+                await wait(50)
+            }
+            verify(NSWorkspace.shared.frontmostApplication?.processIdentifier == getppid(),
+                   "other app active before settings " + action)
+            if action == "recall" {
+                verify(settings.isVisible && !above(settings), "settings can be covered")
+            }
+            await trigger("menu")
+            bridge.statusPanel?.closeIfTransient()
+            settings.presentFromMixer()
+            await wait(500)
+            verify(settings.isVisible && above(settings) && settings.level == .normal,
+                   "settings " + action + " above another app at normal level")
+        }
     }
 }
 @MainActor final class Bridge: NSObject {

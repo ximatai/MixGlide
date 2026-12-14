@@ -14,8 +14,8 @@ import ScreenCaptureKit
     private let panelSession = MixerPanelSession()
     private let updates = UpdateController()
     private var startupOptions: StartupOptions?
-    private var scenesWindow: NSWindow?
-    private var settingsWindow: NSWindow?
+    private var scenesWindow: MixerWindow?
+    private var settingsWindow: MixerWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let model else { return }
@@ -154,8 +154,7 @@ import ScreenCaptureKit
             window.setFrameAutosaveName("MixGlide.Settings")
             settingsWindow = window
         }
-        NSApp.activate()
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        settingsWindow?.presentFromMixer()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -186,9 +185,8 @@ import ScreenCaptureKit
             window.center()
             scenesWindow = window
         }
-        NSApp.activate()
         model.setScenesVisible(true)
-        scenesWindow?.makeKeyAndOrderFront(nil)
+        scenesWindow?.presentFromMixer()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

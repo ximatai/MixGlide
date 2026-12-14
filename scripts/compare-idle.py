@@ -6,7 +6,7 @@ import subprocess
 import time
 
 root = Path(__file__).resolve().parents[1]
-packages = [("baseline", root / "build/baseline/MixGlide.app"), ("final", root / "build/MixGlide.app")]
+packages = [("baseline", root / "build/local.noindex/baseline/MixGlide.app"), ("final", root / "build/local.noindex/MixGlide.app")]
 
 
 def running():
