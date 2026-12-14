@@ -167,6 +167,7 @@ struct SystemOutputMonitoring {
     private var device: SystemOutputDevice?
     private var epoch: UInt64?
     private var observing = false
+    private var interactive = false
     private struct OutputRequest {
         let id = UUID()
         let uid: String
@@ -199,8 +200,20 @@ struct SystemOutputMonitoring {
         self.playVolumeFeedback = playVolumeFeedback
     }
 
-    func start() {
-        guard session == nil else { return }
+    // A menu-bar speaker needs readings, never device choices or permission to write.
+    func start(interactive: Bool = true) {
+        if session != nil {
+            guard self.interactive != interactive else { return }
+            if observing {
+                endInteraction()
+                self.interactive = interactive
+                refresh()
+                return
+            }
+            // A failed system subscription cannot notify us when it recovers.
+            stop()
+        }
+        self.interactive = interactive
         let session = UUID()
         self.session = session
         observing = backend.startObserving { [weak self] in
@@ -210,17 +223,23 @@ struct SystemOutputMonitoring {
         refresh()
     }
 
-    func stop() {
-        guard session != nil else { return }
-        session = nil
-        observing = false
+    private func endInteraction() {
         finishOutputRequest()
         finishVolumeRequest()
         latestVolumeSubmission = nil
         dragFeedback = nil
-        backend.stopObserving()
+        // Invalidate prior control tokens and errors even on the same device.
         device = nil
         epoch = nil
+    }
+
+    func stop() {
+        guard session != nil else { return }
+        session = nil
+        observing = false
+        interactive = false
+        endInteraction()
+        backend.stopObserving()
         state = SystemOutputControlState()
     }
 
@@ -347,7 +366,7 @@ struct SystemOutputMonitoring {
                          selectionFailed: Bool = false, feedbackID: UUID? = nil, finalVolumeCheck: UUID? = nil) {
         guard let session else { return }
         let before = backend.topologyEpoch
-        var inventory = backend.outputInventory()
+        var inventory = interactive ? backend.outputInventory() : nil
         var reading = backend.read()
         let monitoring = backend.monitor(observing ? reading : nil)
         if (monitoring.volume || monitoring.mute), let first = reading {
@@ -376,8 +395,8 @@ struct SystemOutputMonitoring {
         let sameTarget = reading?.device == device && epoch == after
         let sameControls = (state.volume != nil) == (reading?.volume != nil)
             && (state.muted != nil) == (reading?.muted != nil)
-        let interactive = observing && pendingOutput == nil && (reading?.volume != nil || reading?.muted != nil)
-        let token = interactive ? (sameTarget && sameControls ? state.token : nil)
+        let canAdjust = interactive && observing && pendingOutput == nil && (reading?.volume != nil || reading?.muted != nil)
+        let token = canAdjust ? (sameTarget && sameControls ? state.token : nil)
             ?? SystemOutputToken(identity: UUID()) : nil
         var issue = sameTarget ? state.issue : nil
         if let writeResult, writeResult.device == reading?.device { issue = writeResult.issue }

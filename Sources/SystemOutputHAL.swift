@@ -124,7 +124,11 @@ import Synchronization
         var requested: Set<AudioObjectPropertySelector> = []
         if reading?.volume != nil { requested.insert(kAudioDevicePropertyVolumeScalar) }
         if reading?.muted != nil { requested.insert(kAudioDevicePropertyMute) }
-        if watchedDevice == reading?.device, watchedProperties == requested { return monitoring }
+        // Do not cache a failed registration as a working subscription.
+        if watchedDevice == reading?.device, watchedProperties == requested,
+           reading == nil || (!deviceListeners.isEmpty &&
+               (reading?.volume == nil || monitoring.volume) &&
+               (reading?.muted == nil || monitoring.mute)) { return monitoring }
         remove(deviceListeners)
         deviceListeners.removeAll()
         watchedDevice = reading?.device

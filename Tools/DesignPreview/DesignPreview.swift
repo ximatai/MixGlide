@@ -738,8 +738,8 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         try click(366, 48)
         precondition(model.appearance.meterStyle == .gradient && !model.liveMetersEnabled)
         precondition(model.appearance.menuBarIcon == .sliders)
-        func iconMask(_ icon: MixGlideMark, inUse: Bool) -> [UInt8] {
-            let image = icon.statusImage(inUse: inUse)
+        func iconMask(_ icon: MixGlideMark, inUse: Bool, symbol: String = "speaker.wave.2.fill") -> [UInt8] {
+            let image = icon.statusImage(inUse: inUse, speakerSymbol: symbol)
             precondition(image.isTemplate && image.size == NSSize(width: 18, height: 18))
             guard let data = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data) else {
                 preconditionFailure("Cannot render menu bar icon \(icon)")
@@ -752,6 +752,15 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             }
             return mask
         }
+        var speakers = Set<[UInt8]>()
+        for level in [-1, 0, 1, 50, 100] {
+            let output = SystemOutputControlState(volume: Double(max(level, 0)) / 100, muted: level < 0)
+            let symbol = SpeakerIndicator(output: output, software: nil).symbol
+            let idle = iconMask(.speaker, inUse: false, symbol: symbol)
+            let active = iconMask(.speaker, inUse: true, symbol: symbol)
+            precondition(idle.contains { $0 > 0 } && speakers.insert(idle).inserted && idle != active)
+        }
+        print("PASS: five distinct fixed-size speaker icons with independent audio indicators")
         var masks = Set<[UInt8]>()
         for (i, icon) in MixGlideMark.allCases.enumerated().reversed() {
             try click(230 + 68 * i, 217)

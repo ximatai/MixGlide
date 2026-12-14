@@ -33,13 +33,31 @@ import ScreenCaptureKit
         statusItem = item
         if let button = item.button {
             button.setAccessibilityLabel("MixGlide")
-            audioIndicator = model.$appearance.map(\.menuBarIcon).removeDuplicates()
-                .combineLatest(model.$holdsAudioResources)
+            let speaker = panelSession.output.$state.combineLatest(model.$softwareOutput)
+                .map { SpeakerIndicator(output: $0, software: $1) }
+                .removeDuplicates()
+            let icon = model.$appearance.map(\.menuBarIcon).removeDuplicates()
+                .map { [weak panelSession] mark -> AnyPublisher<(MixGlideMark, SpeakerIndicator?), Never> in
+                    panelSession?.setSpeakerVisible(mark == .speaker)
+                    guard mark == .speaker else { return Just((mark, nil)).eraseToAnyPublisher() }
+                    return speaker.map { (mark, Optional($0)) }.eraseToAnyPublisher()
+                }
+                .switchToLatest()
+            var lastImage: (MixGlideMark, Bool, String)?
+            audioIndicator = icon.combineLatest(model.$holdsAudioResources)
                 .sink { [weak button] icon, inUse in
-                    let state = inUse ? L10n.text("System audio in use") : ""
-                    button?.image = icon.statusImage(inUse: inUse)
-                    button?.toolTip = inUse ? "MixGlide · " + state : "MixGlide"
-                    button?.setAccessibilityValue(state)
+                    let (mark, level) = icon
+                    let symbol = level?.symbol ?? ""
+                    let key = (mark, inUse, symbol)
+                    if lastImage.map({ $0 != key }) ?? true {
+                        button?.image = mark.statusImage(inUse: inUse, speakerSymbol: symbol)
+                        lastImage = key
+                    }
+                    var details = [String]()
+                    if let level { details.append(level.description) }
+                    if inUse { details.append(L10n.text("System audio in use")) }
+                    button?.toolTip = (["MixGlide"] + details).joined(separator: " · ")
+                    button?.setAccessibilityValue(details.joined(separator: " · "))
                 }
             button.target = self
             button.action = #selector(togglePanel)
@@ -191,6 +209,9 @@ import ScreenCaptureKit
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         statusPanel?.close()
+        audioIndicator?.cancel()
+        panelSession.setSpeakerVisible(false)
+        panelSession.close()
         startupOptions?.stop()
         guard let model else { return .terminateNow }
         Task { await model.shutdown(); sender.reply(toApplicationShouldTerminate: true) }

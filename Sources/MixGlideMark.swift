@@ -1,5 +1,35 @@
 import AppKit
 
+struct SpeakerIndicator: Equatable {
+    let percent: Int?
+    let muted: Bool
+
+    init(output: SystemOutputControlState, software: SoftwareOutputState?) {
+        let active = software.flatMap { $0.uid == output.defaultUID && $0.phase == .active ? $0 : nil }
+        muted = output.muted == true || active?.muted == true
+        percent = (active?.volume ?? output.volume).flatMap {
+            (0...1).contains($0) ? Int(($0 * 100).rounded()) : nil
+        }
+    }
+
+    var symbol: String {
+        if muted { return "speaker.slash.fill" }
+        guard let percent else { return "speaker.wave.2.fill" }
+        switch percent {
+        case 0: return "speaker.fill"
+        case 1...33: return "speaker.wave.1.fill"
+        case 67...100: return "speaker.wave.3.fill"
+        default: return "speaker.wave.2.fill"
+        }
+    }
+
+    var description: String {
+        if muted { return L10n.text("Muted") }
+        guard let percent else { return L10n.text("System volume unavailable") }
+        return L10n.text("Volume %@", L10n.percent(Double(percent)))
+    }
+}
+
 enum MixGlideMark: String, CaseIterable, Sendable {
     case sliders, mixer, wave, speaker
 
@@ -14,11 +44,16 @@ enum MixGlideMark: String, CaseIterable, Sendable {
 
     // Settings and the menu bar use the same monochrome artwork. Only the
     // live status item adds the dot indicating system audio use.
-    func statusImage(inUse: Bool) -> NSImage {
+    func statusImage(inUse: Bool, speakerSymbol: String = "speaker.wave.2.fill") -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
             NSColor.black.setFill()
             if inUse {
-                NSBezierPath(ovalIn: NSRect(x: 0, y: self == .sliders ? 4 : 2, width: 3, height: 3)).fill()
+                let dotY: CGFloat = switch self {
+                case .sliders: 4
+                case .speaker: 0
+                default: 2
+                }
+                NSBezierPath(ovalIn: NSRect(x: 0, y: dotY, width: 3, height: 3)).fill()
             }
             switch self {
             case .sliders:
@@ -43,13 +78,14 @@ enum MixGlideMark: String, CaseIterable, Sendable {
                     NSBezierPath(roundedRect: bar, xRadius: 1.05, yRadius: 1.05).fill()
                 }
             case .speaker:
-                guard let symbol = NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: nil) else {
-                    return false
-                }
-                // Allow for the symbol's built-in side bearings.
-                let height = 21 * symbol.size.height / symbol.size.width
-                symbol.draw(in: NSRect(x: -1.5, y: 9 - height / 2, width: 21, height: height),
-                            from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                guard let symbol = NSImage(systemSymbolName: speakerSymbol, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 12, weight: .medium)) else { return false }
+                // Keep a common scale and a fixed menu-bar slot as waves appear.
+                let size = symbol.size
+                let rect = NSRect(x: 9 - size.width / 2, y: 9 - size.height / 2,
+                                  width: size.width, height: size.height)
+                symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
+                            respectFlipped: true, hints: nil)
             }
             return true
         }
