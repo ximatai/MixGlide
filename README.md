@@ -22,7 +22,7 @@ Turn down a browser without interrupting your music. Send one player to a differ
 
 MixGlide requires macOS 26 or later. The app and disk image are signed with Developer ID and notarized by Apple. Quit any running copy, open the DMG and drag MixGlide to Applications. You can also [build from source](#build-from-source).
 
-**Updates.** The published 0.3.0 preview requires one manual upgrade to a release with the updater. In supported releases, use **Settings → General → Software Update** to check manually or opt into daily checks. An accent dot on **…** in the mixer signals a new version. Choose when to install and restart. A restart briefly interrupts processing and can restore louder audio. Local test builds only link to GitHub Releases.
+**Updates.** The published 0.3.0 preview requires one manual upgrade to a release with the updater. Choose **… → Check for Updates** in the mixer. When an update is available, the same item shows the new version. You can also check manually or opt into daily checks under **Settings → General → Software Update**. Choose when to install and restart. A restart briefly interrupts processing and can restore louder audio. Local test builds only link to GitHub Releases.
 
 1. Open MixGlide and click its menu bar icon (Dual Sliders by default). Play something at a low listening level.
 2. Drag an app row left or right. Confirm **Start processing** if prompted. macOS may request **System Audio Recording** access. If it asks you to reopen MixGlide, relaunch the same copy.
@@ -34,22 +34,23 @@ Audio processing starts disabled on first use. A dot by the menu bar icon means 
 
 | To… | Use |
 | --- | --- |
-| Keep the mixer visible | Choose **… → Switch to Floating Window**. Drag the top grip, click the pin to toggle Always on Top, or use the rightmost button to return to the menu bar. When an unpinned mixer is obscured by an ordinary window, use the menu bar icon or shortcut to bring it forward. Use it again to close. Reopening restores the mode, position and pin preference. |
+| Keep the mixer visible | Choose **… → Switch to Floating Window**. Drag the top grip, toggle **Always on Top** with the pin or the **…** menu, or use the rightmost button to return to the menu bar. When an unpinned mixer is obscured by an ordinary window, use the menu bar icon or shortcut to bring it forward. Use it again to close. Reopening restores the mode, position and pin preference. |
 | Customize the panel shortcut | In Settings → General, click the pencil, press a new combination and enable the switch. The default is ⌃⇧⌘M. Press Esc to cancel recording. |
 | Adjust one app quickly | In Capsule, scroll over its row. Hold Option to scroll a long list. |
 | Route an app or remember a level per output | Hover over the row and click **…** or its output name. Choose an eligible device or **Follow System**. |
 | Favorite or ignore an app | Choose **Add to Favorites** from the row menu to keep the app at the top and preset volume and mute while it’s closed. Removing a favorite preserves its volume. Manage favorites and ignored apps in **Settings → Apps**. |
+| Undo the last adjustment | With the mixer focused, press ⌘Z or use the header menu to undo the last app volume, mute or scene change. |
 | Switch between mixes | Open **… → Volume Scenes** in the header. Preview the changes before applying them. |
-| Change the menu bar icon | In **Settings → Appearance → Menu Bar Icon**, choose Dual Sliders, Mixing Console, Sound Wave or Classic Speaker. The dot indicates system audio use. |
+| Change the menu bar icon | In **Settings → Appearance → Menu Bar Icon**, choose Dual Sliders, Mixing Console, Sound Wave or Classic Speaker. Classic Speaker follows the current output volume and shows a slash when muted. Hover to see the level or mute status. The dot indicates system audio use. |
 | Change the accent color | MixGlide follows the macOS accent color by default. Pick one of six presets under **Settings → Appearance → Accent Color** to customize sliders, selections and live levels in both layouts. |
-| Show live levels | Enable **Live Levels** in the header menu or under **Settings → Appearance**. Both show **Level Style** only when Live Levels is on in Capsule layout. Live Levels is off by default. MixGlide remembers the switch, style and color across launches and monitors levels only while the mixer panel is open. The horizontal fill shows the volume setting. Classic layout shows a meter beside each eligible app icon. |
+| Show live levels | Enable **Live Levels** in the header menu or under **Settings → Appearance**. In Capsule layout, turn on Live Levels to choose **Level Style** under **Settings → Appearance**. Live Levels is off by default. MixGlide remembers the switch, style and color across launches and monitors levels only while the mixer panel is open. The horizontal fill shows the volume setting. Classic layout shows a meter beside each eligible app icon. |
 | Control a fixed-level display | Play audio through the display from an app with no individual adjustments in MixGlide. Enable software volume in the header. |
 
 **Before pausing, quitting or switching off software volume, lower the physical output level.** The original audio can return at a higher volume.
 
 ## Compatibility
 
-- **Browsers.** Tabs share one app volume. MixGlide checks the host of shared WebKit audio services using an optional, undocumented macOS function. It can stop working after a system update. If the host cannot be confirmed, use the player’s volume control. See **… → About Web Audio** when available.
+- **Browsers.** Tabs share one app volume. MixGlide checks the host of shared WebKit audio services using an optional, undocumented macOS function. It can stop working after a system update. If the host cannot be confirmed, use the player’s volume control. See **… → Web Audio Controls** when available.
 - **Devices.** Per-app routing requires a verified output-only stereo path. Duplex devices, AirPlay and aggregate devices are outside the current routing scope. The system output menu can list additional devices.
 - **Disconnections.** MixGlide waits for a selected output to return. macOS may still redirect original audio during a device or process change. Verify the destination before resuming sensitive playback.
 
