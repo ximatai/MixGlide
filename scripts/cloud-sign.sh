@@ -1,10 +1,10 @@
 #!/bin/zsh
-# Run only after production approval, in an ephemeral hosted macOS VM.
+# Run only for a protected release tag, in an ephemeral hosted macOS VM.
 set -euo pipefail
 umask 077
 cd "${0:a:h:h}"
-[[ "$GITHUB_REPOSITORY" == ximatai/MixGlide && "$GITHUB_REF" == refs/heads/main &&
-   "$GITHUB_EVENT_NAME" == workflow_dispatch && "$RUNNER_ENVIRONMENT" == github-hosted &&
+[[ "$GITHUB_REPOSITORY" == ximatai/MixGlide && "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" &&
+   "$GITHUB_EVENT_NAME" == push && "$RUNNER_ENVIRONMENT" == github-hosted &&
    "$GITHUB_SHA" == "$(git rev-parse HEAD)" && "$RUNNER_OS" == macOS ]] || exit 1
 : "${P12_BASE64:?}" "${P12_PASSWORD:?}" "${API_KEY_BASE64:?}" "${API_KEY_ID:?}" "${API_ISSUER:?}"
 typeset +x P12_BASE64 P12_PASSWORD API_KEY_BASE64 API_KEY_ID API_ISSUER

@@ -1,27 +1,16 @@
 name: Build and distribute MixGlide
 on:
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Version in Info.plist and docs/RELEASE-<version>.md (e.g. v0.4.1)
-        required: true
-        type: string
-      mode:
-        description: Verify only (no GitHub release), create draft, or publish and roll out
-        required: true
-        type: choice
-        options: [verify, draft, publish]
-        default: verify
+  push:
+    tags: ['v*.*.*']
 
 permissions: {}
 env:
-  RELEASE_TAG: ${{ inputs.tag }}
-  RELEASE_MODE: ${{ inputs.mode }}
+  RELEASE_TAG: ${{ github.ref_name }}
   SIGNING_TEAM: ${{ vars.MIXGLIDE_TEAM_ID }}
 
 jobs:
   archive:
-    if: github.repository == 'ximatai/MixGlide' && github.ref == 'refs/heads/main'
+    if: github.repository == 'ximatai/MixGlide' && github.event.created && !github.event.deleted && !github.event.forced && github.ref_protected
     runs-on: xcode-27
     timeout-minutes: 25
     permissions:
@@ -58,7 +47,7 @@ jobs:
           if-no-files-found: error
 
   distribute:
-    name: Approve ${{ inputs.mode }} for ${{ inputs.tag }}
+    name: Sign and stage ${{ github.ref_name }}
     needs: archive
     runs-on: xcode-27
     timeout-minutes: 110
@@ -75,7 +64,7 @@ jobs:
         with:
           name: ${{ needs.archive.outputs.artifact }}
           path: ${{ runner.temp }}
-      - name: Recheck the approved revision and archive
+      - name: Recheck the tagged revision and archive
         env:
           DIGEST: ${{ needs.archive.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
@@ -103,23 +92,22 @@ jobs:
           : "${SPARKLE_KEY:?Missing production signing key}"
           export -n SPARKLE_KEY
           printf '%s' "$SPARKLE_KEY" | SPARKLE_STDIN=1 ./scripts/generate-appcast.sh "$PWD/build/input/sparkle-bin" "$PWD/build/distribution"
-      - name: Create stable draft and independently verify uploaded assets
-        if: inputs.mode == 'draft' || inputs.mode == 'publish'
+      - name: Create stable draft
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLISH: ${{ inputs.mode == 'publish' }}
-        run: |
-          ./scripts/cloud-release.sh draft
-          EXPECT_STABLE=1 ./scripts/verify-release.sh
+        run: ./scripts/cloud-release.sh draft
+
+  publish:
+    needs: distribute
+    permissions:
+      actions: read
+      contents: write
+    uses: ./.github/workflows/release.yml
 
   updates:
-    needs: distribute
-    if: inputs.mode == 'publish'
+    needs: publish
     permissions:
       contents: read
       pages: write
       id-token: write
     uses: ./.github/workflows/updates.yml
-    with:
-      tag: ${{ inputs.tag }}
-      first_feed: false

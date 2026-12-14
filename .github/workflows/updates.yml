@@ -2,24 +2,7 @@ name: Publish signed update feed
 
 on:
   workflow_call:
-    inputs:
-      tag:
-        required: true
-        type: string
-      first_feed:
-        default: false
-        type: boolean
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Published release to offer to all users, including a preview if selected
-        required: true
-        type: string
-      first_feed:
-        description: First deployment only, when appcast.xml has never been published
-        required: true
-        type: boolean
-        default: false
+  workflow_dispatch: # Resume from the original protected tag only.
 
 permissions: {}
 
@@ -29,7 +12,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.repository == 'ximatai/MixGlide' && github.ref == 'refs/heads/main'
+    if: github.repository == 'ximatai/MixGlide' && github.ref_protected && startsWith(github.ref, 'refs/tags/v')
     runs-on: xcode-27
     timeout-minutes: 10
     permissions:
@@ -45,8 +28,7 @@ jobs:
         id: feed
         shell: bash
         env:
-          TAG: ${{ inputs.tag }}
-          FIRST_FEED: ${{ inputs.first_feed }}
+          TAG: ${{ github.ref_name }}
           SIGNING_TEAM: ${{ vars.MIXGLIDE_TEAM_ID }}
         run: |
           set -euo pipefail
@@ -65,8 +47,6 @@ jobs:
           status="$(curl --proto '=https' -sS --retry 3 -H 'Cache-Control: no-cache' -o previous.xml -w '%{http_code}' "$url")"
           if [[ "$status" == 200 ]]; then
             swift scripts/verify-appcast.swift package previous.xml
-          elif [[ "$status" == 404 && "$FIRST_FEED" == true ]]; then
-            swift scripts/verify-appcast.swift package
           else
             echo "Cannot establish previous update state (HTTP $status)"
             exit 1

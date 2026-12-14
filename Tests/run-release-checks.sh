@@ -7,10 +7,10 @@ python3 -I Tests/NotarizationChecks.py
 fixture="$(mktemp -d "${TMPDIR:-/tmp}/mixglide-dispatch.XXXXXX")"
 trap 'rm -rf "$fixture"' EXIT
 mkdir "$fixture/scripts" "$fixture/bin"
-cp scripts/verify-release.sh "$fixture/scripts/"
+cp scripts/updates.plist scripts/verify-release.sh "$fixture/scripts/"
 cp Info.plist "$fixture/"
 version="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
-export GITHUB_REPOSITORY=ximatai/MixGlide GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch
+export GITHUB_REPOSITORY=ximatai/MixGlide GITHUB_REF="refs/tags/v$version" GITHUB_EVENT_NAME=push
 export SIGNING_TEAM=TESTDEMO12 RELEASE_TAG="v$version" GITHUB_SHA=abcd1234 PUBLISH=false
 export FIXTURE="$fixture" RUNNER_TEMP="$fixture" PATH="$fixture/bin:$PATH"
 unset GH_TOKEN GITHUB_TOKEN
@@ -24,6 +24,8 @@ cat > "$fixture/scripts/verify-dmg.sh" <<'MOCK'
 [[ "$2" == TESTDEMO12 && "$TEST_CASE" != bad_signature ]] || exit 1
 touch "$FIXTURE/verified"
 MOCK
+echo '#!/bin/zsh
+[[ "$TEST_CASE" != unavailable ]]' > "$fixture/bin/curl"
 cat > "$fixture/bin/swift" <<'MOCK'
 #!/bin/zsh
 [[ "$1" == scripts/verify-appcast.swift && -f "$2/appcast.xml" && "$TEST_CASE" != bad_feed ]] || exit 1
@@ -82,7 +84,7 @@ for TEST_CASE in success stable; do
   [[ -e "$fixture/published" ]]
   rm "$fixture/published"
 done
-for TEST_CASE in failed_ci not_draft tamper bad_signature missing_feed bad_feed extra swapped changed changed_channel changed_notes; do
+for TEST_CASE in unavailable failed_ci not_draft tamper bad_signature missing_feed bad_feed extra swapped changed changed_channel changed_notes; do
   rm -f "$fixture/verified"
   if "$fixture/scripts/verify-release.sh" >/dev/null 2>&1 || [[ -e "$fixture/published" ]]; then
     print -u2 "Unexpected success for $TEST_CASE"
@@ -93,4 +95,4 @@ for TEST_CASE in failed_ci not_draft tamper bad_signature missing_feed bad_feed 
     exit 1
   fi
 done
-print "PASS: simulated verification, preview and stable publication, and eleven publication blockers"
+print "PASS: simulated verification, preview and stable publication, and twelve publication blockers"

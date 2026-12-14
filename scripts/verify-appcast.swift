@@ -74,8 +74,9 @@ func verify() throws {
     if args.count == 3 {
         let previous = try read(args[2])
         let old = try signedItem(previous, key: key)
-        guard let prior = Int(field(old, "version")), number > prior || data == previous
-        else { fail("The build number must increase for a new feed") }
+        guard let prior = Int(field(old, "version")),
+              data == previous || (number > prior && version.compare(field(old, "shortVersionString"), options: .numeric) == .orderedDescending)
+        else { fail("Version and build must increase for a new feed") }
     }
     print("PASS: signed MixGlide \(version) (\(build)) feed, download URL and DMG")
 }

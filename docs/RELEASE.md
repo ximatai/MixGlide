@@ -15,7 +15,7 @@ For an app change, launch the candidate, open the mixer, try the changed behavio
 | Panel, menus or shortcuts | Try the affected entry points, first click, keyboard focus and Esc. Check VoiceOver for changed controls. For window recall, use `./Tests/run-panel-recall.sh` with existing event access and `./Tools/DesignPreview/render.sh --first-click`. |
 | Audio processing, routing or lifecycle | Run the [two-source listening check](五分钟真机验收.md). Check affected outputs for leakage, unexpected gain and recovery on exit. Exercise browsers for attribution changes, reconnect for device changes and sleep/wake for session changes. |
 | Permissions, first launch or stored settings | Test the affected consent, denial or upgrade path. Use a clean account for first-run behavior and confirm existing preferences survive migration. |
-| Packaging, signing, entitlements or updater | Use a signed draft. Check installation in a separate account before publishing. For updater changes, [test the upgrade](#test-an-upgrade) from a previous signed build once the feed is live. |
+| Packaging, signing, entitlements or updater | Use a locally signed candidate. Check installation in a separate account before publishing. For updater changes, [test the upgrade](#test-an-upgrade) from a previous signed build once the feed is live. |
 
 For changes to OS compatibility or core audio routing, cover both the minimum and current macOS versions. Stop testing if sound unexpectedly gets louder or leaks to another output.
 
@@ -27,7 +27,7 @@ Configure a [Developer ID Application identity](https://developer.apple.com/help
 
 ### Build on the signing Mac
 
-Start from a clean checkout of the approved main commit. Set `TEAM_ID` to the team identifier. Create the version tag once, after final approval of the source. Optionally set `UPDATE_NOTES` to an absolute path to a reviewed bilingual UTF-8 plain text summary to embed in the signed update. The following commands use the active `asc` profile. The signing Mac for the first preview used `asc` 7.13.0.
+Start from a clean checkout of the approved main commit. Set `TEAM_ID` to the team identifier. Keep the tag local for testing. Pushing it starts a separate production build and automatic public rollout. Optionally set `UPDATE_NOTES` to an absolute path to a reviewed bilingual UTF-8 plain text summary to embed in the signed update. The following commands use the active `asc` profile. The signing Mac for the first preview used `asc` 7.13.0.
 
 ```sh
 version="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
@@ -45,36 +45,9 @@ To use Apple's command-line tool instead, set `NOTARY_PROFILE` to the name of an
 
 Both modes build from a fresh export of the tagged commit, rerun the offline tests and archive Release. The script signs the app with a secure timestamp, requests Apple notarization, staples the ticket, creates a DMG with the license and Applications shortcut, signs and notarizes the image, then verifies the mounted app and checksum. After verification, the pinned `generate_appcast` tool signs the final DMG bytes and embeds a signature in `appcast.xml`. Review the first Keychain access prompt on the signing Mac. The package script checks both signatures against the pinned public key. Editing the feed or replacing the DMG invalidates the signatures. The app and image are sent to Apple. Nothing is published to GitHub by this command. For a failed `notarytool` submission, inspect the submission ID in the package directory and use `xcrun notarytool log` with the same profile.
 
-### Verify and publish
+### Verify the local package
 
-Set `PACKAGE_DIR` to the package directory printed above and `NOTES` to the reviewed release notes file. Attach exactly the DMG, SHA256SUMS and signed appcast.xml. Leave the archive, intermediate ZIP and notarization responses on the signing Mac. The example creates a stable draft. For a public preview add `--prerelease --latest=false` and list outstanding tests in the notes. Keep the existing public download link working until publication, then update both READMEs to point to the verified DMG.
-
-```sh
-git push origin "refs/tags/v$version"
-gh release create "v$version" --verify-tag --draft \
-  --target "$(git rev-parse HEAD)" --title "MixGlide $version" \
-  --notes-file "$NOTES" "$PACKAGE_DIR/MixGlide-$version-arm64.dmg" "$PACKAGE_DIR/SHA256SUMS" \
-  "$PACKAGE_DIR/appcast.xml"
-```
-
-Wait for tag CI. In **Actions → Verify GitHub Release → Run workflow**, select main, enter the tag and leave **Publish the verified draft** off. The [verifier](../scripts/verify-release.sh) checks the exact Git commit, latest push CI, tag, draft assets, hashes, expected team, notarization tickets, Gatekeeper, the nested Sparkle binaries, both Ed25519 signatures and the exact versioned download URL. It checks the draft again after validation, including its title, notes and pre-release setting. Publication preserves the draft's pre-release setting. Published versions should retain the tag so that the matching source is available.
-
-The verification job requires production approval. Only after explicit publication approval, rerun that workflow with **Publish the verified draft** on. It repeats verification before publishing. Confirm the public release page, source links, DMG download and checksum. Update any remaining pre-release notices in both READMEs. There is no automatic upload from a pull request or beta build.
-
-### Offer a verified release to installed users
-
-The update feed reaches every opted-in user, including when you select a preview. The 0.3.0 preview requires one manual upgrade.
-
-1. Before the first rollout, enable **Settings → Pages → Build and deployment → Source → GitHub Actions** on the public repository. Reserve this Pages site for the update feed. Each deployment replaces the site with just `appcast.xml`. Confirm that the URL in `scripts/updates.plist` matches the site before shipping an updater-enabled build.
-2. After approving a rollout, run [Publish signed update feed](../.github/workflows/updates.yml) on main and select the exact public release tag for the current source. Use **First deployment only** exclusively for the initial 404. The workflow downloads public assets, verifies the DMG and signed XML, then checks the prior signed build number. It accepts an identical feed on retry. A different feed requires a higher build number. A failed check stops deployment.
-3. The workflow checks the SHA-256 of the XML served at the app's configured URL after deployment. A mismatch fails the workflow but does not undo the deployment. If this happens, compare the live feed to the original package before retrying.
-
-```sh
-url="$(plutil -extract SUFeedURL raw scripts/updates.plist)"
-curl -fsS "$url" -o "$PACKAGE_DIR/live.xml"
-cmp "$PACKAGE_DIR/live.xml" "$PACKAGE_DIR/appcast.xml"
-swift scripts/verify-appcast.swift "$PACKAGE_DIR"
-```
+Run `swift scripts/verify-appcast.swift "$PACKAGE_DIR"` and `./scripts/verify-dmg.sh "$PACKAGE_DIR/MixGlide-$version-arm64.dmg" "$TEAM_ID"`. Use [cloud distribution](CLOUD-RELEASE.md#release) for publication. Do not upload a competing draft.
 
 ## Test an upgrade
 

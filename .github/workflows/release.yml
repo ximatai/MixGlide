@@ -1,17 +1,8 @@
 name: Verify GitHub Release
 
 on:
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing release tag at the tip of main (for example v0.3.0)
-        required: true
-        type: string
-      publish:
-        description: Publish the verified draft
-        required: true
-        type: boolean
-        default: false
+  workflow_call:
+  workflow_dispatch: # Resume from the original protected tag only.
 
 permissions: {}
 
@@ -21,7 +12,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.repository == 'ximatai/MixGlide' && github.ref == 'refs/heads/main'
+    if: github.repository == 'ximatai/MixGlide' && github.ref_protected && startsWith(github.ref, 'refs/tags/v')
     runs-on: xcode-27
     timeout-minutes: 10
     environment: production
@@ -36,7 +27,8 @@ jobs:
       - name: Verify the draft against this commit and the expected signing team
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ github.ref_name }}
           SIGNING_TEAM: ${{ vars.MIXGLIDE_TEAM_ID }}
-          PUBLISH: ${{ inputs.publish }}
+          EXPECT_STABLE: "1"
+          PUBLISH: "true"
         run: ./scripts/verify-release.sh
