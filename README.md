@@ -18,7 +18,7 @@ Turn down a browser without interrupting your music. Send one player to a differ
 
 ## Get started
 
-**[Download MixGlide 0.4.0 for Apple Silicon](https://github.com/ximatai/MixGlide/releases/download/v0.4.0/MixGlide-0.4.0-arm64.dmg)** · [Release notes and checksums](https://github.com/ximatai/MixGlide/releases/tag/v0.4.0)
+**[Download MixGlide 0.4.1 for Apple Silicon](https://github.com/ximatai/MixGlide/releases/download/v0.4.1/MixGlide-0.4.1-arm64.dmg)** · [Release notes and checksums](https://github.com/ximatai/MixGlide/releases/tag/v0.4.1)
 
 MixGlide requires macOS 26 or later. The app and disk image are signed with Developer ID and notarized by Apple. Quit any running copy, open the DMG and drag MixGlide to Applications. You can also [build from source](#build-from-source).
 
