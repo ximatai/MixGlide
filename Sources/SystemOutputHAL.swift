@@ -58,19 +58,23 @@ import Synchronization
               (try? HAL.value(object, kAudioDevicePropertyDeviceIsAlive, UInt32(0))) == 1,
               let uid = try? HAL.string(object, kAudioDevicePropertyDeviceUID), !uid.isEmpty, !AudioManagementPolicy.isMixerOutput(uid),
               let name = try? HAL.string(object, kAudioObjectPropertyName), !name.isEmpty else { return nil }
-        let device = SystemOutputDevice(objectID: object, uid: uid)
         let transport = try? HAL.value(object, kAudioDevicePropertyTransportType, UInt32(0))
         let streams = try? HAL.ids(object, kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeOutput)
         let unsupported: Set<UInt32> = [kAudioDeviceTransportTypeUnknown, kAudioDeviceTransportTypeVirtual,
                                         kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeAirPlay]
         let native = transport.map { !unsupported.contains($0) } == true
             && streams?.isEmpty == false && AudioManagementPolicy.supportsVolumeControl(uid)
-        let volume: Float32? = native ? try? readSettable(object, kAudioDevicePropertyVolumeScalar, Float32(0)) : nil
+        let device = SystemOutputDevice(objectID: object, uid: uid)
+        let volume = native ? OutputVolumeControl.read { control in
+            guard HAL.canWriteVolume(object, control: control) else { return nil }
+            return try? HAL.value(object, control.selector, Float32(0), scope: kAudioDevicePropertyScopeOutput)
+        } : nil
         let mute: UInt32? = native ? try? readSettable(object, kAudioDevicePropertyMute, UInt32(0)) : nil
         guard HAL.defaultOutput() == object else { return nil }
         return SystemOutputReading(device: device, name: name,
-                                   volume: volume.flatMap { $0.isFinite && (0...1).contains($0) ? Double($0) : nil },
-                                   muted: mute.flatMap { $0 <= 1 ? $0 == 1 : nil })
+                                   volume: volume?.value,
+                                   muted: mute.flatMap { $0 <= 1 ? $0 == 1 : nil },
+                                   volumeControl: volume?.control ?? .main)
     }
 
     func outputInventory() -> SystemOutputInventory? {
@@ -122,7 +126,9 @@ import Synchronization
 
     func monitor(_ reading: SystemOutputReading?) -> SystemOutputMonitoring {
         var requested: Set<AudioObjectPropertySelector> = []
-        if reading?.volume != nil { requested.insert(kAudioDevicePropertyVolumeScalar) }
+        if let control = reading?.activeControl {
+            requested.insert(control.selector)
+        }
         if reading?.muted != nil { requested.insert(kAudioDevicePropertyMute) }
         // Do not cache a failed registration as a working subscription.
         if watchedDevice == reading?.device, watchedProperties == requested,
@@ -147,7 +153,7 @@ import Synchronization
         for selector in requested {
             if let listener = listen(device.objectID, output(selector), topology: false) {
                 deviceListeners.append(listener)
-                if selector == kAudioDevicePropertyVolumeScalar { monitoring.volume = true }
+                if selector == reading?.activeControl?.selector { monitoring.volume = true }
                 if selector == kAudioDevicePropertyMute { monitoring.mute = true }
             }
         }
@@ -158,8 +164,10 @@ import Synchronization
         guard epoch == topologyEpoch, let live = read(), live.device == device else { return false }
         switch change {
         case let .volume(value):
-            guard live.volume != nil, value.isFinite, (0...1).contains(value) else { return false }
-            return set(Float32(value), device: device, selector: kAudioDevicePropertyVolumeScalar, epoch: epoch)
+            guard let control = live.activeControl, monitoring.volume,
+                  device == watchedDevice, watchedProperties.contains(control.selector),
+                  value.isFinite, (0...1).contains(value) else { return false }
+            return set(Float32(value), device: device, selector: control.selector, epoch: epoch)
         case let .mute(muted):
             guard live.muted != nil else { return false }
             return set(UInt32(muted ? 1 : 0), device: device, selector: kAudioDevicePropertyMute, epoch: epoch)

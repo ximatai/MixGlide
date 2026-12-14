@@ -66,6 +66,7 @@ import Foundation
 @main @MainActor struct SystemOutputChecks {
     static func main() async {
         checkSpeakerObservation()
+        checkVolumeControlFallback()
         await checkSelection()
         checkVolumeAndMute()
         checkSoftwareVolume()
@@ -83,6 +84,58 @@ import Foundation
             guard ContinuousClock.now < deadline else { fatalError("Timed out waiting for \(description)") }
             try? await Task.sleep(for: .milliseconds(5))
         }
+    }
+
+    private static func checkVolumeControlFallback() {
+        let main = OutputVolumeControl.read { _ in 0.25 }
+        assert(main?.control == .main && main?.value == 0.25)
+        for invalid: Float? in [nil, .nan, .infinity, -1, 2] {
+            let fallback = OutputVolumeControl.read { $0 == .main ? invalid : 0.3125 }
+            assert(fallback?.control == .virtualMain && fallback?.value == 0.3125)
+        }
+        assert(OutputVolumeControl.read { _ in nil } == nil)
+        let mock = MockSystemOutput()
+        let model = SystemOutputModel(backend: mock)
+        let device = SystemOutputDevice(objectID: 1, uid: "A")
+        mock.reading = SystemOutputReading(device: device, name: "A", volume: 0.3125, muted: false)
+        mock.inventory = SystemOutputInventory(options: [.init(uid: "A", name: "A"),
+                                                        .init(uid: "B", name: "B")], canSetDefault: true)
+        var registrations = 0
+        mock.monitorHook = {
+            registrations += 1
+            mock.reading?.volumeControl = .virtualMain
+        }
+        model.start()
+        mock.monitorHook = nil
+        let token = model.state.token!
+        let selection = model.state.selectionToken!
+        assert(registrations == 2 && model.state.volume == 0.3125)
+        assert(model.setVolume(0.5, token: token))
+        mock.reading?.volumeControl = .main
+        assert(!model.setVolume(0.6, token: token) && mock.writes.count == 1)
+        assert(model.state.token != token && model.setVolume(0.4, token: model.state.token!))
+        assert(model.state.selectionToken == selection)
+        mock.afterSwitchWrite = { mock.reading?.volumeControl = .virtualMain }
+        model.selectOutput(uid: "B", expectedToken: selection)
+        assert(model.state.switchPending && model.state.issue == nil)
+        mock.reading = .init(device: .init(objectID: 2, uid: "B"), name: "B", volume: 0.5, muted: false)
+        mock.publish()
+        assert(model.state.defaultUID == "B" && !model.state.switchPending && model.state.issue == nil)
+        registrations = 0
+        mock.monitorHook = {
+            registrations += 1
+            mock.reading?.volumeControl = registrations == 1 ? .virtualMain : .main
+        }
+        mock.publish()
+        assert(registrations == 2 && model.state.volume == nil && model.state.muted == false)
+        mock.monitorHook = nil
+        mock.publish()
+        assert(model.state.volume == 0.5)
+        mock.monitoring.volume = false
+        mock.publish()
+        assert(model.state.volume == nil && model.state.muted == false)
+        model.stop()
+        print("PASS: virtual volume fallback, bounded listener recovery, stale gestures and pending switches")
     }
 
     private static func checkSpeakerObservation() {
