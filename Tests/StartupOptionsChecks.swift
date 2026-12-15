@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import ServiceManagement
 
 @main @MainActor struct StartupOptionsChecks {
     static func main() throws {
@@ -43,12 +44,14 @@ import Carbon
         var login: LoginItemStatus = .off
         var loginChanges: [Bool] = []
         var failLogin = false
+        var ignoreLogin = false
         var hotkey: PanelShortcutRegistration = .conflict
         var attempts: [PanelKey] = []
         var unregisters = 0
         var stored: [Bool] = []
         let model = StartupOptions(canManageLogin: { installedHere }, readLogin: { login }, changeLogin: {
             loginChanges.append($0)
+            if ignoreLogin { return }
             if failLogin { throw Failure.fixture }
             login = $0 ? .approvalRequired : .off
         }, registerShortcut: { key in
@@ -103,6 +106,34 @@ import Carbon
         failLogin = false
         model.setLogin(false)
         assert(model.login == .off && !model.loginChangeFailed)
+        loginChanges.removeAll()
+        login = LoginItemStatus(.notFound)
+        model.refreshLogin()
+        model.setLogin(false)
+        assert(model.login == .missing && !model.login.isOn && loginChanges.isEmpty)
+        failLogin = true
+        model.setLogin(true)
+        assert(model.loginChangeFailed && loginChanges == [true])
+        failLogin = false
+        ignoreLogin = true
+        model.setLogin(true)
+        assert(model.loginChangeFailed && loginChanges == [true, true])
+        ignoreLogin = false
+        model.setLogin(true)
+        assert(model.login == .approvalRequired && !model.loginChangeFailed && loginChanges.count == 3)
+        model.setLogin(true)
+        login = .unavailable
+        model.setLogin(true)
+        model.setLogin(false)
+        assert(loginChanges.count == 3)
+        login = .missing
+        failLogin = true
+        model.setLogin(true)
+        assert(model.loginChangeFailed)
+        login = .enabled
+        model.refreshLogin()
+        assert(!model.loginChangeFailed && model.login.isOn && loginChanges.count == 4)
+        print("PASS: missing login record, explicit retry, status readback and external recovery")
         print("PASS: shortcut opt-in/conflict/cleanup, login approval, failed unregister, and temporary or moved app guard")
     }
 }

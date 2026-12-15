@@ -282,7 +282,7 @@ import ServiceManagement
         Section(L10n.text("Startup and Shortcuts")) {
             VStack(alignment: .leading, spacing: 6) {
                 Toggle(L10n.text("Launch at Login"), isOn: Binding(
-                    get: { options.login == .enabled || options.login == .approvalRequired },
+                    get: { options.login.isOn },
                     set: options.setLogin
                 ))
                 .disabled(!options.canManageLogin || options.login == .unavailable)
@@ -414,9 +414,14 @@ import ServiceManagement
         } else if options.login == .unavailable {
             Text(L10n.text("The login item is unavailable for this copy of MixGlide."))
         }
-        if options.loginChangeFailed { Text(L10n.text("Could not change launch at login.")) }
-        if options.login == .approvalRequired || options.loginChangeFailed ||
-            (options.canManageLogin && options.login == .unavailable) {
+        if options.canManageLogin && options.loginChangeFailed && options.login != .unavailable {
+            HStack {
+                Text(L10n.text("Could not change launch at login."))
+                Button(L10n.text("Retry")) { options.setLogin(!options.login.isOn) }
+                    .buttonStyle(.bordered).controlSize(.small)
+            }
+        }
+        if options.canManageLogin && (options.login == .approvalRequired || options.login == .unavailable) {
             Button(L10n.text("Open Login Items Settings")) { SMAppService.openSystemSettingsLoginItems() }
                 .buttonStyle(.bordered).controlSize(.small).foregroundStyle(.primary)
         }

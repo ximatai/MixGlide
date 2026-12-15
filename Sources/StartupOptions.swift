@@ -4,7 +4,21 @@ import ServiceManagement
 import SwiftUI
 
 enum PanelShortcutRegistration: Equatable { case registered, conflict, unavailable }
-enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailable }
+enum LoginItemStatus: Equatable {
+    case off, missing, enabled, approvalRequired, unavailable
+
+    init(_ status: SMAppService.Status) {
+        switch status {
+        case .notRegistered: self = .off
+        case .notFound: self = .missing
+        case .enabled: self = .enabled
+        case .requiresApproval: self = .approvalRequired
+        @unknown default: self = .unavailable
+        }
+    }
+
+    var isOn: Bool { self == .enabled || self == .approvalRequired }
+}
 
 // Carbon registers physical key positions. Store only the key code and modifiers.
 @MainActor struct PanelKey: Equatable {
@@ -153,24 +167,21 @@ enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailab
         return nil
     }
 
-    func refreshLogin() { login = readLogin() }
+    func refreshLogin() {
+        let current = readLogin()
+        if current.isOn != login.isOn { loginChangeFailed = false }
+        login = current
+    }
 
     func setLogin(_ enabled: Bool) {
         guard canManageLogin else { return }
         refreshLogin()
-        if enabled {
-            guard login == .off else { return }
-        } else {
-            guard login == .enabled || login == .approvalRequired else { return }
-        }
-        loginChangeFailed = false
-        do { try changeLogin(enabled) }
-        catch {
-            refreshLogin()
-            loginChangeFailed = enabled ? login != .enabled && login != .approvalRequired : login != .off
-            return
-        }
+        guard login != .unavailable, login.isOn != enabled else { return }
+        // A missing record can be registered on explicit opt-in. Never repair it on refresh.
+        // A concurrent change can satisfy the request even if the operation throws.
+        try? changeLogin(enabled)
         refreshLogin()
+        loginChangeFailed = login.isOn != enabled || login == .unavailable
     }
 
     func stop() { unregisterShortcut() }
@@ -182,13 +193,7 @@ enum LoginItemStatus: Equatable { case off, enabled, approvalRequired, unavailab
             installedInApplications(Bundle.main.bundleURL) &&
                 Bundle.main.executableURL.map { FileManager.default.fileExists(atPath: $0.path) } == true
         }, readLogin: {
-            switch service.status {
-            case .notRegistered: .off
-            case .enabled: .enabled
-            case .requiresApproval: .approvalRequired
-            case .notFound: .unavailable
-            @unknown default: .unavailable
-            }
+            LoginItemStatus(service.status)
         }, changeLogin: { enabled in
             if enabled { try service.register() }
             else { try service.unregister() }
