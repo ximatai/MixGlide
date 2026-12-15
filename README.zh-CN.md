@@ -18,7 +18,7 @@
 
 ## 开始使用
 
-**[下载 MixGlide 0.4.2 正式版](https://github.com/ximatai/MixGlide/releases/download/v0.4.2/MixGlide-0.4.2-arm64.dmg)** · [版本说明与校验和](https://github.com/ximatai/MixGlide/releases/tag/v0.4.2)
+**[下载 MixGlide 0.4.3 正式版](https://github.com/ximatai/MixGlide/releases/download/v0.4.3/MixGlide-0.4.3-arm64.dmg)** · [版本说明与校验和](https://github.com/ximatai/MixGlide/releases/tag/v0.4.3)
 
 需要搭载 Apple 芯片、运行 macOS 26 或更高版本的 Mac。应用和安装包均已完成 Developer ID 签名和 Apple 公证。先退出正在运行的旧版，打开 DMG，将 MixGlide 拖到「应用程序」。也可以[从源码构建](#从源码构建)。
 
