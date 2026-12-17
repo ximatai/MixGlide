@@ -20,6 +20,7 @@ enum RouteAndDSPChecks {
         try checkUpgrade()
         try checkProcessOwners()
         try checkSystemProcessVisibility()
+        try checkApplicationOpening()
         await checkMixerExperience()
         checkScanCadenceAndObservations()
         try checkIssuePresentation()
@@ -862,6 +863,30 @@ enum RouteAndDSPChecks {
         restored.muted = false
         restored.volume = 0
         try require(restored.customized && restored.gain == 0, "A zero-volume slider value must remain a customization.")
+    }
+
+    private static func checkApplicationOpening() throws {
+        let id = "test.mixglide.player"
+        let first = URL(fileURLWithPath: "/Applications/Player.app")
+        let second = URL(fileURLWithPath: "/Applications/Another Player.app")
+        let live = AudioApp(id: id, name: "Player", url: second, processes: [8], active: true, sourceDevices: [])
+        let favorite = AudioApp(id: id, name: "Player", processes: [], active: false, sourceDevices: [])
+        func target(_ app: AudioApp, pinned: Bool, running: [URL], installed: URL? = nil) -> URL? {
+            MixerAppLauncher.target(for: app, pinned: pinned, running: running) { $0 == id ? installed : nil }
+        }
+        try require(target(live, pinned: false, running: [first, second]) == second, "Prefer the observed running copy")
+        try require(target(favorite, pinned: true, running: [second], installed: first) == second,
+                    "A silent favorite should reopen the running copy")
+        try require(target(favorite, pinned: true, running: [], installed: first) == first,
+                    "Look up an offline favorite by bundle identifier")
+        try require(target(favorite, pinned: true, running: []) == nil &&
+                    target(live, pinned: false, running: [], installed: first) == nil,
+                    "Do not guess a missing target or restart a stale non-favorite")
+        for blocked in ["com.apple.WebKit.unresolved.123", "com.aruistar.mixglide", "com.hd838a.RemoteMic"] {
+            let app = AudioApp(id: blocked, name: "Player", processes: [], active: false, sourceDevices: [])
+            try require(target(app, pinned: true, running: [first]) == nil, "Never open a protected or unresolved row")
+        }
+        print("PASS: running, silent, offline, missing and excluded app targets")
     }
 
     private static func checkSystemProcessVisibility() throws {

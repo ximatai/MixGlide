@@ -19,6 +19,14 @@ struct MixerPreferencesStore {
     private let routesKey = "MixGlide.Preferences.v1"
     private let pinsKey = "MixGlide.PinnedApplications.v1"
     private let orderKey = "MixGlide.PinnedOrder.v1"
+    private let manualOrderKey = "MixGlide.ManualAppOrder.v1"
+    var manualOrder: ManualAppOrder {
+        get { read(manualOrderKey) ?? ManualAppOrder() }
+        nonmutating set {
+            if newValue.isEmpty { defaults.removeObject(forKey: manualOrderKey) }
+            else { write(newValue, key: manualOrderKey) }
+        }
+    }
     private let scenesKey = "MixGlide.VolumeScenes.v1"
     private let memoryKey = "MixGlide.DeviceVolumes.v1"
     private let guideKey = "MixGlide.IntroductionDismissed.v1"

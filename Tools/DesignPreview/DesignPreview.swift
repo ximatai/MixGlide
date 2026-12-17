@@ -155,6 +155,7 @@ struct Preference {
 
     func preference(_ app: AudioApp) -> Preference {
         #if PRODUCTION_PANEL
+        if let trackedVolume { return Preference(volume: trackedVolume) }
         if showOutputComparison && apps.first?.id == "safari" {
             switch app.id {
             case "safari": return Preference(volume: 65)
@@ -253,6 +254,25 @@ struct Preference {
     func deleteVolumeScene(_ id: UUID) {}
     func applyVolumeScene(_ preview: VolumeScenePreview) async -> VolumeSceneApplyResult { .unavailable }
 
+    @Published var hasManualOrder = false
+    private var originalApps: [AudioApp]?
+    func moveApp(_ id: String, relativeTo anchor: String, after: Bool, snapshot: [AudioApp]) {
+        if originalApps == nil { originalApps = apps }
+        let app = apps.remove(at: apps.firstIndex { $0.id == id }!)
+        apps.insert(app, at: apps.firstIndex { $0.id == anchor }! + (after ? 1 : 0))
+        hasManualOrder = true
+    }
+    func resetAppOrder() {
+        if let originalApps { apps = originalApps }
+        originalApps = nil
+        hasManualOrder = false
+    }
+    var openedApps: [String] = []
+    func openApplication(_ id: String) async -> Bool {
+        openedApps.append(id)
+        return true
+    }
+    @Published var trackedVolume: Double?
     var edits: [Double] = []
     var editedIDs: [String] = []
     var ended = 0
@@ -262,6 +282,7 @@ struct Preference {
     func setVolume(for app: AudioApp, to value: Double, gesture: UUID? = nil) {
         editedIDs.append(app.id)
         edits.append(value)
+        if trackedVolume != nil { trackedVolume = value }
     }
     func toggleMute(for app: AudioApp) { mutes.append(app.id) }
     func undoAudioChange(onSceneRejected: @escaping @MainActor () -> Void = {}) {}
@@ -376,20 +397,32 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
 
 @main @MainActor struct DesignPreview {
     #if PRODUCTION_PANEL
-    // Each target gets a fresh host and exactly one click, without a mouseMoved
-    // event or a warm-up click. A menu that immediately dismisses is a failure.
+    private static func findWheel(_ view: NSView) -> MixerVolumeWheel.WheelView? {
+        if let wheel = view as? MixerVolumeWheel.WheelView { return wheel }
+        return view.subviews.lazy.compactMap(findWheel).first
+    }
+
+    // Each target gets a fresh host without a warm-up click. A menu that immediately dismisses fails.
     private static func verifyFirstMenuClick(_ target: String) throws {
         let stacked = target == "classic-long-badge"
         let badge = target.hasSuffix("badge")
         let navigation = target == "status-navigation-wait"
         let model = MixerModel(previewOutputName: badge ? "DELL U2520DR" : nil,
                                reference: badge || navigation, longDevice: stacked)
+        if target == "status-classic-slider" {
+            model.apps = [model.apps[0]]
+            model.trackedVolume = 100
+        }
+        if target == "status-order" {
+            let count = Int((NSScreen.screens.map { $0.visibleFrame.height }.max() ?? 900) / 46) + 5
+            model.apps = (0..<count).map { AudioApp(id: "row-\($0)", name: "Player \($0)") }
+        }
         if stacked { model.toggleLiveMeters() }
         if target.hasSuffix("header-empty") { model.apps.removeAll() }
         model.enabled = true
         model.showRouteIssues = false
         model.showOutputComparison = badge
-        if target.hasPrefix("classic") { model.appearance.layout = .classic }
+        if target.contains("classic") { model.appearance.layout = .classic }
         let reading = SystemOutputReading(device: SystemOutputDevice(objectID: 1, uid: "speaker"),
                                           name: "Speakers", volume: 0.42, muted: false)
         let backend = PreviewSystemOutputBackend(reading: reading, options: [
@@ -460,6 +493,100 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             }
             print("PASS: stable output slider", target, original)
         }
+        if target == "status-order", let mixer = window as? MixerStatusPanel {
+            for detached in [false, true] {
+                model.appearance.layout = detached ? .classic : .capsule
+                mixer.setDetached(detached)
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+                let layout = model.appearance.layout
+                guard let wheel = findWheel(host), let offset = wheel.input?.offset else { exit(1) }
+                let viewport = wheel.convert(wheel.bounds, to: nil)
+                // Switching layouts can leave a partial row at the bottom. Grab a fully visible name.
+                let index = detached ? Int(floor((offset + viewport.height) / layout.rowHeight)) - 1 : 0
+                let start = viewport.maxY + offset - (CGFloat(index) + 0.5) * layout.rowHeight
+                let end = detached ? viewport.maxY - 4 : viewport.minY + 4
+                let id = model.apps[index].id
+                func send(_ type: NSEvent.EventType, _ y: CGFloat) {
+                    let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: 90, y: y),
+                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                    window.sendEvent(event)
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+                }
+                send(.leftMouseDown, start)
+                send(.leftMouseDragged, (start + end) / 2)
+                send(.leftMouseDragged, end)
+                let edge = detached ? 0 : CGFloat(model.apps.count) * layout.rowHeight - viewport.height
+                for _ in 0..<100 {
+                    if let current = wheel.input?.offset, abs(current - edge) < 1 { break }
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+                }
+                send(.leftMouseUp, end)
+                guard (detached ? model.apps.first : model.apps.last)?.id == id, model.hasManualOrder,
+                      model.edits.isEmpty, model.mutes.isEmpty, model.openedApps.isEmpty, backend.writes.isEmpty else {
+                    print("FAIL: edge scroll", layout, window.frame, model.apps.map(\.id)); exit(1)
+                }
+                print("PASS: reorder beyond viewport", layout, detached)
+            }
+            return
+        }
+        if target == "status-classic-slider" {
+            let y = model.appearance.layout.verticalInset + model.appearance.layout.rowHeight / 2
+            func send(_ type: NSEvent.EventType, _ x: CGFloat, _ dy: CGFloat = 0) {
+                let point = CGPoint(x: x, y: y + dy)
+                let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                window.sendEvent(event)
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.04))
+            }
+            func switchLayout(to layout: MixerAppearance.Layout) {
+                let frame = window.frame
+                let detached = (window as? MixerStatusPanel)?.placement.detached == true
+                let point = CGPoint(x: frame.width - (model.appearance.layout == .classic ? 35 : 30),
+                                    y: frame.height - (detached ? PanelPlacement.gripHeight + 26 : 32))
+                guard let button = host.hitTest(host.superview?.convert(point, from: nil) ?? point) as? NSPopUpButton
+                else { print("FAIL: missing header button", point); exit(1) }
+                NotificationCenter.default.post(name: NSPopUpButton.willPopUpNotification, object: button)
+                let title = layout == .classic ? L10n.text("Switch to Classic Layout") : L10n.text("Switch to Capsule Layout")
+                guard let menu = button.menu else { exit(1) }
+                menu.update()
+                let index = menu.indexOfItem(withTitle: title)
+                guard index >= 0 else { print("FAIL: missing layout action", title); exit(1) }
+                menu.performActionForItem(at: index)
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+                guard model.appearance.layout == layout, window.isVisible, window.frame.width == layout.panelWidth,
+                      window.frame.maxY == frame.maxY, (window as? MixerStatusPanel)?.placement.detached == detached,
+                      model.edits.isEmpty, model.trackedVolume == 100 else {
+                    print("FAIL: layout switch", title, frame, window.frame); exit(1)
+                }
+                print("PASS: layout switch", title, detached, window.frame)
+            }
+            for dy: CGFloat in [0, 9, -9, 13, -13] {
+                if dy == 13 {
+                    (window as? MixerStatusPanel)?.setDetached(true)
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+                }
+                if dy == 9 || dy == 13 {
+                    switchLayout(to: .capsule)
+                    switchLayout(to: .classic)
+                }
+                let previous = model.ended
+                send(.leftMouseDown, 397, dy)
+                guard model.trackedVolume == 100 else { print("FAIL: thumb jumped on press"); exit(1) }
+                for x: CGFloat in [370, 330, 260, 350, 425] { send(.leftMouseDragged, x, dy) }
+                send(.leftMouseUp, 425, dy)
+                guard model.edits.count >= 5, model.edits.contains(0), model.edits.last == 100,
+                      model.ended == previous + 1, Set(model.editedIDs) == ["quicktime"],
+                      model.mutes.isEmpty, model.openedApps.isEmpty, backend.writes.isEmpty else {
+                    print("FAIL: classic slider", dy, model.edits, model.ended, model.editedIDs)
+                    exit(1)
+                }
+                print("PASS: classic slider drag", dy, model.edits)
+                model.edits.removeAll()
+            }
+            return
+        }
         if navigation {
             // Exercise the header's default focus using only the preview mixer.
             func arrow(_ code: UInt16, _ key: String, modifiers: NSEvent.ModifierFlags = []) {
@@ -474,6 +601,24 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 }
             }
             arrow(125, "\u{F701}") // down to Music
+            // Drag Chat while Music still owns the keyboard selection.
+            let y = model.appearance.layout.verticalInset + 1.5 * model.appearance.layout.rowHeight
+            func drag(_ type: NSEvent.EventType, _ dy: CGFloat) {
+                let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: 80, y: y + dy),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                window.sendEvent(event)
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.08))
+            }
+            drag(.leftMouseDown, 0)
+            drag(.leftMouseDragged, 40)
+            precondition(findWheel(host)?.input?.blocked == true)
+            arrow(123, "\u{F702}")
+            arrow(125, "\u{F701}")
+            arrow(53, "\u{1b}")
+            drag(.leftMouseUp, 40)
+            precondition(window.isVisible && !model.hasManualOrder && model.edits.isEmpty)
+            print("PASS: dragging blocks keyboard changes to another row and Esc restores navigation")
             arrow(123, "\u{F702}", modifiers: .shift)
             arrow(123, "\u{F702}") // left by one step
             guard model.editedIDs == ["music"], model.edits == [34], model.ended == 1,
@@ -487,11 +632,11 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         let point: CGPoint
         switch target {
         case "mute", "mute-edge", "classic-mute-edge":
-            let classic = target.hasPrefix("classic")
-            let inset: CGFloat = target == "mute" ? 70 : (classic ? 68 : 60)
-            point = CGPoint(x: size.width - inset, y: size.height - (classic ? 34 : 26))
-        case "status-header", "status-header-wait":
-            point = host.convert(CGPoint(x: size.width - 30, y: host.isFlipped ? 32 : size.height - 32), to: nil)
+            let classic = target.contains("classic")
+            let inset: CGFloat = target == "mute" ? 70 : (classic ? 65 : 60)
+            point = CGPoint(x: size.width - inset, y: size.height - 26)
+        case "status-header", "status-classic-header", "status-header-wait", "status-classic-header-wait":
+            point = host.convert(CGPoint(x: size.width - (target.contains("classic") ? 35 : 30), y: host.isFlipped ? 32 : size.height - 32), to: nil)
         case "row", "classic": point = CGPoint(x: target == "classic" ? 253 : size.width - 94, y: model.appearance.layout.verticalInset + 1.5 * model.appearance.layout.rowHeight)
         case "classic-long-badge":
             point = CGPoint(x: 120, y: model.appearance.layout.verticalInset + 2.5 * model.appearance.layout.rowHeight - 10)
@@ -500,7 +645,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                             y: model.appearance.layout.verticalInset + 2.5 * model.appearance.layout.rowHeight)
         case "output": point = CGPoint(x: 86, y: size.height - 26)
         case "header-empty": point = CGPoint(x: size.width - 40, y: size.height - 16)
-        case "classic-header-empty": point = CGPoint(x: size.width - 25, y: size.height - 44)
+        case "classic-header-empty": point = CGPoint(x: size.width - 25, y: size.height - 36)
         default: point = CGPoint(x: size.width - 30, y: size.height - 26)
         }
         @MainActor final class Tracker: NSObject {
@@ -542,13 +687,35 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
         }
+        // sendEvent and hitTest bypass WindowServer's choice of destination.
+        // Check the real window at the dots, their padding and the header gap.
+        func verifyWindowTarget(detached: Bool) {
+            let frame = window.frame
+            let center = CGPoint(x: frame.maxX - (target.contains("classic") ? 35 : 30), y: frame.maxY - (detached ? PanelPlacement.gripHeight : 6) - 26)
+            for dx in [-13, -7, 0, 7, 13] {
+                for dy in [-13, -7, 0, 7, 13] {
+                    let p = CGPoint(x: center.x + CGFloat(dx), y: center.y + CGFloat(dy))
+                    guard NSWindow.windowNumber(at: p, belowWindowWithWindowNumber: 0) == window.windowNumber else {
+                        print("FAIL: menu click would reach another window", detached, dx, dy)
+                        exit(1)
+                    }
+                }
+            }
+            let gap = CGPoint(x: frame.midX, y: center.y - 20)
+            guard NSWindow.windowNumber(at: gap, belowWindowWithWindowNumber: 0) == window.windowNumber else {
+                print("FAIL: mixer header gap lets clicks through"); exit(1)
+            }
+            print("PASS: window owns menu and header gap", detached ? "floating" : "anchored")
+        }
+        // Preserve the immediate first-click case without waiting for composition.
+        if target.hasSuffix("header-wait") { verifyWindowTarget(detached: false) }
         let down = event(.leftMouseDown)
         let hit = host.hitTest(host.superview?.convert(point, from: nil) ?? point)
         if target.contains("header") {
             // Check the actual AppKit hit target, including the space next to mute.
-            let classic = target.hasPrefix("classic")
+            let classic = target.contains("classic")
             let center = size.width - (classic ? 35 : 30)
-            let y = size.height - (classic ? 34 : (status == nil ? 26 : 32))
+            let y = size.height - (status == nil ? 26 : 32)
             guard let button = hit as? NSPopUpButton,
                   button.convert(button.bounds, to: nil) == CGRect(x: center - 14, y: y - 14, width: 28, height: 28) else {
                 print("FAIL: unexpected native menu bounds", hit as Any)
@@ -594,7 +761,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             print("FAIL: first click", target, tracker.stayedOpen, tracker.undoVisible, tracker.settingsShortcut as Any)
             exit(1)
         }
-        if target == "status-header", let floating = window as? MixerStatusPanel {
+        if target.hasPrefix("status-"), target.hasSuffix("-header"), let floating = window as? MixerStatusPanel {
             guard let menu = tracker.detachMenu else { print("FAIL: missing detach action"); exit(1) }
             let anchored = window.frame
             menu.performActionForItem(at: menu.indexOfItem(withTitle: L10n.text("Switch to Floating Window")))
@@ -603,6 +770,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                   window.collectionBehavior.contains(.canJoinAllSpaces), window.frame.height > anchored.height else {
                 print("FAIL: menu did not detach mixer", window.frame); exit(1)
             }
+            verifyWindowTarget(detached: true)
             func send(_ type: NSEvent.EventType, _ p: CGPoint) {
                 let event = NSEvent.mouseEvent(with: type, location: window.convertPoint(fromScreen: p),
                                                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -610,14 +778,39 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                                                clickCount: 1, pressure: 1)!
                 window.sendEvent(event)
             }
-            func clickGrip(inset: CGFloat) {
-                let point = CGPoint(x: window.frame.maxX - inset, y: window.frame.maxY - 14)
+            let inset = PanelGrip.sideInset
+            let width: CGFloat = 28
+            let top = window.frame.maxY - 2
+            let closeX = window.frame.minX + inset
+            let returnX = window.frame.maxX - inset - width
+            let pinX = returnX - width
+            // Sample every point in the declared hit boxes, including the
+            // corners outside the smaller circular hover highlight.
+            for (name, left) in [("close", closeX), ("pin", pinX), ("return", returnX)] {
+                for y in 0..<24 {
+                    for x in 0..<Int(width) {
+                        let point = CGPoint(x: left + CGFloat(x) + 0.5, y: top - CGFloat(y) - 0.5)
+                        guard NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == window.windowNumber else {
+                            print("FAIL: floating control click-through", target, name, x, y)
+                            exit(1)
+                        }
+                    }
+                }
+            }
+            print("PASS: window owns all three 28 × 24 floating controls", target)
+            func clickGrip(_ point: CGPoint) {
                 send(.leftMouseDown, point)
                 send(.leftMouseUp, point)
                 RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
             }
+            if target == "status-classic-header" {
+                clickGrip(CGPoint(x: closeX + 1, y: top - 1))
+                guard !window.isVisible else { print("FAIL: outer corner did not close mixer"); exit(1) }
+                print("PASS: first click opened", target, "and outer corner closed floating mixer")
+                return
+            }
             let detachedFrame = window.frame
-            clickGrip(inset: 51)
+            clickGrip(CGPoint(x: pinX + 1, y: top - 1))
             guard window.level == .normal, floating.placement.detached, window.frame == detachedFrame else {
                 print("FAIL: pin should only lower the window level"); exit(1)
             }
@@ -657,7 +850,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                   model.edits.isEmpty, backend.writes.isEmpty else {
                 print("FAIL: drag, volume isolation or Space change", anchored, dragged, window.frame); exit(1)
             }
-            clickGrip(inset: 51)
+            clickGrip(CGPoint(x: dragged.maxX - inset - 1.5 * width, y: dragged.maxY - 14))
             guard window.level == .floating, floating.placement.detached, window.frame == dragged else {
                 print("FAIL: pin should only raise the window level"); exit(1)
             }
@@ -670,7 +863,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             }
             model.objectWillChange.send()
             model.apps = apps
-            clickGrip(inset: 23)
+            clickGrip(CGPoint(x: window.frame.maxX - inset - 1, y: window.frame.maxY - 3))
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
             guard window.frame == anchored, window.level == .statusBar else {
                 print("FAIL: return button did not restore anchor", anchored, window.frame); exit(1)
@@ -686,6 +879,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 print("FAIL: resizing must preserve the anchor", before, window.frame)
                 exit(1)
             }
+            verifyWindowTarget(detached: false)
             if target.hasSuffix("-wait") {
                 // A Space switch should dismiss the panel only after the last submenu ends.
                 let parent = NSMenu(), child = NSMenu()
@@ -849,13 +1043,72 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             print("PASS: meter layout", style)
         }
         let y = model.appearance.layout.verticalInset + model.appearance.layout.rowHeight * 1.5 // Third row from the top.
-        func send(_ type: NSEvent.EventType, _ x: CGFloat, dy: CGFloat = 0) throws {
+        func send(_ type: NSEvent.EventType, _ x: CGFloat, dy: CGFloat = 0, clicks: Int = 1) throws {
             guard let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: y + dy), modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { throw NSError(domain: "Pointer", code: 1) }
+                context: nil, eventNumber: 1, clickCount: clicks, pressure: 1) else { throw NSError(domain: "Pointer", code: 1) }
             window.sendEvent(event)
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.025))
         }
+        func doubleClick(_ x: CGFloat, row: CGFloat) throws {
+            for n in 1...2 {
+                try send(.leftMouseDown, x, dy: row * model.appearance.layout.rowHeight, clicks: n)
+                try send(.leftMouseUp, x, dy: row * model.appearance.layout.rowHeight, clicks: n)
+            }
+        }
+        let initial = model.apps.map(\.id)
+        func move(_ row: CGFloat, by distance: CGFloat) throws {
+            let start = row * model.appearance.layout.rowHeight
+            try send(.leftMouseDown, 90, dy: start)
+            try send(.leftMouseDragged, 90, dy: start - distance * 0.3)
+            try send(.leftMouseDragged, 108, dy: start - distance)
+            try send(.leftMouseUp, 108, dy: start - distance)
+        }
+        try send(.leftMouseDown, 90)
+        try send(.leftMouseDragged, 90, dy: -40)
+        guard let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)
+        else { throw NSError(domain: "CancelOrder", code: 1) }
+        NSApp.sendEvent(escape)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        try send(.leftMouseDragged, 145, dy: -48)
+        try send(.leftMouseUp, 145, dy: -48)
+        guard window.isVisible, !model.hasManualOrder, model.apps.map(\.id) == initial else {
+            print("FAIL: Esc during reorder", classic, model.apps.map(\.id)); exit(1)
+        }
+        print("PASS: Escape aborts reorder and keeps mixer open", classic)
+        try move(0, by: 48)
+        guard model.apps.map(\.id) == ["quicktime", "archive", "music", "safari"] else {
+            print("FAIL: ordinary reorder", classic, model.apps.map(\.id), model.edits); exit(1)
+        }
+        try move(1, by: -48)
+        guard model.apps.map(\.id) == ["archive", "quicktime", "music", "safari"] else {
+            print("FAIL: favorite reorder", classic, model.apps.map(\.id)); exit(1)
+        }
+        try move(0, by: -48)
+        precondition(model.apps.map(\.id) == ["archive", "quicktime", "music", "safari"])
+        let menu = root.previewMenu(for: nil)
+        menu.update()
+        let reset = menu.indexOfItem(withTitle: L10n.text("Restore Default Order"))
+        guard reset >= 0 else { print("FAIL: missing restore order"); exit(1) }
+        menu.performActionForItem(at: reset)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        precondition(!model.hasManualOrder && model.apps.map(\.id) == initial && model.edits.isEmpty && model.mutes.isEmpty && model.openedApps.isEmpty)
+        print("PASS: ordinary and favorite drag, group boundary and reset", classic)
+        precondition(model.isOfflineFavorite(model.apps[1]))
+        try doubleClick(90, row: 0)
+        try doubleClick(90, row: 1)
+        try doubleClick(160, row: 0)
+        if classic { try doubleClick(50, row: 0) }
+        let expected = ["safari", "archive", "safari"] + (classic ? ["safari"] : [])
+        guard model.openedApps == expected, model.edits.isEmpty, model.mutes.isEmpty else {
+            print("FAIL: double-click", classic, model.openedApps, model.edits, model.mutes)
+            exit(1)
+        }
+        defer { precondition(model.openedApps == expected, "Audio controls must not open applications") }
+        print("PASS: double-click opens running and offline favorite rows without audio edits", classic)
+        let nextRow = -model.appearance.layout.rowHeight
         if classic {
             try send(.leftMouseDown, 335)
             try send(.leftMouseDragged, 290)
@@ -864,55 +1117,51 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             guard let value = model.edits.last, value < 62, value > 0, model.ended == 1 else {
                 throw NSError(domain: "ClassicDrag", code: 4)
             }
-            print("PASS: classic slider receives pointer drag through its decorative overlay")
-            return
-        }
-        try send(.leftMouseDown, 270)
-        try send(.leftMouseUp, 270)
-        guard model.edits.isEmpty else { throw NSError(domain: "CapsuleClick", code: 3) }
-        try send(.leftMouseDown, 320)
-        try send(.leftMouseDragged, 300)
-        try send(.leftMouseDragged, 278)
-        try send(.leftMouseUp, 278)
-        print("Capsule drag: \(model.edits), completed gestures: \(model.ended)")
-        guard model.edits.last == 52, model.ended == 1 else { throw NSError(domain: "CapsuleDrag", code: 1) }
-        for x: CGFloat in [meters ? 24 : 100, 50, 346, 390] {
-            let before = model.ended
-            try send(.leftMouseDown, x)
-            try send(.leftMouseDragged, x - 10)
-            try send(.leftMouseUp, x - 10)
-            print("Drag from x=\(x), edits=\(model.edits), ended=\(model.ended), mutes=\(model.mutes)")
-            guard model.ended == before + 1, model.edits.last == 60, model.mutes.isEmpty else {
-                throw NSError(domain: "WholeRowDrag", code: Int(x))
+            print("PASS: classic slider receives pointer drag after opening apps")
+        } else {
+            try send(.leftMouseDown, 270)
+            try send(.leftMouseUp, 270)
+            guard model.edits.isEmpty else { throw NSError(domain: "CapsuleClick", code: 3) }
+            try send(.leftMouseDown, 320)
+            try send(.leftMouseDragged, 300)
+            try send(.leftMouseDragged, 278)
+            try send(.leftMouseUp, 278)
+            print("Capsule drag: \(model.edits), completed gestures: \(model.ended)")
+            guard model.edits.last == 52, model.ended == 1 else { throw NSError(domain: "CapsuleDrag", code: 1) }
+            for x: CGFloat in [meters ? 24 : 100, 50, 346, 390] {
+                let before = model.ended
+                try send(.leftMouseDown, x)
+                try send(.leftMouseDragged, x - 10)
+                try send(.leftMouseUp, x - 10)
+                print("Drag from x=\(x), edits=\(model.edits), ended=\(model.ended), mutes=\(model.mutes)")
+                guard model.ended == before + 1, model.edits.last == 60, model.mutes.isEmpty else {
+                    throw NSError(domain: "WholeRowDrag", code: Int(x))
+                }
             }
-        }
-        let count = model.edits.count
-        try send(.leftMouseDown, 50)
-        try send(.leftMouseUp, 50)
-        guard model.mutes == ["safari"], model.edits.count == count else { throw NSError(domain: "CapsuleMute", code: 2) }
-        try send(.leftMouseDown, 320)
-        try send(.leftMouseDragged, 321, dy: 12)
-        try send(.leftMouseDragged, 360, dy: 18)
-        try send(.leftMouseUp, 360, dy: 18)
-        guard model.edits.count == count, Set(model.editedIDs) == ["safari"] else {
-            throw NSError(domain: "VerticalDrag", code: 5)
-        }
-        let nextRow = -model.appearance.layout.rowHeight
-        try send(.leftMouseDown, 320, dy: nextRow)
-        try send(.leftMouseDragged, 337, dy: nextRow)
-        try send(.leftMouseDragged, 369)
-        try send(.leftMouseUp, 369)
-        guard model.edits.count > count, model.editedIDs.dropFirst(count).allSatisfy({ $0 == "music" }),
-              model.ended == 6 else { throw NSError(domain: "RowTarget", code: 6) }
-        print("PASS: whole-row drag, icon click, vertical guard and stable target across rows")
-        func findWheel(_ view: NSView) -> CapsuleWheel.WheelView? {
-            if let wheel = view as? CapsuleWheel.WheelView { return wheel }
-            return view.subviews.lazy.compactMap(findWheel).first
+            let count = model.edits.count
+            try send(.leftMouseDown, 50)
+            try send(.leftMouseUp, 50)
+            guard model.mutes == ["safari"], model.edits.count == count else { throw NSError(domain: "CapsuleMute", code: 2) }
+            try send(.leftMouseDown, 320)
+            try send(.leftMouseDragged, 321, dy: 12)
+            try send(.leftMouseDragged, 360, dy: 18)
+            try send(.leftMouseUp, 360, dy: 18)
+            guard model.edits.count == count, Set(model.editedIDs) == ["safari"] else {
+                throw NSError(domain: "VerticalDrag", code: 5)
+            }
+            try send(.leftMouseDown, 320, dy: nextRow)
+            try send(.leftMouseDragged, 337, dy: nextRow)
+            try send(.leftMouseDragged, 369)
+            try send(.leftMouseUp, 369)
+            guard model.edits.count > count, model.editedIDs.dropFirst(count).allSatisfy({ $0 == "music" }),
+                  model.ended == 6 else { throw NSError(domain: "RowTarget", code: 6) }
+            print("PASS: whole-row drag, icon click, vertical guard and stable target across rows")
         }
         guard let wheel = findWheel(host) else { throw NSError(domain: "MissingWheel", code: 1) }
-        func scroll(_ lines: Int32, _ dy: CGFloat = 0, momentum: Bool = false) throws -> Bool {
+        func scroll(_ lines: Int32, _ dy: CGFloat = 0, momentum: Bool = false, option: Bool = false) throws -> Bool {
             guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
                                    wheel1: lines, wheel2: 0, wheel3: 0) else { throw NSError(domain: "Wheel", code: 1) }
+            cg.flags = option ? .maskAlternate : []
             if momentum { cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 1) }
             guard let event = NSEvent(cgEvent: cg) else { throw NSError(domain: "Wheel", code: 2) }
             let point = wheel.convert(CGPoint(x: 320, y: y + dy), from: nil)
@@ -920,6 +1169,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         }
         guard wheel.input?.blocked == false else { throw NSError(domain: "EditorOpenedAfterDrag", code: 1) }
         let before = model.edits.count
+        let completed = model.ended
         let up = try scroll(1)
         let down = try scroll(-1)
         _ = try scroll(1, nextRow, momentum: true)
@@ -928,16 +1178,28 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         wheel.finish()
         print("Wheel", wheel.bounds, model.editedIDs.dropFirst(before), model.edits.dropFirst(before), model.ended)
         guard up, down, !gap, other, Array(model.editedIDs.dropFirst(before)) == ["safari", "safari", "music"],
-              Array(model.edits.dropFirst(before)) == [64, 60, 33], model.ended == 8 else {
+              Array(model.edits.dropFirst(before)) == [64, 60, 33], model.ended == completed + 2 else {
             throw NSError(domain: "WheelTarget", code: 3)
         }
-        try send(.leftMouseDown, 390)
-        try send(.leftMouseUp, 390)
+        // After the list scrolls by one row, the same point should edit Music.
+        let passThrough = try scroll(1, option: true)
+        let original = wheel.input
+        wheel.input = MixerVolumeWheel(model: model, rows: model.apps, layout: model.appearance.layout,
+                                       offset: -nextRow, blocked: false)
+        let shifted = try scroll(1)
+        wheel.finish()
+        wheel.input = original
+        guard !passThrough, shifted, model.edits.count == before + 4, model.editedIDs.last == "music",
+              model.edits.last == 37 else { throw NSError(domain: "WheelOffset", code: 1) }
+        let percentX: CGFloat = classic ? 440 : 390
+        try send(.leftMouseDown, percentX)
+        try send(.leftMouseUp, percentX)
         guard wheel.input?.blocked == true else { throw NSError(domain: "MissingVolumeEditor", code: 1) }
         _ = try scroll(-1)
-        guard model.edits.count == before + 3 else { throw NSError(domain: "WheelInEditor", code: 1) }
-        print("PASS: capsule wheel direction, grouping, momentum, gaps, row targeting and editor guard")
+        guard model.edits.count == before + 4 else { throw NSError(domain: "WheelInEditor", code: 1) }
+        print("PASS: wheel direction, grouping, momentum, gaps, row targeting and editor guard", model.appearance.layout)
         let many = MixerModel()
+        many.appearance.layout = model.appearance.layout
         many.apps = (0..<10).map { AudioApp(id: "row-\($0)", name: "Row \($0)") }
         many.enabled = true
         many.showRouteIssues = false
@@ -948,7 +1210,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             return NSHostingView(rootView: panel).fittingSize.height
         }
         let tall = fitted(900), short = fitted(550)
-        guard tall == size.height + 6 * MixerAppearance.Layout.capsule.rowHeight, short < 550, short < tall else {
+        guard tall == size.height + 6 * many.appearance.layout.rowHeight, short < 550, short < tall else {
             throw NSError(domain: "WheelPanelHeight", code: 4)
         }
         print("PASS: ten rows expand to", tall, "and fit a short display at", short)
@@ -994,6 +1256,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             precondition(titles(nil).contains(L10n.text("View Releases on GitHub")))
             updates.previewDistribution()
             let header = titles(nil)
+            precondition(!header.contains(L10n.text("Restore Default Order")))
             let check = L10n.text("Check for Updates…")
             let offer = L10n.text("Update to %@…", "1.2.3")
             precondition(header.suffix(3) == [L10n.text("Settings…"), check, L10n.text("Quit MixGlide")])
@@ -1014,7 +1277,11 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             model.toggleLiveMeters()
             for layout in [MixerAppearance.Layout.classic, .capsule] {
                 model.appearance.layout = layout
-                precondition(!titles(nil).contains(L10n.text("Level Style")))
+                let items = titles(nil)
+                let classic = L10n.text("Switch to Classic Layout")
+                let capsule = L10n.text("Switch to Capsule Layout")
+                precondition(items.filter { $0 == classic || $0 == capsule } == [layout == .classic ? capsule : classic])
+                precondition(!items.contains(L10n.text("Level Style")))
             }
             print("PASS: meter styles stay in settings")
             model.showMeterPermissionGuidance = true
@@ -1036,7 +1303,8 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                   routed.dropLast().last == L10n.text("Restore App Defaults…"),
                   pinned.last == L10n.text("Ignore This App…"),
                   routed.last == L10n.text("Ignore This App…"),
-                  routed.dropFirst().first == L10n.text("Follow System"),
+                  routed.dropFirst().first == L10n.text("Open %@", model.apps[1].name),
+                  routed.dropFirst(2).first == L10n.text("Follow System"),
                   routed.contains(L10n.text("Remember Volume by Device")),
                   routed.contains(L10n.text("Reset Volume")) else {
                 print("FAIL: menu hierarchy"); exit(1)
@@ -1067,8 +1335,9 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 let idle = try bitmap("")
                 for (suffix, row) in [("-hover", 3), ("-devicehover", 1), ("-pinhover", 0)] {
                     let active = try bitmap(suffix)
-                    let height = Int(layout == "classic" ? MixerAppearance.Layout.classic.rowHeight : MixerAppearance.Layout.capsule.rowHeight)
-                    let start = idle.pixelsHigh - 2 * ((layout == "classic" ? 14 : 10) + (4 - row) * height)
+                    let metrics: MixerAppearance.Layout = layout == "classic" ? .classic : .capsule
+                    let height = Int(metrics.rowHeight)
+                    let start = idle.pixelsHigh - 2 * (Int(metrics.verticalInset) + (4 - row) * height)
                     guard active.pixelsWide == idle.pixelsWide, active.pixelsHigh == idle.pixelsHigh,
                           active.bytesPerRow == idle.bytesPerRow, let a = idle.bitmapData, let b = active.bitmapData else {
                         throw NSError(domain: "HoverSize", code: row)

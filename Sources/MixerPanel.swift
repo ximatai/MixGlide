@@ -98,6 +98,50 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
     }
 }
 
+/// Keep the source row mounted during the drag. Only its neighbors move into the gap.
+private struct RowMove {
+    let rows: [AudioApp]
+    let source: Int
+    let indices: [String: Int]
+    let range: ClosedRange<Int>
+    let height: CGFloat
+    let initialScroll: CGFloat
+    var translation: CGFloat = 0
+    var id: String { rows[source].id }
+
+    func displacement(scroll: CGFloat) -> CGFloat {
+        min(CGFloat(range.upperBound - source) * height,
+            max(CGFloat(range.lowerBound - source) * height, translation + scroll - initialScroll))
+    }
+
+    func destination(scroll: CGFloat) -> Int {
+        source + Int((displacement(scroll: scroll) / height).rounded())
+    }
+
+    // At the viewport edge, reveal one more row at a time within this group.
+    func scrollTarget(scroll: CGFloat, viewport: CGFloat) -> Int? {
+        let center = (CGFloat(source) + 0.5) * height - initialScroll + translation
+        if center < height / 2, scroll > 0 {
+            let previous = Int(ceil(scroll / height)) - 1
+            return range.contains(previous) ? previous : nil
+        }
+        if center > viewport - height / 2 {
+            let next = Int(floor((scroll + viewport) / height))
+            return range.contains(next) ? next : nil
+        }
+        return nil
+    }
+
+    func offset(for id: String, scroll: CGFloat) -> CGFloat {
+        if id == self.id { return displacement(scroll: scroll) }
+        guard let index = indices[id] else { return 0 }
+        let end = destination(scroll: scroll)
+        if index > source && index <= end { return -height }
+        if index < source && index >= end { return height }
+        return 0
+    }
+}
+
 @MainActor struct MixerPanel: View {
     @ObservedObject var model: MixerModel
     @Environment(PanelPlacement.self) private var placement: PanelPlacement?
@@ -110,6 +154,8 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
     var dismissPanel: (() -> Void)?
     var screenHeight: CGFloat = NSScreen.main?.visibleFrame.height ?? 800
     @State private var listOffset: CGFloat = 0
+    @State private var rowMove: RowMove?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragRows: [AudioApp]?
     @State private var selectedAppID: AudioApp.ID?
     @State private var volumeKeySequence = MixerVolumeKeySequence()
@@ -139,7 +185,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
     @Environment(\.colorScheme) private var panelScheme
     private var ramp: ThemeColor.Ramp { model.appearance.themeColor.ramp(in: panelScheme) }
 
-    private var rows: [AudioApp] { dragRows ?? model.apps }
+    private var rows: [AudioApp] { rowMove?.rows ?? dragRows ?? model.apps }
     private var selectedRow: AudioApp? { rows.first { $0.id == selectedAppID } ?? rows.first }
     private var rowNavigationFocused: Bool { focusedControl == .navigation }
 
@@ -149,7 +195,8 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
         .overlay(alignment: .top) {
             if let placement, placement.detached { PanelGrip(placement: placement, accent: ramp.accent) }
         }
-        .background(MixerSurface())
+        // Standalone preview hosts have no window glass to composite against.
+        .background { if placement == nil { Color(nsColor: .windowBackgroundColor) } }
         .environment(\.mixerRamp, ramp)
         .tint(model.appearance.themeColor.controlTint)
         .preferredColorScheme(model.appearance.palette.scheme)
@@ -158,6 +205,8 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
             if let deadline { await expireActivity(at: deadline) }
         }
         .onAppear(perform: panelDidActivate)
+        .onChange(of: model.appearance.layout) { _, _ in rowMove = nil }
+        .onChange(of: model.sceneChangePending) { _, pending in if pending { rowMove = nil } }
         .onDisappear {
             selectedAppID = nil
             focusedIssueRowID = nil
@@ -194,8 +243,9 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
             Text(L10n.text("Audio may return to its original volume on this device."))
         }
         .background {
-            MixerWindowDeactivationObserver(onActivate: panelDidActivate,
-                                           onDeactivate: panelDidDeactivate, onClose: panelDidClose)
+            MixerWindowObserver(onActivate: panelDidActivate,
+                                onDeactivate: panelDidDeactivate, onClose: panelDidClose,
+                                cancelMove: rowMove == nil ? nil : { rowMove = nil })
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -300,6 +350,64 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
         }
     }
 
+    private func handleMove(_ event: RowMoveEvent, app: AudioApp) {
+        switch event {
+        case .begin:
+            guard rowMove == nil, dragRows == nil, volumeDraft == nil, !model.needsConsent,
+                  !model.sceneChangePending, let source = model.apps.firstIndex(where: { $0.id == app.id }) else { return }
+            let group = model.apps.indices.filter {
+                model.apps[$0].controllable && model.isPinned(model.apps[$0]) == model.isPinned(app)
+            }
+            guard let first = group.first, let last = group.last, first != last else { return }
+            finishArrowVolumeGesture()
+            let indices = Dictionary(uniqueKeysWithValues: model.apps.enumerated().map { ($0.element.id, $0.offset) })
+            rowMove = RowMove(rows: model.apps, source: source, indices: indices, range: first...last,
+                              height: model.appearance.layout.rowHeight, initialScroll: listOffset)
+        case .update(let distance):
+            if rowMove?.id == app.id { rowMove?.translation = distance }
+        case .drop:
+            guard let move = rowMove, move.id == app.id else { return }
+            let end = move.destination(scroll: listOffset)
+            rowMove = nil
+            if end != move.source {
+                // Keep the drop in view when keyboard navigation follows the list.
+                if rowNavigationFocused { selectedAppID = app.id }
+                model.moveApp(app.id, relativeTo: move.rows[end].id, after: end > move.source, snapshot: move.rows)
+            }
+        case .cancel:
+            if rowMove?.id == app.id { rowMove = nil }
+        }
+    }
+
+    private func panelRow(_ app: AudioApp, compact: Bool, active: Bool, selected: Bool,
+                          movable: Bool, proxy: ScrollViewProxy) -> some View {
+        let moving = rowMove?.id == app.id
+        let offset = rowMove?.offset(for: app.id, scroll: listOffset) ?? 0
+        let shape = RoundedRectangle(cornerRadius: model.appearance.layout == .capsule ? 20 : 10)
+        return AppRow(model: model, app: app, compact: compact,
+                      audioStreamActive: active, keyboardSelected: selected, focusedControl: $focusedControl,
+                      volumeDraft: $volumeDraft, dragRowsFrozen: dragRows != nil,
+                      onTogglePin: { togglePin(for: app, using: proxy) },
+                      onEditingVolume: { editing in
+                          if editing { finishArrowVolumeGesture() }
+                          dragRows = editing ? model.apps : nil
+                      },
+                      onMoveRow: movable ? { handleMove($0, app: app) } : nil)
+            .background {
+                if moving {
+                    shape.fill(.regularMaterial)
+                        .overlay(shape.strokeBorder(ramp.accent.opacity(0.45)))
+                        .shadow(color: .black.opacity(0.22), radius: 4, y: 2)
+                        .frame(height: model.appearance.layout.controlHeight)
+                        .padding(.horizontal, 5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .offset(y: offset)
+            .animation(moving || reduceMotion || rowMove == nil ? nil : .easeOut(duration: 0.14), value: offset)
+            .zIndex(moving ? 1 : 0)
+    }
+
     private func panelContent(compact: Bool, proxy: ScrollViewProxy) -> some View {
         let rows = rows
         let activeAudioStreamIDs = activeAudioStreamIDs
@@ -310,12 +418,13 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
         let extra = model.globalError != nil || model.permissionNotice != nil || (model.showIntroduction && !model.enabled) ? 100 : 0
         let height = placement?.contentHeight ?? screenHeight
         let available = max(model.appearance.layout.rowHeight, height - 114 - CGFloat(extra))
-        let limit = capsule ? available : (placement?.detached == true ? min(420, available) : 420)
-        let overflow = fullHeight > limit
+        let overflow = fullHeight > available
+        let reveal = overflow ? rowMove?.scrollTarget(scroll: listOffset, viewport: available) : nil
+        let groups = Dictionary(grouping: rows.filter(\.controllable), by: model.isPinned)
 
-        return VStack(alignment: .leading, spacing: capsule ? 6 : 8) {
+        return VStack(alignment: .leading, spacing: 6) {
             header
-            Divider().opacity(capsule ? 0.65 : 1).padding(.horizontal, capsule ? 5 : 3)
+                .padding(.bottom, 4)
             if model.showIntroduction && !model.enabled && model.globalError == nil { introduction }
             if let error = model.globalError {
                 Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
@@ -341,31 +450,31 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(rows) { app in
-                            AppRow(model: model, app: app, compact: compact,
-                                   audioStreamActive: activeAudioStreamIDs.contains(app.id),
-                                   keyboardSelected: keyboardSelection == app.id, focusedControl: $focusedControl,
-                                   volumeDraft: $volumeDraft, dragRowsFrozen: dragRows != nil,
-                                   onTogglePin: { togglePin(for: app, using: proxy) },
-                                   onEditingVolume: { editing in
-                                       if editing { finishArrowVolumeGesture() }
-                                       dragRows = editing ? model.apps : nil
-                                   })
+                            panelRow(app, compact: compact, active: activeAudioStreamIDs.contains(app.id),
+                                     selected: keyboardSelection == app.id,
+                                     movable: app.controllable && (groups[model.isPinned(app)]?.count ?? 0) > 1,
+                                     proxy: proxy)
                                 .id(app.id)
                         }
                     }
                 }
-                .frame(height: min(limit, fullHeight))
-                .scrollDisabled(capsule && !overflow)
-                .scrollIndicators(capsule && !overflow ? .hidden : .automatic)
+                .frame(height: min(available, fullHeight))
+                .task(id: reveal) {
+                    guard let reveal, rows.indices.contains(reveal) else { return }
+                    do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
+                    guard let move = rowMove, move.scrollTarget(scroll: listOffset, viewport: available) == reveal else { return }
+                    proxy.scrollTo(rows[reveal].id, anchor: CGFloat(reveal) * move.height < listOffset ? .top : .bottom)
+                }
+                .scrollDisabled(!overflow)
+                .scrollIndicators(overflow ? .automatic : .hidden)
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     geometry.contentOffset.y + geometry.contentInsets.top
                 } action: { _, offset in listOffset = offset }
                 .background {
-                    if capsule {
-                        CapsuleWheel(model: model, rows: rows, offset: overflow ? listOffset : 0,
-                                     blocked: volumeDraft != nil || dragRows != nil || arrowVolumeGesture != nil)
-                            .allowsHitTesting(false)
-                    }
+                    MixerVolumeWheel(model: model, rows: rows, layout: model.appearance.layout,
+                                     offset: overflow ? listOffset : 0,
+                                     blocked: volumeDraft != nil || dragRows != nil || arrowVolumeGesture != nil || rowMove != nil)
+                        .allowsHitTesting(false)
                 }
             }
         }
@@ -444,7 +553,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
 
     private var header: some View {
         let slim = model.appearance.layout == .capsule
-        return HStack(spacing: slim ? 5 : 8) {
+        return HStack(spacing: 5) {
             SystemOutputView(model: systemOutput, cancellationRevision: $systemOutputCancellationRevision,
                              controlsEnabled: !model.needsConsent, slim: slim, softwareOutput: model.softwareOutput,
                              savedVolumes: model.softwareVolumes,
@@ -461,7 +570,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
                 .frame(width: 28, height: 28)
                 .overlay {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: slim ? 13 : 14, weight: .semibold))
+                        .font(.system(size: 13, weight: .medium))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -482,7 +591,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
                 .help(actionNotice ?? L10n.text("MixGlide Actions"))
         }
         .padding(.horizontal, 9)
-        .frame(minHeight: slim ? 32 : 40)
+        .frame(minHeight: 32)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L10n.text("System Output"))
         .focusable()
@@ -536,8 +645,19 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
                     set: { if $0 != placement.alwaysOnTop { placement.toggleAlwaysOnTop() } }
                 ))
             }
-            Divider()
         }
+        let classic = model.appearance.layout == .classic
+        Button(classic ? L10n.text("Switch to Capsule Layout") : L10n.text("Switch to Classic Layout")) {
+            cancelVolumeInput()
+            model.appearance.layout = classic ? .capsule : .classic
+        }
+        if model.hasManualOrder {
+            Button(L10n.text("Restore Default Order")) {
+                cancelVolumeInput()
+                model.resetAppOrder()
+            }
+        }
+        Divider()
         Button(L10n.text("Volume Scenes…")) {
             cancelVolumeInput()
             if let showVolumeScenes { showVolumeScenes() }
@@ -676,6 +796,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
     }
 
     private func cancelVolumeInput() {
+        rowMove = nil
         volumeDraft = nil
         dragRows = nil
         finishArrowVolumeGesture()
@@ -733,16 +854,18 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
     }
 }
 
-private struct MixerWindowDeactivationObserver: NSViewRepresentable {
+private struct MixerWindowObserver: NSViewRepresentable {
     let onActivate: () -> Void
     let onDeactivate: () -> Void
     let onClose: () -> Void
+    let cancelMove: (() -> Void)?
 
     func makeNSView(context: Context) -> ObserverView {
         let view = ObserverView()
         view.onActivate = onActivate
         view.onDeactivate = onDeactivate
         view.onClose = onClose
+        view.cancelMove = cancelMove
         return view
     }
 
@@ -750,6 +873,7 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
         view.onActivate = onActivate
         view.onDeactivate = onDeactivate
         view.onClose = onClose
+        view.cancelMove = cancelMove
     }
 
     static func dismantleNSView(_ view: ObserverView, coordinator: ()) {
@@ -757,6 +881,7 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
         view.onActivate = nil
         view.onDeactivate = nil
         view.onClose = nil
+        view.cancelMove = nil
     }
 
     final class ObserverView: NSView {
@@ -764,6 +889,26 @@ private struct MixerWindowDeactivationObserver: NSViewRepresentable {
         var onDeactivate: (() -> Void)?
         var onClose: (() -> Void)?
         private weak var observedWindow: NSWindow?
+        private var keyMonitor: Any?
+        var cancelMove: (() -> Void)? {
+            didSet {
+                if cancelMove == nil {
+                    if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+                    keyMonitor = nil
+                } else if keyMonitor == nil {
+                    // The previous selection or its slider can still have keyboard focus.
+                    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                        guard let self, let window = self.window, event.window === window,
+                              let cancelMove = self.cancelMove else { return event }
+                        switch event.keyCode {
+                        case 53: cancelMove(); return nil
+                        case 123...126: return nil
+                        default: return event
+                        }
+                    }
+                }
+            }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()

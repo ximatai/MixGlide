@@ -1,16 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// One local monitor per visible capsule list. The view itself never intercepts clicks.
-struct CapsuleWheel: NSViewRepresentable {
+/// One local monitor per visible mixer list. The view itself never intercepts clicks.
+struct MixerVolumeWheel: NSViewRepresentable {
     let model: MixerModel
     let rows: [AudioApp]
+    let layout: MixerAppearance.Layout
     let offset: CGFloat
     let blocked: Bool
 
     func makeNSView(context: Context) -> WheelView { WheelView() }
 
     func updateNSView(_ view: WheelView, context: Context) {
+        if view.input?.layout != layout { view.finish() }
         view.input = self
     }
 
@@ -19,7 +21,7 @@ struct CapsuleWheel: NSViewRepresentable {
     }
 
     final class WheelView: NSView {
-        var input: CapsuleWheel?
+        var input: MixerVolumeWheel?
         private var monitor: Any?
         private var target: AudioApp.ID?
         private var gesture: UUID?
@@ -36,8 +38,7 @@ struct CapsuleWheel: NSViewRepresentable {
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
                 guard let self, let window = self.window, event.window === window else { return event }
                 guard event.type == .scrollWheel, window.isKeyWindow, window.isVisible,
-                      window.attachedSheet == nil, NSEvent.pressedMouseButtons == 0,
-                      event.modifierFlags.intersection([.option, .command, .control, .shift]).isEmpty else {
+                      window.attachedSheet == nil, NSEvent.pressedMouseButtons == 0 else {
                     self.finish()
                     return event
                 }
@@ -62,14 +63,19 @@ struct CapsuleWheel: NSViewRepresentable {
         }
 
         func consume(_ event: NSEvent, at point: CGPoint) -> Bool {
-            guard let input, bounds.contains(point), visibleRect.contains(point) else { finish(); return false }
-            let layout = MixerAppearance.Layout.capsule
+            // Leave modified scrolling to the list when rows exceed the screen.
+            guard let input, bounds.contains(point), visibleRect.contains(point),
+                  event.modifierFlags.intersection([.option, .command, .control, .shift]).isEmpty else {
+                finish()
+                return false
+            }
+            let layout = input.layout
             let y = point.y + input.offset
             let index = Int(floor(y / layout.rowHeight))
-            guard input.rows.indices.contains(index) else { return false }
+            guard input.rows.indices.contains(index) else { finish(); return false }
             let row = CGRect(x: 5, y: CGFloat(index) * layout.rowHeight + (layout.rowHeight - layout.controlHeight) / 2,
                              width: bounds.width - 10, height: layout.controlHeight)
-            let radius = layout.controlHeight / 2
+            let radius = layout == .capsule ? layout.controlHeight / 2 : 10
             guard NSBezierPath(roundedRect: row, xRadius: radius, yRadius: radius).contains(CGPoint(x: point.x, y: y)) else {
                 finish()
                 return false
