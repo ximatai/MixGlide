@@ -44,6 +44,8 @@ The dot beside the menu bar icon indicates that an audio session is still held. 
 
 MixGlide stores preferences locally, including app and device identifiers and names, app paths, volume and mute settings, routing, per-device memory, scenes, favorites, ignored apps, appearance and shortcut preferences. It requires no account, does not track you and does not upload your preferences.
 
+When you reorder apps outside Favorites, MixGlide saves the identifiers and order of apps in that group locally. Apps that appear during playback aren’t automatically added to the saved order. Choose **… → Restore Default Order** in the mixer header to clear the manual order for both groups.
+
 Choosing **Settings → General → Copy Diagnostics** places the version, processing status and aggregate counts on the system clipboard. The summary excludes audio, app and device names, and their identifiers. You decide whether to share it. macOS may retain local logs of audio formats and errors. MixGlide does not upload those logs.
 
 When you toggle an unpinned floating mixer, MixGlide checks window levels, opacity and bounds locally to detect overlap. This check captures no images and stores or transmits no window information.

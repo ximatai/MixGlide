@@ -18,7 +18,7 @@ Turn down a browser without interrupting your music. Send one player to a differ
 
 ## Get started
 
-**[Download MixGlide 0.4.3 for Apple Silicon](https://github.com/ximatai/MixGlide/releases/download/v0.4.3/MixGlide-0.4.3-arm64.dmg)** · [Release notes and checksums](https://github.com/ximatai/MixGlide/releases/tag/v0.4.3)
+**[Download MixGlide 0.5.0 for Apple Silicon](https://github.com/ximatai/MixGlide/releases/download/v0.5.0/MixGlide-0.5.0-arm64.dmg)** · [Release notes and checksums](https://github.com/ximatai/MixGlide/releases/tag/v0.5.0)
 
 MixGlide requires macOS 26 or later. The app and disk image are signed with Developer ID and notarized by Apple. Quit any running copy, open the DMG and drag MixGlide to Applications. You can also [build from source](#build-from-source).
 
@@ -36,7 +36,10 @@ Audio processing starts disabled on first use. A dot by the menu bar icon means 
 | --- | --- |
 | Keep the mixer visible | Choose **… → Switch to Floating Window**. Drag the top grip, toggle **Always on Top** with the pin or the **…** menu, or use the rightmost button to return to the menu bar. When an unpinned mixer is obscured by an ordinary window, use the menu bar icon or shortcut to bring it forward. Use it again to close. Reopening restores the mode, position and pin preference. |
 | Customize the panel shortcut | In Settings → General, click the pencil, press a new combination and enable the switch. The default is ⌃⇧⌘M. Press Esc to cancel recording. |
-| Adjust one app quickly | In Capsule, scroll over its row. Hold Option to scroll a long list. |
+| Adjust one app quickly | Scroll over its row in either layout. Hold Option to scroll a long list. |
+| Switch layouts | Use the **…** menu in the top-right corner to switch between Classic and Capsule. |
+| Open an app | Double-click its name to bring it forward or launch a favorite that’s closed. |
+| Reorder apps | Drag a name up or down within its group. Favorites stay on top. Press Esc to cancel or choose **… → Restore Default Order** in the header to reset both groups. |
 | Route an app or remember a level per output | Hover over the row and click **…** or its output name. Choose an eligible device or **Follow System**. |
 | Favorite or ignore an app | Choose **Add to Favorites** from the row menu to keep the app at the top and preset volume and mute while it’s closed. Removing a favorite preserves its volume. Manage favorites and ignored apps in **Settings → Apps**. |
 | Undo the last adjustment | With the mixer focused, press ⌘Z or use the header menu to undo the last app volume, mute or scene change. |
