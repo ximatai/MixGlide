@@ -67,6 +67,8 @@ import Combine
     private var policy = AudioManagementPolicy()
     @Published private(set) var ignoredApps: [String: String] = [:]
     private var pinnedOrder = PinnedOrder()
+    private var manualOrder = ManualAppOrder()
+    @Published private(set) var hasManualOrder = false
     @Published private var pinned: [String: PinnedApplication] = [:]
     private var discoveredApps: [AudioApp] = []
     private var consent: MixGlideConsent = .notAsked
@@ -95,6 +97,7 @@ import Combine
         let favorites = store.loadPins()
         pinned = favorites.pins
         pinnedOrder = favorites.order
+        manualOrder = store.manualOrder
         enabled = store.enabled
         if enabled { consent = .enabled }
         refreshVisibleApps()
@@ -139,6 +142,11 @@ import Combine
         }
         if cadence == .idle { next.tolerance = 0.5 }
         timer = next
+    }
+
+    func openApplication(_ id: AudioApp.ID) async -> Bool {
+        guard !closed, let app = apps.first(where: { $0.id == id }) else { return false }
+        return await MixerAppLauncher.open(app, pinned: isPinned(app))
     }
 
     func preference(_ app: AudioApp) -> Preference {
@@ -579,6 +587,20 @@ import Combine
         persistPins()
     }
 
+    func moveApp(_ id: String, relativeTo anchor: String, after: Bool, snapshot: [AudioApp]) {
+        guard !closed, !sceneChangePending, !needsConsent,
+              manualOrder.move(id, relativeTo: anchor, after: after, rows: apps, pins: pinnedOrder, snapshot: snapshot) else { return }
+        store.manualOrder = manualOrder
+        refreshVisibleApps()
+    }
+
+    func resetAppOrder() {
+        guard !closed, hasManualOrder else { return }
+        manualOrder = ManualAppOrder()
+        store.manualOrder = manualOrder
+        refreshVisibleApps()
+    }
+
     private func persistPins() {
         pinnedOrder = PinnedOrder(saved: pinnedOrder.ids, pins: pinned)
         store.savePins(pinned)
@@ -737,7 +759,11 @@ import Combine
         }
         let unidentified = discoveryKnown && !controllerSleeping && visibility.hasUnidentifiedWebAudio
         if unidentified != hasUnidentifiedWebAudio { hasUnidentifiedWebAudio = unidentified }
-        let rows = pinnedOrder.arrange(visible)
+        let previousOrder = manualOrder
+        let rows = manualOrder.arrange(visible, pins: pinnedOrder, previous: apps)
+        if manualOrder != previousOrder { store.manualOrder = manualOrder }
+        let custom = !manualOrder.isEmpty
+        if hasManualOrder != custom { hasManualOrder = custom }
         if apps != rows {
             displayedMeterIDs = Set(rows.lazy.filter { $0.controllable && !$0.processes.isEmpty }.map(\.id))
             apps = rows

@@ -76,10 +76,11 @@ if "struct MixerPanel:" not in panel:
     panel = production("Sources/MixerPanel.swift") + "\n" + production("Sources/AppRow.swift")
 # Older rows predate the required ramp argument. Only adapt the extracted baseline.
 if sys.argv[2]:
+    panel = panel.replace("CapsuleWheel(model: model, rows: rows,", "MixerVolumeWheel(model: model, rows: rows, layout: .capsule,")
     panel = panel.replace("CapsuleLevel(style:", "CapsuleLevel(ramp: ThemeColor.system.ramp(in: .light), style:")
 # Feed only the pointer state into the extracted production row.
 panel = panel.replace("private var panelWidth: CGFloat { model.appearance.layout.panelWidth }",
-                      "private var panelWidth: CGFloat = 440")
+                      "private var previewWidth: CGFloat?\n    private var panelWidth: CGFloat { previewWidth ?? model.appearance.layout.panelWidth }")
 panel = panel.replace("private var hovered: Bool { pointerInside }",
                       "private var hovered: Bool { model.previewHoveredID.map { $0 == app.id } ?? pointerInside }")
 panel = panel.replace("menuHovered ? 1 : 0.72", "(menuHovered || model.previewHoveredID == app.id) ? 1 : 0.72")
@@ -102,7 +103,7 @@ extension MixerPanel {
     init(previewModel: MixerModel, width: CGFloat, draft: MixerVolumeDraft?, previewSystemOutput: SystemOutputModel,
          previewUpdates: UpdateController = UpdateController()) {
         _model = ObservedObject(wrappedValue: previewModel)
-        panelWidth = width
+        previewWidth = width == previewModel.appearance.layout.panelWidth ? nil : width
         _volumeDraft = State(initialValue: draft)
         INJECT_SYSTEM_OUTPUT
     }
@@ -236,7 +237,7 @@ EXTRACT
   preview="$host/MacOS/DesignPreview"
   xcrun swiftc -D PRODUCTION_PANEL -target arm64-apple-macosx26.0 -swift-version 6 "$scratch/ProductionPanel.swift" \
     "$scratch/SceneProjection.swift" "$scratch/ProductionSceneView.swift" \
-    Sources/MixerStatusPanel.swift Sources/Localization.swift Sources/OutputProfile.swift Sources/StartupOptions.swift Sources/UpdateController.swift Sources/ManagedApp.swift Sources/MixerSettingsView.swift -framework Carbon -framework ServiceManagement Sources/VolumePercent.swift Sources/ProcessOutputActivity.swift Sources/SpectrumLayout.swift Sources/MixGlideMark.swift Sources/ThemeColor.swift Sources/MixerAppearance.swift Sources/CapsuleWheel.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
+    Sources/MixerStatusPanel.swift Sources/Localization.swift Sources/OutputProfile.swift Sources/StartupOptions.swift Sources/UpdateController.swift Sources/ManagedApp.swift Sources/MixerSettingsView.swift -framework Carbon -framework ServiceManagement Sources/VolumePercent.swift Sources/ProcessOutputActivity.swift Sources/SpectrumLayout.swift Sources/MixGlideMark.swift Sources/ThemeColor.swift Sources/MixerAppearance.swift Sources/MixerVolumeWheel.swift Sources/RouteNotice.swift Sources/MixerHoverFeedback.swift Sources/SystemOutputModel.swift "$scratch/ProductionSystemOutputView.swift" Tools/DesignPreview/DesignPreview.swift -o "$preview"
   if [[ "$1" == --readme ]]; then
     # Simulated apps only. Never use local review captures in documentation.
     mkdir -p "$out/readme"
@@ -278,7 +279,7 @@ EXTRACT
   fi
   if [[ "$1" == --first-click ]]; then
     result=0
-    for target in row classic badge classic-badge classic-long-badge header header-empty classic-header-empty mute mute-edge classic-mute-edge output status-header status-header-wait status-classic-header status-classic-header-wait status-navigation-wait; do
+    for target in row classic badge classic-badge classic-long-badge header header-empty classic-header-empty mute mute-edge classic-mute-edge output status-order status-classic-slider status-header status-header-wait status-classic-header status-classic-header-wait status-navigation-wait; do
       "$preview" verify-first-click "$target" || result=1
     done
     exit "$result"

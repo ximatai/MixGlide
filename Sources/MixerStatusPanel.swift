@@ -11,6 +11,7 @@ import SwiftUI
     fileprivate(set) var alwaysOnTop = true
     fileprivate var height: CGFloat = 0
     var contentHeight: CGFloat { height - (detached ? Self.gripHeight : 0) }
+    func closeIfTransient() { window?.closeIfTransient() }
     func toggleMode() { window?.setDetached(!detached) }
     func toggleAlwaysOnTop() { window?.toggleAlwaysOnTop() }
 }

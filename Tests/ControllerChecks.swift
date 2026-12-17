@@ -1255,7 +1255,53 @@ func checkRouteActivation() async {
     print("PASS: offline favorites keep order, preset volume and mute, rejoin once and retain volume after removal")
 }
 
+@MainActor private func checkManualAppOrder() async {
+    let suite = "local.mixglide.order." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = MixerPreferencesStore(defaults: defaults)
+    let hardware = TestHardware()
+    let a = AudioApp(id: "a", name: "Player", processes: [1], active: true, sourceDevices: [9])
+    let b = AudioApp(id: "b", name: "Player", processes: [2], active: true, sourceDevices: [9])
+    let c = AudioApp(id: "c", name: "Console", processes: [3], active: true, sourceDevices: [9])
+    hardware.inventory.withLock { $0 = [a, b] }
+    store.enabled = false
+    store.savePins(["x": PinnedApplication(name: "X"), "y": PinnedApplication(name: "Y")])
+    store.saveOrder(PinnedOrder(saved: ["y", "x"], pins: store.loadPins().pins))
+    let model = MixerModel(store: store, backend: hardware)
+    await waitForMixer { model.apps.count == 4 }
+    precondition(model.apps.map(\.id) == ["y", "x", "a", "b"])
+    model.moveApp("a", relativeTo: "y", after: false, snapshot: model.apps)
+    model.moveApp("a", relativeTo: "missing", after: false, snapshot: model.apps)
+    precondition(!model.hasManualOrder && store.manualOrder.isEmpty)
+    model.moveApp("y", relativeTo: "x", after: true, snapshot: model.apps)
+    model.moveApp("b", relativeTo: "a", after: false, snapshot: model.apps)
+    precondition(model.apps.map(\.id) == ["x", "y", "b", "a"] && model.hasManualOrder)
+    precondition(!model.canUndoAudioChange && model.preferences.isEmpty)
+    let savedOrder = store.manualOrder
+    await model.shutdown()
+    hardware.inventory.withLock { $0 = [a, c] }
+    let reopened = MixerModel(store: store, backend: hardware)
+    await waitForMixer { reopened.apps.count == 4 }
+    precondition(reopened.apps.map(\.id) == ["x", "y", "a", "c"])
+    hardware.inventory.withLock { $0 = [a, b, c] }
+    reopened.retryAll()
+    await waitForMixer { reopened.apps.count == 5 }
+    precondition(reopened.apps.map(\.id) == ["x", "y", "b", "a", "c"])
+    precondition(store.manualOrder == savedOrder, "Scans must not persist previously unseen apps")
+    reopened.resetAppOrder()
+    precondition(!reopened.hasManualOrder && store.manualOrder.isEmpty)
+    precondition(reopened.apps.map(\.id) == ["y", "x", "c", "a", "b"])
+    var order = ManualAppOrder()
+    precondition(order.move("c", relativeTo: "a", after: false, rows: [b,c,a], pins: PinnedOrder(), snapshot: [a,b,c]))
+    precondition(order.arrange([b,c,a], pins: PinnedOrder(), previous: []).map(\.id) == ["c","a","b"])
+    await reopened.shutdown()
+    precondition(hardware.opened.withLock { $0.isEmpty } && store.routes().isEmpty)
+    print("PASS: manual order, group boundaries, offline pins, restart, returning and new apps, reset without audio changes")
+}
+
 @MainActor func checkMixerExperience() async {
+    await checkManualAppOrder()
     await checkLiveMeterPreference()
     await checkManagedApps()
     await checkFavoriteBeforeConsent()

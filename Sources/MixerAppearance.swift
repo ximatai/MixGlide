@@ -317,8 +317,9 @@ struct CapsuleRail: View {
     }
 }
 
-/// Drawing only. The native step slider owns tracking, keyboard and VoiceOver.
+/// Keep the displayed thumb and the pointer mapping on the same travel range.
 struct ClassicRail: View {
+    static let diameter: CGFloat = 17
     @Environment(\.mixerRamp) private var ramp
     let fraction: CGFloat
     let muted: Bool
@@ -328,7 +329,7 @@ struct ClassicRail: View {
 
     var body: some View {
         GeometryReader { g in
-            let diameter: CGFloat = 17
+            let diameter = Self.diameter
             let position = diameter / 2 + max(0, g.size.width - diameter) * fraction
             ZStack(alignment: .leading) {
                 Capsule().fill(.primary.opacity(contrast == .increased ? 0.28 : 0.12))

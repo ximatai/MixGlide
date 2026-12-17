@@ -106,6 +106,25 @@ private struct MeterForeground: PreferenceKey {
     }
 }
 
+private struct AppDoubleClick: NSGestureRecognizerRepresentable {
+    let open: () -> Void
+
+    func makeNSGestureRecognizer(context: Context) -> NSClickGestureRecognizer {
+        let click = NSClickGestureRecognizer()
+        click.numberOfClicksRequired = 2
+        click.delaysPrimaryMouseButtonEvents = false
+        return click
+    }
+
+    func handleNSGestureRecognizerAction(_ recognizer: NSClickGestureRecognizer, context: Context) {
+        if recognizer.state == .ended { open() }
+    }
+}
+
+enum RowMoveEvent {
+    case begin, update(CGFloat), drop, cancel
+}
+
 @MainActor struct AppRow: View {
     @State private var menuAnchor = PanelMenuAnchor.Reference()
     @ObservedObject var model: MixerModel
@@ -118,10 +137,17 @@ private struct MeterForeground: PreferenceKey {
     let dragRowsFrozen: Bool
     let onTogglePin: () -> Void
     let onEditingVolume: (Bool) -> Void
+    var onMoveRow: ((RowMoveEvent) -> Void)?
+    @State private var nameRange: ClosedRange<CGFloat>?
+    @State private var movingRow = false
+    @Environment(PanelPlacement.self) private var placement: PanelPlacement?
+    @State private var opening = false
+    @State private var openFailed = false
     @State private var favoriteIcon: NSImage?
     private var offline: Bool { model.isOfflineFavorite(app) }
     @State private var sliderGesture: UUID?
     @State private var sliderEditing = false
+    @State private var thumbOffset: CGFloat?
     @State private var restoreVolumeValueFocus = false
     private enum ResetRequest {
         case forget, restore, ignore
@@ -162,7 +188,7 @@ private struct MeterForeground: PreferenceKey {
     private var hovered: Bool { pointerInside }
     private var revealActions: Bool { hovered || rowFocused }
     @State private var suppressRowClick = false
-    @State private var verticalDrag = false
+    @State private var directionLocked = false
     @State private var trackWidth: CGFloat = 0
     @State private var adjustment: CapsuleAdjustment?
     @GestureState private var dragging = false
@@ -198,7 +224,11 @@ private struct MeterForeground: PreferenceKey {
                     if capsule {
                         muteButton(percent)
                             .anchorPreference(key: MeterForeground.self, value: .bounds) { [$0] }
-                    } else { appIcon }
+                    } else {
+                        appIcon.allowsHitTesting(false).background {
+                            openTarget.help(L10n.text("Double-click to open %@", app.name))
+                        }
+                    }
                     identity(state, issue: issue)
                     if !capsule { classicSlider(percent) }
                     if issue != nil {
@@ -234,7 +264,7 @@ private struct MeterForeground: PreferenceKey {
             }
             .contentShape(Rectangle())
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { trackWidth = $0 }
-            .highPriorityGesture(capsuleDrag, isEnabled: capsule && app.controllable && volumeDraft?.appID != app.id)
+            .highPriorityGesture(rowDrag, isEnabled: capsule && app.controllable && volumeDraft?.appID != app.id)
             .onHover { pointerInside = $0 }
             if volumeDraft?.appID == app.id, volumeDraft?.invalid == true {
                 Text(L10n.text("Enter a whole number from 0 to 100."))
@@ -266,6 +296,11 @@ private struct MeterForeground: PreferenceKey {
         .contextMenu {
             if app.controllable { appActions }
         }
+        .alert(L10n.text("Couldn’t open %@", app.name), isPresented: $openFailed) {
+            Button(L10n.text("OK"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("Make sure the app is installed and can be opened from Finder."))
+        }
         .alert(resetRequest?.title(app.name) ?? "",
                isPresented: Binding(get: { resetRequest != nil }, set: { if !$0 { resetRequest = nil } }),
                presenting: resetRequest) { request in
@@ -282,6 +317,20 @@ private struct MeterForeground: PreferenceKey {
             Button(L10n.text("Cancel"), role: .cancel) {}
         } message: { request in
             Text(request.message)
+        }
+    }
+
+    private func openApplication() {
+        guard app.controllable, !opening, !sliderEditing, !suppressRowClick,
+              !dragRowsFrozen, volumeDraft == nil, !model.needsConsent else { return }
+        opening = true
+        Task { @MainActor in
+            defer { opening = false }
+            if await model.openApplication(app.id) {
+                placement?.closeIfTransient()
+            } else {
+                openFailed = true
+            }
         }
     }
 
@@ -306,11 +355,16 @@ private struct MeterForeground: PreferenceKey {
                 }
             }
             .lineLimit(1)
+            // The row already owns the vertical hit area. Scrolling only changes its y position.
+            .onGeometryChange(for: ClosedRange<CGFloat>.self) {
+                let frame = $0.frame(in: .global)
+                return (frame.minX - 3)...(frame.maxX + 3)
+            } action: { nameRange = $0 }
             .help(app.name + " · " + status)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(audioStreamActive ? L10n.text("%@, audio stream active", app.name) : app.name)
             .accessibilityValue([status, model.isPinned(app) ? L10n.text("Favorite") : nil].compactMap { $0 }.joined(separator: ", "))
-            .allowsHitTesting(!capsule)
+            .allowsHitTesting(false)
             .anchorPreference(key: MeterForeground.self, value: .bounds) { [$0] }
 
             // Reserve the trailing controls even at rest so revealing them never
@@ -325,6 +379,20 @@ private struct MeterForeground: PreferenceKey {
         }
         .frame(width: capsule ? nil : (compact ? 196 : 224) - (model.liveMetersEnabled ? 10 : 0), alignment: .leading)
         .frame(maxWidth: capsule ? .infinity : nil, alignment: .leading)
+        .background {
+            openTarget
+                .simultaneousGesture(rowDrag, isEnabled: !capsule && onMoveRow != nil)
+                .help(onMoveRow == nil ? L10n.text("Double-click to open %@", app.name)
+                      : L10n.text("Double-click to open %@. Drag the name up or down to reorder.", app.name))
+        }
+    }
+
+    @ViewBuilder private var openTarget: some View {
+        if app.controllable {
+            Color.clear.contentShape(Rectangle())
+                .gesture(AppDoubleClick(open: openApplication))
+                .accessibilityHidden(true)
+        }
     }
 
     private func muteButton(_ percent: String) -> some View {
@@ -354,48 +422,86 @@ private struct MeterForeground: PreferenceKey {
 
     private func classicSlider(_ percent: String) -> some View {
         let focus = MixerPanelFocus.row(app.id, .volume)
-        return Slider(value: Binding(get: { preference.volume }, set: updateSliderVolume),
-                      in: 0...100, step: 1, onEditingChanged: sliderEditingChanged)
-            .frame(minWidth: 106, maxWidth: .infinity, minHeight: 28)
-            .focused(focusedControl, equals: focus)
-            .opacity(0.001)
-            .overlay {
+        return volumeControl(percent, focus: focus) {
+            GeometryReader { geometry in
                 ClassicRail(fraction: CGFloat(preference.volume / 100), muted: preference.muted,
                             focused: focusedControl.wrappedValue == focus)
+                    .contentShape(Rectangle())
+                    .gesture(classicDrag(width: geometry.size.width))
             }
-            .accessibilityLabel(L10n.text("Volume for %@", app.name))
-            .accessibilityValue(preference.muted ? L10n.text("%@ when unmuted", percent) : percent)
-            .disabled(!app.controllable)
+            .frame(minWidth: 106, maxWidth: .infinity, minHeight: 28, maxHeight: 28)
+        }
     }
 
-    // Let a click reach its button, but claim a horizontal drag anywhere in the row.
-    private var capsuleDrag: some Gesture {
-        DragGesture(minimumDistance: 3)
+    private func classicDrag(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
             .updating($dragging) { _, active, _ in active = true }
             .onChanged { event in
-                suppressRowClick = true
-                guard !verticalDrag, trackWidth > 0, app.controllable, !model.needsConsent, !model.sceneChangePending else { return }
-                if adjustment == nil {
-                    guard abs(event.translation.width) >= abs(event.translation.height) else {
-                        verticalDrag = true
-                        return
-                    }
+                let travel = width - ClassicRail.diameter
+                let radius = ClassicRail.diameter / 2
+                guard travel > 0, app.controllable, !model.needsConsent, !model.sceneChangePending else { return }
+                if thumbOffset == nil {
+                    // Grabbing the edge of the thumb must not change volume on press.
+                    let offset = event.startLocation.x - (radius + travel * preference.volume / 100)
+                    thumbOffset = abs(offset) <= radius ? offset : 0
+                    focusedControl.wrappedValue = .row(app.id, .volume)
                     sliderEditingChanged(true)
-                    guard sliderGesture != nil else { endDrag(); return }
-                    adjustment = CapsuleAdjustment(volume: preference.volume)
                 }
-                if let value = adjustment?.move(to: event.translation.width, width: trackWidth) {
-                    updateSliderVolume(value)
-                }
+                guard let thumbOffset, sliderGesture != nil else { return }
+                let value = (event.location.x - radius - thumbOffset) * 100 / travel
+                let volume = min(100, max(0, value.rounded()))
+                if volume != preference.volume { updateSliderVolume(volume) }
             }
             .onEnded { _ in endDrag() }
     }
 
+    // Lock direction once. Global coordinates stay stable while the row follows the pointer.
+    private var rowDrag: some Gesture {
+        DragGesture(minimumDistance: 5, coordinateSpace: .global)
+            .updating($dragging) { _, active, _ in active = true }
+            .onChanged { event in
+                suppressRowClick = true
+                guard app.controllable, !model.needsConsent, !model.sceneChangePending else { return }
+                if !directionLocked {
+                    directionLocked = true
+                    if abs(event.translation.height) > abs(event.translation.width) {
+                        if let onMoveRow, nameRange?.contains(event.startLocation.x) == true {
+                            movingRow = true
+                            onMoveRow(.begin)
+                        }
+                    } else if capsule && trackWidth > 0 {
+                        sliderEditingChanged(true)
+                        guard sliderGesture != nil else { endDrag(); return }
+                        adjustment = CapsuleAdjustment(volume: preference.volume)
+                    }
+                }
+                if movingRow {
+                    onMoveRow?(.update(event.translation.height))
+                } else if let value = adjustment?.move(to: event.translation.width, width: trackWidth) {
+                    updateSliderVolume(value)
+                }
+            }
+            .onEnded { _ in
+                if movingRow {
+                    movingRow = false
+                    onMoveRow?(.drop)
+                }
+                endDrag()
+            }
+    }
+
     private func capsuleTrack(_ percent: String) -> some View {
         let focus = MixerPanelFocus.row(app.id, .volume)
-        return CapsuleRail(fraction: CGFloat(preference.volume / 100), muted: preference.muted,
-                           hovered: hovered || sliderEditing, selected: focusedControl.wrappedValue == focus || keyboardSelected)
-            .contentShape(Capsule())
+        return volumeControl(percent, focus: focus) {
+            CapsuleRail(fraction: CGFloat(preference.volume / 100), muted: preference.muted,
+                        hovered: hovered || sliderEditing, selected: focusedControl.wrappedValue == focus || keyboardSelected)
+                .contentShape(Capsule())
+        }
+    }
+
+    private func volumeControl(_ percent: String, focus: MixerPanelFocus,
+                               @ViewBuilder content: () -> some View) -> some View {
+        content()
             .focusable(app.controllable)
             .focused(focusedControl, equals: focus)
             .focusEffectDisabled()
@@ -424,8 +530,13 @@ private struct MeterForeground: PreferenceKey {
     private func endDrag() {
         // A borderless button may fire on the same mouse-up that ends a drag.
         if suppressRowClick { DispatchQueue.main.async { suppressRowClick = false } }
-        verticalDrag = false
+        if movingRow {
+            movingRow = false
+            onMoveRow?(.cancel)
+        }
+        directionLocked = false
         adjustment = nil
+        thumbOffset = nil
         sliderEditingChanged(false)
     }
 
@@ -764,6 +875,8 @@ private struct MeterForeground: PreferenceKey {
     // Both entry points use the same actions, availability and confirmation rules.
     @ViewBuilder private var appActions: some View {
         pinMenuItem
+        Button(L10n.text("Open %@", app.name), action: openApplication)
+            .disabled(opening || volumeDraft != nil)
         Divider()
         if model.isSelectedOutputUnavailable(for: app) {
             Text(L10n.text("%@ · unavailable", outputLabel))

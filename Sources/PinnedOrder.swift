@@ -28,6 +28,61 @@ struct PinnedOrder {
     }
 }
 
+/// A display-only override. Keep the original favorites order intact for reset.
+/// An empty group follows its existing automatic order until its first move.
+struct ManualAppOrder: Codable, Equatable {
+    private var favorites: [String] = []
+    private var ordinary: [String] = []
+    var isEmpty: Bool { favorites.isEmpty && ordinary.isEmpty }
+
+    private static func unique(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        return ids.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    mutating func arrange(_ rows: [AudioApp], pins: PinnedOrder, previous: [AudioApp]) -> [AudioApp] {
+        let defaults = pins.arrange(rows)
+        guard !isEmpty else { return defaults }
+        let pinned = Set(pins.ids)
+        if !favorites.isEmpty {
+            favorites = Self.unique(favorites.filter(pinned.contains) + pins.ids)
+        }
+        ordinary.removeAll(where: pinned.contains)
+        let byID = Dictionary(uniqueKeysWithValues: defaults.map { ($0.id, $0) })
+        let top = favorites.isEmpty ? pins.ids : favorites
+        var bottom = defaults.filter { !pinned.contains($0.id) }
+        if !ordinary.isEmpty {
+            // Keep new arrivals in display order without logging every app to preferences.
+            let order = Self.unique(ordinary + previous.map(\.id) + bottom.map(\.id))
+            var ordered = order.compactMap { byID[$0] }.filter { !pinned.contains($0.id) && $0.controllable }.makeIterator()
+            for i in bottom.indices where bottom[i].controllable {
+                if let app = ordered.next() { bottom[i] = app }
+            }
+        }
+        return top.compactMap { byID[$0] } + bottom
+    }
+
+    /// Move relative to a visible neighbor, even if a scan changed the inventory.
+    mutating func move(_ id: String, relativeTo anchor: String, after: Bool,
+                       rows: [AudioApp], pins: PinnedOrder, snapshot: [AudioApp]) -> Bool {
+        let pinned = Set(pins.ids)
+        let favorite = pinned.contains(id)
+        guard id != anchor, favorite == pinned.contains(anchor) else { return false }
+        // The preview is frozen while scans continue. Use it for the first manual
+        // order, then retain slots for previously ordered apps that are now absent.
+        let visible = Set(rows.filter(\.controllable).map(\.id))
+        let group = snapshot.filter { visible.contains($0.id) && pinned.contains($0.id) == favorite }.map(\.id)
+        guard group.contains(id), group.contains(anchor) else { return false }
+        var ids = favorite ? (favorites.isEmpty ? pins.ids : favorites) : Self.unique(ordinary + group)
+        guard ids.contains(id) else { return false }
+        ids.removeAll { $0 == id }
+        guard let index = ids.firstIndex(of: anchor) else { return false }
+        ids.insert(id, at: index + (after ? 1 : 0))
+        if favorite { favorites = ids } else { ordinary = ids }
+        return true
+    }
+}
+
 // Display lifetime is independent of route lifetime. A pause can close
 // an audio process while its host app is still running.
 struct PanelAppVisibility {
