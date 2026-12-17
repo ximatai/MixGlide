@@ -317,14 +317,14 @@ import SwiftUI
         } label: {
             HStack(spacing: 7) {
                 Text(deviceName)
-                    .font(.system(size: slim ? 15 : 17, weight: slim ? .medium : .semibold))
+                    .font(.system(size: 15, weight: .medium))
                     .lineLimit(1).truncationMode(.tail)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11, weight: .medium))
                     .fixedSize().accessibilityHidden(true)
             }
             .padding(.horizontal, 9)
-            .frame(minHeight: slim ? 30 : 32)
+            .frame(minHeight: 30)
             .contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -466,7 +466,7 @@ private final class SystemVolumeControl: NSSlider {
             return
         }
         wantsLayer = true
-        layer?.cornerRadius = 5
+        layer?.cornerRadius = bounds.height / 2
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         layer?.backgroundColor = NSColor(white: dark ? 1 : 0, alpha: MixerHoverStrength.slider.opacity).cgColor
     }

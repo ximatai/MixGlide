@@ -56,26 +56,11 @@ struct CapsuleAdjustment {
 
 extension MixerAppearance.Layout {
     var panelWidth: CGFloat { self == .capsule ? 440 : 520 }
-    var verticalInset: CGFloat { self == .capsule ? 10 : 14 }
-    var rowHeight: CGFloat { self == .capsule ? 48 : 55 }
-    var controlHeight: CGFloat { self == .capsule ? 40 : 47 }
-}
-
-/// The status panel supplies the shadow and pointer.
-struct MixerSurface: View {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-
-    var body: some View {
-        let dark = scheme == .dark
-        let top = dark ? Color(red: 0.145, green: 0.175, blue: 0.24) : Color(red: 0.994, green: 0.994, blue: 1)
-        let bottom = dark ? Color(red: 0.075, green: 0.09, blue: 0.135) : Color(red: 0.945, green: 0.955, blue: 0.985)
-        LinearGradient(colors: [top, bottom], startPoint: .topLeading, endPoint: .bottomTrailing)
-            .opacity(opaque ? 1 : (dark ? 0.65 : 0.76))
-            .background(.ultraThinMaterial)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
+    var verticalInset: CGFloat { 10 }
+    // Classic has no filled rail, so a slightly tighter pitch keeps the
+    // same visual density while leaving room for a two-line device label.
+    var rowHeight: CGFloat { self == .capsule ? 48 : 46 }
+    var controlHeight: CGFloat { self == .capsule ? 40 : 44 }
 }
 
 enum MeterScale {
@@ -297,6 +282,8 @@ struct CapsuleLevel: View {
 }
 
 struct CapsuleRail: View {
+    @Environment(\.mixerRamp) private var ramp
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let fraction: CGFloat
     let muted: Bool
     let hovered: Bool
@@ -308,31 +295,23 @@ struct CapsuleRail: View {
         let dark = scheme == .dark
         let strong = contrast == .increased
         let shape = Capsule(style: .circular)
-        let edge = dark ? Color.white : Color.black
-        let fill = dark ? Color.white : Color(red: 0.23, green: 0.30, blue: 0.44)
+        let ink = dark ? Color.white : Color.black
+        let trackOpacity = dark ? 0.065 : 0.045
+        let tint = ramp.accent.mix(with: ink, by: strong ? 0.65 : 0.28)
+        let fillOpacity = strong ? 0.38 : dark ? 0.25 : 0.18
         GeometryReader { g in
-            shape.fill(dark ? Color.white.opacity(0.075) : Color.white.opacity(0.60))
-                .overlay {
-                    // A rounded trailing edge echoes the icon while the outer
-                    // clip keeps even a 1% fill at its true width.
-                    shape.fill(LinearGradient(colors: [fill.opacity(dark ? 0.20 : 0.21), fill.opacity(0.14)],
-                                              startPoint: .top, endPoint: .bottom))
-                        .frame(width: g.size.width * min(1, max(0, fraction)))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .clipShape(shape)
-                        .opacity(muted ? 0 : 1)
+            shape.fill(ink.opacity(trackOpacity + (hovered ? 0.045 : 0)))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
+                .overlay(alignment: .leading) {
+                    if !muted {
+                        shape.fill(tint.opacity(fillOpacity))
+                            .frame(width: g.size.width * min(1, max(0, fraction)))
+                    }
                 }
+                .clipShape(shape)
                 .overlay {
-                    shape.strokeBorder(LinearGradient(
-                        colors: [edge.opacity(dark ? 0.13 : 0.09), edge.opacity(dark ? 0.045 : 0.05)],
-                        startPoint: .top, endPoint: .bottom), lineWidth: 0.85)
-                }
-                .overlay {
-                    shape.strokeBorder(edge, lineWidth: 1)
-                        .opacity(strong ? 0.52 : hovered ? 0.24 : 0)
-                }
-                .overlay {
-                    shape.fill(edge.opacity(selected && !hovered ? 0.07 : 0))
+                    shape.strokeBorder(ink.opacity(strong ? 0.55 : selected ? 0.42 : hovered ? 0.2 : 0.06),
+                                       lineWidth: selected ? 1.5 : strong ? 1 : 0.5)
                 }
         }
     }

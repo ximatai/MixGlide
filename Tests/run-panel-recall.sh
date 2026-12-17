@@ -5,6 +5,6 @@ cd "${0:A:h:h}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/mixglide-recall.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx26.0 \
-  Sources/{MixerStatusPanel,MixerWindow,Localization,StartupOptions}.swift Tests/PanelRecallChecks.swift -o "$work/probe"
+  Sources/{MixerStatusPanel,MixerHoverFeedback,MixerWindow,Localization,StartupOptions}.swift Tests/PanelRecallChecks.swift -o "$work/probe"
 cd "$work"
 ./probe

@@ -223,7 +223,7 @@ import ServiceManagement
                     }
                     .font(.system(size: 10))
                     .padding(.horizontal, 6)
-                    Divider()
+                    .padding(.bottom, 6)
                     ForEach([65, 38, 82], id: \.self) { volume in
                         HStack(spacing: 6) {
                             Image(systemName: volume == 65 ? "safari.fill" : volume == 38 ? "music.note" : "message.fill")
@@ -260,12 +260,13 @@ import ServiceManagement
                         .background {
                             if layout == .capsule {
                                 CapsuleRail(fraction: CGFloat(volume) / 100, muted: false, hovered: false, selected: false)
+                                    .environment(\.mixerRamp, ramp)
                             }
                         }
                     }
                 }
                 .padding(.horizontal, 11).padding(.vertical, 11)
-                .background { MixerSurface().clipShape(RoundedRectangle(cornerRadius: 12)) }
+                .background { MixerSurface(outline: RoundedRectangle(cornerRadius: 12)).allowsHitTesting(false) }
                 .shadow(color: .black.opacity(0.07), radius: 4, y: 2)
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? ramp.accent : .secondary.opacity(0.25), lineWidth: selected ? 1.5 : 0.75))
                 Text(title).fontWeight(selected ? .semibold : .regular)

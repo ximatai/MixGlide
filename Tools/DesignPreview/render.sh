@@ -278,7 +278,7 @@ EXTRACT
   fi
   if [[ "$1" == --first-click ]]; then
     result=0
-    for target in row classic badge classic-badge classic-long-badge header header-empty classic-header-empty mute mute-edge classic-mute-edge output status-header status-header-wait status-navigation-wait; do
+    for target in row classic badge classic-badge classic-long-badge header header-empty classic-header-empty mute mute-edge classic-mute-edge output status-header status-header-wait status-classic-header status-classic-header-wait status-navigation-wait; do
       "$preview" verify-first-click "$target" || result=1
     done
     exit "$result"

@@ -389,7 +389,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         model.enabled = true
         model.showRouteIssues = false
         model.showOutputComparison = badge
-        if target.hasPrefix("classic") { model.appearance.layout = .classic }
+        if target.contains("classic") { model.appearance.layout = .classic }
         let reading = SystemOutputReading(device: SystemOutputDevice(objectID: 1, uid: "speaker"),
                                           name: "Speakers", volume: 0.42, muted: false)
         let backend = PreviewSystemOutputBackend(reading: reading, options: [
@@ -487,11 +487,11 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
         let point: CGPoint
         switch target {
         case "mute", "mute-edge", "classic-mute-edge":
-            let classic = target.hasPrefix("classic")
-            let inset: CGFloat = target == "mute" ? 70 : (classic ? 68 : 60)
-            point = CGPoint(x: size.width - inset, y: size.height - (classic ? 34 : 26))
-        case "status-header", "status-header-wait":
-            point = host.convert(CGPoint(x: size.width - 30, y: host.isFlipped ? 32 : size.height - 32), to: nil)
+            let classic = target.contains("classic")
+            let inset: CGFloat = target == "mute" ? 70 : (classic ? 65 : 60)
+            point = CGPoint(x: size.width - inset, y: size.height - 26)
+        case "status-header", "status-classic-header", "status-header-wait", "status-classic-header-wait":
+            point = host.convert(CGPoint(x: size.width - (target.contains("classic") ? 35 : 30), y: host.isFlipped ? 32 : size.height - 32), to: nil)
         case "row", "classic": point = CGPoint(x: target == "classic" ? 253 : size.width - 94, y: model.appearance.layout.verticalInset + 1.5 * model.appearance.layout.rowHeight)
         case "classic-long-badge":
             point = CGPoint(x: 120, y: model.appearance.layout.verticalInset + 2.5 * model.appearance.layout.rowHeight - 10)
@@ -500,7 +500,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                             y: model.appearance.layout.verticalInset + 2.5 * model.appearance.layout.rowHeight)
         case "output": point = CGPoint(x: 86, y: size.height - 26)
         case "header-empty": point = CGPoint(x: size.width - 40, y: size.height - 16)
-        case "classic-header-empty": point = CGPoint(x: size.width - 25, y: size.height - 44)
+        case "classic-header-empty": point = CGPoint(x: size.width - 25, y: size.height - 36)
         default: point = CGPoint(x: size.width - 30, y: size.height - 26)
         }
         @MainActor final class Tracker: NSObject {
@@ -542,13 +542,35 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
         }
+        // sendEvent and hitTest bypass WindowServer's choice of destination.
+        // Check the real window at the dots, their padding and the header gap.
+        func verifyWindowTarget(detached: Bool) {
+            let frame = window.frame
+            let center = CGPoint(x: frame.maxX - (target.contains("classic") ? 35 : 30), y: frame.maxY - (detached ? PanelPlacement.gripHeight : 6) - 26)
+            for dx in [-13, -7, 0, 7, 13] {
+                for dy in [-13, -7, 0, 7, 13] {
+                    let p = CGPoint(x: center.x + CGFloat(dx), y: center.y + CGFloat(dy))
+                    guard NSWindow.windowNumber(at: p, belowWindowWithWindowNumber: 0) == window.windowNumber else {
+                        print("FAIL: menu click would reach another window", detached, dx, dy)
+                        exit(1)
+                    }
+                }
+            }
+            let gap = CGPoint(x: frame.midX, y: center.y - 20)
+            guard NSWindow.windowNumber(at: gap, belowWindowWithWindowNumber: 0) == window.windowNumber else {
+                print("FAIL: mixer header gap lets clicks through"); exit(1)
+            }
+            print("PASS: window owns menu and header gap", detached ? "floating" : "anchored")
+        }
+        // Preserve the immediate first-click case without waiting for composition.
+        if target.hasSuffix("header-wait") { verifyWindowTarget(detached: false) }
         let down = event(.leftMouseDown)
         let hit = host.hitTest(host.superview?.convert(point, from: nil) ?? point)
         if target.contains("header") {
             // Check the actual AppKit hit target, including the space next to mute.
-            let classic = target.hasPrefix("classic")
+            let classic = target.contains("classic")
             let center = size.width - (classic ? 35 : 30)
-            let y = size.height - (classic ? 34 : (status == nil ? 26 : 32))
+            let y = size.height - (status == nil ? 26 : 32)
             guard let button = hit as? NSPopUpButton,
                   button.convert(button.bounds, to: nil) == CGRect(x: center - 14, y: y - 14, width: 28, height: 28) else {
                 print("FAIL: unexpected native menu bounds", hit as Any)
@@ -594,7 +616,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             print("FAIL: first click", target, tracker.stayedOpen, tracker.undoVisible, tracker.settingsShortcut as Any)
             exit(1)
         }
-        if target == "status-header", let floating = window as? MixerStatusPanel {
+        if target.hasPrefix("status-"), target.hasSuffix("-header"), let floating = window as? MixerStatusPanel {
             guard let menu = tracker.detachMenu else { print("FAIL: missing detach action"); exit(1) }
             let anchored = window.frame
             menu.performActionForItem(at: menu.indexOfItem(withTitle: L10n.text("Switch to Floating Window")))
@@ -603,6 +625,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                   window.collectionBehavior.contains(.canJoinAllSpaces), window.frame.height > anchored.height else {
                 print("FAIL: menu did not detach mixer", window.frame); exit(1)
             }
+            verifyWindowTarget(detached: true)
             func send(_ type: NSEvent.EventType, _ p: CGPoint) {
                 let event = NSEvent.mouseEvent(with: type, location: window.convertPoint(fromScreen: p),
                                                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -610,14 +633,39 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                                                clickCount: 1, pressure: 1)!
                 window.sendEvent(event)
             }
-            func clickGrip(inset: CGFloat) {
-                let point = CGPoint(x: window.frame.maxX - inset, y: window.frame.maxY - 14)
+            let inset = PanelGrip.sideInset
+            let width: CGFloat = 28
+            let top = window.frame.maxY - 2
+            let closeX = window.frame.minX + inset
+            let returnX = window.frame.maxX - inset - width
+            let pinX = returnX - width
+            // Sample every point in the declared hit boxes, including the
+            // corners outside the smaller circular hover highlight.
+            for (name, left) in [("close", closeX), ("pin", pinX), ("return", returnX)] {
+                for y in 0..<24 {
+                    for x in 0..<Int(width) {
+                        let point = CGPoint(x: left + CGFloat(x) + 0.5, y: top - CGFloat(y) - 0.5)
+                        guard NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == window.windowNumber else {
+                            print("FAIL: floating control click-through", target, name, x, y)
+                            exit(1)
+                        }
+                    }
+                }
+            }
+            print("PASS: window owns all three 28 × 24 floating controls", target)
+            func clickGrip(_ point: CGPoint) {
                 send(.leftMouseDown, point)
                 send(.leftMouseUp, point)
                 RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
             }
+            if target == "status-classic-header" {
+                clickGrip(CGPoint(x: closeX + 1, y: top - 1))
+                guard !window.isVisible else { print("FAIL: outer corner did not close mixer"); exit(1) }
+                print("PASS: first click opened", target, "and outer corner closed floating mixer")
+                return
+            }
             let detachedFrame = window.frame
-            clickGrip(inset: 51)
+            clickGrip(CGPoint(x: pinX + 1, y: top - 1))
             guard window.level == .normal, floating.placement.detached, window.frame == detachedFrame else {
                 print("FAIL: pin should only lower the window level"); exit(1)
             }
@@ -657,7 +705,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                   model.edits.isEmpty, backend.writes.isEmpty else {
                 print("FAIL: drag, volume isolation or Space change", anchored, dragged, window.frame); exit(1)
             }
-            clickGrip(inset: 51)
+            clickGrip(CGPoint(x: dragged.maxX - inset - 1.5 * width, y: dragged.maxY - 14))
             guard window.level == .floating, floating.placement.detached, window.frame == dragged else {
                 print("FAIL: pin should only raise the window level"); exit(1)
             }
@@ -670,7 +718,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             }
             model.objectWillChange.send()
             model.apps = apps
-            clickGrip(inset: 23)
+            clickGrip(CGPoint(x: window.frame.maxX - inset - 1, y: window.frame.maxY - 3))
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
             guard window.frame == anchored, window.level == .statusBar else {
                 print("FAIL: return button did not restore anchor", anchored, window.frame); exit(1)
@@ -686,6 +734,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 print("FAIL: resizing must preserve the anchor", before, window.frame)
                 exit(1)
             }
+            verifyWindowTarget(detached: false)
             if target.hasSuffix("-wait") {
                 // A Space switch should dismiss the panel only after the last submenu ends.
                 let parent = NSMenu(), child = NSMenu()
@@ -1067,8 +1116,9 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
                 let idle = try bitmap("")
                 for (suffix, row) in [("-hover", 3), ("-devicehover", 1), ("-pinhover", 0)] {
                     let active = try bitmap(suffix)
-                    let height = Int(layout == "classic" ? MixerAppearance.Layout.classic.rowHeight : MixerAppearance.Layout.capsule.rowHeight)
-                    let start = idle.pixelsHigh - 2 * ((layout == "classic" ? 14 : 10) + (4 - row) * height)
+                    let metrics: MixerAppearance.Layout = layout == "classic" ? .classic : .capsule
+                    let height = Int(metrics.rowHeight)
+                    let start = idle.pixelsHigh - 2 * (Int(metrics.verticalInset) + (4 - row) * height)
                     guard active.pixelsWide == idle.pixelsWide, active.pixelsHigh == idle.pixelsHigh,
                           active.bytesPerRow == idle.bytesPerRow, let a = idle.bitmapData, let b = active.bitmapData else {
                         throw NSError(domain: "HoverSize", code: row)

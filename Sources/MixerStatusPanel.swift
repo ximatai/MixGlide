@@ -280,19 +280,39 @@ import SwiftUI
     }
 }
 
+struct MixerSurface<Outline: Shape>: View {
+    let outline: Outline
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    var body: some View {
+        if opaque {
+            outline.fill(Color(nsColor: .windowBackgroundColor))
+        } else {
+            // Glass is composited separately. Give the window real alpha
+            // across its silhouette so clicks cannot reach the app below.
+            outline.fill(Color.black.opacity(0.02))
+                .glassEffect(.regular, in: outline)
+        }
+    }
+}
+
 private struct PanelChrome<Content: View>: View {
     let content: Content
     let placement: PanelPlacement
 
     var body: some View {
+        let outline = PanelOutline(anchorX: placement.anchorX, screen: placement.bounds, detached: placement.detached)
         content.environment(placement).fixedSize()
             .padding(.top, placement.detached ? 0 : 6)
-            .background(.regularMaterial)
-            .clipShape(PanelOutline(anchorX: placement.anchorX, screen: placement.bounds, detached: placement.detached))
+            .background { MixerSurface(outline: outline) }
+            .clipShape(outline)
     }
 }
 
 struct PanelGrip: View {
+    // Keep the full button rectangles inside the curved window corners.
+    static let sideInset: CGFloat = 18
+
     let placement: PanelPlacement
     let accent: Color
 
@@ -314,13 +334,14 @@ struct PanelGrip: View {
                 .allowsHitTesting(false).accessibilityHidden(true)
         }
         .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-        .buttonStyle(.plain).padding(.horizontal, 9).padding(.top, 2)
+        .buttonStyle(.plain).padding(.horizontal, Self.sideInset).padding(.top, 2)
     }
 
     private func control(_ symbol: String, title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).frame(width: 28, height: 24).contentShape(Rectangle())
         }
+        .mixerHover(circleDiameter: 22)
         // Leave initial keyboard focus on the mixer's arrow-key navigation.
         .focusable(false)
         .focusEffectDisabled()
@@ -360,14 +381,15 @@ private struct PanelOutline: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
-        if detached { return Path(roundedRect: rect, cornerRadius: 20, style: .continuous) }
-        let x = min(rect.width - 28, max(28, anchorX - Self.leftEdge(width: rect.width, anchorX: anchorX, screen: screen)))
-        var path = Path(roundedRect: CGRect(x: 0, y: 6, width: rect.width, height: rect.height - 6),
-                        cornerRadius: 20, style: .continuous)
+        if detached { return Path(roundedRect: rect, cornerRadius: 26, style: .continuous) }
+        let x = min(rect.width - 38, max(38, anchorX - Self.leftEdge(width: rect.width, anchorX: anchorX, screen: screen)))
+        let body = Path(roundedRect: CGRect(x: 0, y: 6, width: rect.width, height: rect.height - 6),
+                        cornerRadius: 26, style: .continuous)
+        var path = Path()
         path.move(to: CGPoint(x: x - 10, y: 6))
         path.addCurve(to: CGPoint(x: x, y: 0), control1: CGPoint(x: x - 5, y: 6), control2: CGPoint(x: x - 3, y: 0))
         path.addCurve(to: CGPoint(x: x + 10, y: 6), control1: CGPoint(x: x + 3, y: 0), control2: CGPoint(x: x + 5, y: 6))
         path.closeSubpath()
-        return path
+        return body.union(path)
     }
 }

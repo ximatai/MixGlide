@@ -149,7 +149,8 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
         .overlay(alignment: .top) {
             if let placement, placement.detached { PanelGrip(placement: placement, accent: ramp.accent) }
         }
-        .background(MixerSurface())
+        // Standalone preview hosts have no window glass to composite against.
+        .background { if placement == nil { Color(nsColor: .windowBackgroundColor) } }
         .environment(\.mixerRamp, ramp)
         .tint(model.appearance.themeColor.controlTint)
         .preferredColorScheme(model.appearance.palette.scheme)
@@ -313,9 +314,9 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
         let limit = capsule ? available : (placement?.detached == true ? min(420, available) : 420)
         let overflow = fullHeight > limit
 
-        return VStack(alignment: .leading, spacing: capsule ? 6 : 8) {
+        return VStack(alignment: .leading, spacing: 6) {
             header
-            Divider().opacity(capsule ? 0.65 : 1).padding(.horizontal, capsule ? 5 : 3)
+                .padding(.bottom, 4)
             if model.showIntroduction && !model.enabled && model.globalError == nil { introduction }
             if let error = model.globalError {
                 Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
@@ -444,7 +445,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
 
     private var header: some View {
         let slim = model.appearance.layout == .capsule
-        return HStack(spacing: slim ? 5 : 8) {
+        return HStack(spacing: 5) {
             SystemOutputView(model: systemOutput, cancellationRevision: $systemOutputCancellationRevision,
                              controlsEnabled: !model.needsConsent, slim: slim, softwareOutput: model.softwareOutput,
                              savedVolumes: model.softwareVolumes,
@@ -461,7 +462,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
                 .frame(width: 28, height: 28)
                 .overlay {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: slim ? 13 : 14, weight: .semibold))
+                        .font(.system(size: 13, weight: .medium))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -482,7 +483,7 @@ private struct HeaderMenuButton<Actions: View>: NSViewRepresentable {
                 .help(actionNotice ?? L10n.text("MixGlide Actions"))
         }
         .padding(.horizontal, 9)
-        .frame(minHeight: slim ? 32 : 40)
+        .frame(minHeight: 32)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L10n.text("System Output"))
         .focusable()

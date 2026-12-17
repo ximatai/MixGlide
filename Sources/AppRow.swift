@@ -16,7 +16,7 @@ private struct ClassicIdentityLayout: Layout {
         let name = subviews[0], menu = subviews[1]
         let available = max(0, bounds.width - menu.sizeThatFits(.unspecified).width - 8)
         if canStack && name.sizeThatFits(.unspecified).width > available {
-            name.place(at: CGPoint(x: bounds.minX, y: bounds.midY - 12), anchor: .leading,
+            name.place(at: CGPoint(x: bounds.minX, y: bounds.midY - 11), anchor: .leading,
                        proposal: ProposedViewSize(width: bounds.width, height: 21))
             menu.place(at: CGPoint(x: bounds.minX, y: bounds.midY + 10), anchor: .leading, proposal: .unspecified)
         } else {
@@ -297,7 +297,7 @@ private struct MeterForeground: PreferenceKey {
         return layout {
             VStack(alignment: .leading, spacing: 0) {
                 Text(app.name)
-                    .font(.system(size: capsule ? 16 : 17, weight: capsule ? .medium : .semibold))
+                    .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(preference.muted ? Color.secondary : .primary)
                     .allowsTightening(true).minimumScaleFactor(0.9)
                 if warning || offline {
@@ -394,7 +394,7 @@ private struct MeterForeground: PreferenceKey {
     private func capsuleTrack(_ percent: String) -> some View {
         let focus = MixerPanelFocus.row(app.id, .volume)
         return CapsuleRail(fraction: CGFloat(preference.volume / 100), muted: preference.muted,
-                           hovered: hovered, selected: focusedControl.wrappedValue == focus || keyboardSelected)
+                           hovered: hovered || sliderEditing, selected: focusedControl.wrappedValue == focus || keyboardSelected)
             .contentShape(Capsule())
             .focusable(app.controllable)
             .focused(focusedControl, equals: focus)
@@ -472,13 +472,13 @@ private struct MeterForeground: PreferenceKey {
             favoriteIcon = NSWorkspace.shared.icon(forFile: url.path)
         }
         .opacity(offline ? 0.64 : 1)
-        .frame(width: capsule ? 32 : 38, height: capsule ? 32 : 38)
+        .frame(width: 32, height: 32)
         .overlay(alignment: .topLeading) {
             if model.isPinned(app) {
                 Image(systemName: "star.fill")
-                    .font(.system(size: 8, weight: .medium))
+                    .font(.system(size: 7, weight: .medium))
                     .foregroundStyle(ramp.accent)
-                    .frame(width: 13, height: 13)
+                    .frame(width: 11, height: 11)
                     .background(.regularMaterial, in: Circle())
                     .overlay(Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5))
                     .offset(x: -2, y: -2)
@@ -563,7 +563,7 @@ private struct MeterForeground: PreferenceKey {
                 .help(L10n.text("Edit volume for %@", app.name))
             }
         }
-        .font(.system(size: capsule ? 16 : 15, weight: .regular))
+        .font(.system(size: 15, weight: .regular))
         .monospacedDigit()
         .lineLimit(1)
         .frame(width: capsule ? 52 : 47, height: 30, alignment: .trailing)
@@ -867,13 +867,13 @@ private struct MeterForeground: PreferenceKey {
         // around the menu glyph, keeping the text and neighbouring controls still.
         let indicator: CGFloat = 15
         return Text(title)
-            .font(.system(size: capsule ? 11 : 12, weight: .medium))
+            .font(.system(size: 11, weight: .medium))
             .lineLimit(1)
             .truncationMode(.middle)
             .frame(minWidth: 42, maxWidth: capsule ? 108 : (warning ? 82 : 144))
             .padding(.horizontal, 8)
             .padding(.trailing, indicator)
-            .frame(height: capsule ? 20 : 22)
+            .frame(height: 20)
             .overlay(alignment: .trailing) {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
