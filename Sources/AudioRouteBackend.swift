@@ -39,9 +39,20 @@ protocol MeterSource: AnyObject {
     func takeSpectrum(enabled: Bool) -> SpectrumWindow?
 }
 
+// Accessed only by AudioController and its synchronous session methods.
+// Survives a session being torn down, including during sleep or a failed scan.
+final class RouteIsolation {
+    private var blocked = Set<String>()
+    func block(_ uid: String) { blocked.insert(uid) }
+    func allows(_ uid: String) -> Bool { !blocked.contains(uid) }
+    func retry() { blocked.removeAll() }
+}
+
 /// Application sessions stay on AudioController. Monitoring and software master
 /// taps have different lifecycles and are deliberately outside this interface.
 protocol ApplicationAudioSession: MeterSource {
+    var isolation: RouteIsolation? { get set }
+    var isolationFailed: Bool { get }
     var processes: [AudioObjectID] { get }
     var sourceMuteRequested: Bool { get }
     var outputID: AudioObjectID { get }

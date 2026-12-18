@@ -81,6 +81,12 @@ import CoreAudio
         try checkProcessInventory()
         let model = MixerModel(store: store)
         let backend = HALSystemOutputBackend()
+        let inputBackend = HALSystemOutputBackend(direction: .input)
+        guard inputBackend.scope == kAudioDevicePropertyScopeInput,
+              inputBackend.defaultSelector == kAudioHardwarePropertyDefaultInputDevice,
+              backend.scope == kAudioDevicePropertyScopeOutput,
+              backend.defaultSelector == kAudioHardwarePropertyDefaultOutputDevice else { throw Check.observation }
+        let originalInput = inputBackend.read()?.device
         let output = SystemOutputModel(backend: backend)
         let session = MixerPanelSession(output: output)
         var oldHost: NSHostingView<MixerPanel>?
@@ -91,7 +97,7 @@ import CoreAudio
             guard model.outputInventoryKnown, model.globalError == nil,
                   model.defaultID == initial, !model.devices.isEmpty else { throw Check.unavailable }
             let eligible = model.devices.filter { $0.profile.allowsRouting }.count
-            let duplex = model.devices.filter { $0.profile == .inputStreams }.count
+            let duplex = model.devices.filter { $0.hasPhysicalInput }.count
             print("PASS: live discovery, \(model.devices.count) outputs, \(eligible) eligible for app routing, \(duplex) with input streams")
             for cycle in 1...5 {
                 guard !model.enabled, !model.liveMetersEnabled, model.softwareOutput == nil,
@@ -108,6 +114,11 @@ import CoreAudio
                 }
                 session.open(for: model)
                 session.setSpeakerVisible(false)
+                session.input.start()
+                guard session.input.state.defaultUID == originalInput?.uid else { throw Check.observation }
+                if cycle == 1 {
+                    print("PASS: input metadata only, choices=\(session.input.state.outputDevices.count), volume=\(session.input.state.volume != nil), mute=\(session.input.state.muted != nil)")
+                }
 
                 // Release the previous view *after* starting observation for this session.
                 withExtendedLifetime(oldHost) {}
@@ -120,7 +131,7 @@ import CoreAudio
                 guard output.state.defaultUID != nil, !output.state.outputDevices.isEmpty else {
                     throw Check.observation
                 }
-                let panel = MixerPanel(model: model, updates: UpdateController(), systemOutput: output, showSettings: {},
+                let panel = MixerPanel(model: model, updates: UpdateController(), systemOutput: output, systemInput: session.input, showSettings: {},
                                        showVolumeScenes: {}, dismissPanel: {})
                 let host = NSHostingView(rootView: panel)
                 let size = host.fittingSize
@@ -134,7 +145,8 @@ import CoreAudio
                       output.state.outputDevices.isEmpty else { throw Check.observation }
                 session.setSpeakerVisible(false)
                 guard output.state.defaultUID == nil else { throw Check.observation }
-                guard HAL.defaultOutput() == initial else { throw Check.readingChanged }
+                guard HAL.defaultOutput() == initial, session.input.state.token == nil,
+                      inputBackend.read()?.device == originalInput else { throw Check.readingChanged }
                 print("PASS: listener and offscreen panel cycle \(cycle)")
             }
         } catch {

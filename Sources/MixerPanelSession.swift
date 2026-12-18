@@ -4,6 +4,7 @@ import Foundation
 /// panel is already open, so view teardown must never stop shared subscriptions.
 @MainActor final class MixerPanelSession {
     let output: SystemOutputModel
+    let input = SystemOutputModel(backend: HALSystemOutputBackend(direction: .input))
     private weak var owner: MixerModel?
     private var speakerVisible = false
 
@@ -25,6 +26,7 @@ import Foundation
     }
 
     func close() {
+        input.setInputVisible(false)
         observeWhileClosed()
         owner?.setMeterPanelVisible(false)
         owner = nil

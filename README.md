@@ -28,7 +28,7 @@ MixGlide requires macOS 26 or later. The app and disk image are signed with Deve
 2. Drag an app row left or right. Confirm **Start processing** if prompted. macOS may request **System Audio Recording** access. If it asks you to reopen MixGlide, relaunch the same copy.
 3. Click an app icon in Capsule to mute it, or use the speaker button in Classic. Click a percentage to enter a value from 0 to 100.
 
-Audio processing starts disabled on first use. A dot by the menu bar icon means MixGlide is holding an audio session. Audio stays in memory on your Mac. MixGlide does not use the microphone, store recordings or upload audio. [Privacy details](docs/PRIVACY.md#local-processing-and-storage)
+Audio processing starts disabled on first use. A dot by the menu bar icon means MixGlide is holding an audio session. Audio stays in memory on your Mac. MixGlide does not capture microphone audio, store recordings or upload audio. [Privacy details](docs/PRIVACY.md#local-processing-and-storage)
 
 ## Everyday controls
 
@@ -36,7 +36,7 @@ Audio processing starts disabled on first use. A dot by the menu bar icon means 
 | --- | --- |
 | Keep the mixer visible | Choose **… → Switch to Floating Window**. Drag the top grip, toggle **Always on Top** with the pin or the **…** menu, or use the rightmost button to return to the menu bar. When an unpinned mixer is obscured by an ordinary window, use the menu bar icon or shortcut to bring it forward. Use it again to close. Reopening restores the mode, position and pin preference. |
 | Customize the panel shortcut | In Settings → General, click the pencil, press a new combination and enable the switch. The default is ⌃⇧⌘M. Press Esc to cancel recording. |
-| Adjust one app quickly | Scroll over its row in either layout. Hold Option to scroll a long list. |
+| Adjust one app quickly | Scroll over an app row, the output slider or the microphone slider in either layout. Hold Option to scroll a long list. |
 | Switch layouts | Use the **…** menu in the top-right corner to switch between Classic and Capsule. |
 | Open an app | Double-click its name to bring it forward or launch a favorite that’s closed. |
 | Reorder apps | Drag a name up or down within its group. Favorites stay on top. Press Esc to cancel or choose **… → Restore Default Order** in the header to reset both groups. |
@@ -48,13 +48,14 @@ Audio processing starts disabled on first use. A dot by the menu bar icon means 
 | Change the accent color | MixGlide follows the macOS accent color by default. Pick one of six presets under **Settings → Appearance → Accent Color** to customize sliders, selections and live levels in both layouts. |
 | Show live levels | Enable **Live Levels** in the header menu or under **Settings → Appearance**. In Capsule layout, turn on Live Levels to choose **Level Style** under **Settings → Appearance**. Live Levels is off by default. MixGlide remembers the switch, style and color across launches and monitors levels only while the mixer panel is open. The horizontal fill shows the volume setting. Classic layout shows a meter beside each eligible app icon. |
 | Control a fixed-level display | Play audio through the display from an app with no individual adjustments in MixGlide. Enable software volume in the header. |
+| Control system input | Enable **… → Show microphone controls** to select the default input and adjust supported volume and mute controls. Enable ⌃⌥⌘M in **Settings → General** for native mute on the default input. Apps using another input may still transmit audio. |
 
 **Before pausing, quitting or switching off software volume, lower the physical output level.** The original audio can return at a higher volume.
 
 ## Compatibility
 
 - **Browsers.** Tabs share one app volume. MixGlide checks the host of shared WebKit audio services using an optional, undocumented macOS function. It can stop working after a system update. If the host cannot be confirmed, use the player’s volume control. See **… → Web Audio Controls** when available.
-- **Devices.** Per-app routing requires a verified output-only stereo path. Duplex devices, AirPlay and aggregate devices are outside the current routing scope. The system output menu can list additional devices.
+- **Devices.** Per-app routing requires verified stereo output. MixGlide can also try Bluetooth and USB devices with one mono input and one stereo output if it can isolate the app audio. Mono call modes, AirPlay and aggregate devices remain unsupported. The system output menu can list additional devices.
 - **Disconnections.** MixGlide waits for a selected output to return. macOS may still redirect original audio during a device or process change. Verify the destination before resuming sensitive playback.
 
 ## Build from source

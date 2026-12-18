@@ -4,7 +4,9 @@
 
 ## 音频留在你的 Mac 上
 
-MixGlide 读取可用音频输出、应用标识和播放状态来显示面板。调节应用音量、静音、分配输出、启用软件音量或查看实时电平时，MixGlide 通过 macOS 的系统音频接口在内存中处理音频。软件音量涉及所选设备的输出。实时电平默认关闭，开关状态保存在本机。开启后，仅在音量面板打开时监测符合条件的应用的电平。MixGlide 不读取麦克风，不保存录音，不上传音频。
+MixGlide 读取可用音频输出、应用标识和播放状态来显示面板。调节应用音量、静音、分配输出、启用软件音量或查看实时电平时，MixGlide 通过 macOS 的系统音频接口在内存中处理音频。软件音量涉及所选设备的输出。实时电平默认关闭，开关状态保存在本机。开启后，仅在音量面板打开时监测符合条件的应用的电平。MixGlide 不采集麦克风音频，不保存录音，不上传音频。
+
+麦克风控制和静音快捷键默认关闭。显示控制或使用快捷键时，MixGlide 读取系统输入设备名称、标识及可用的音量和静音属性。只有用户操作才会更改系统默认输入、输入音量或设备静音状态。双工设备路由会检查输入流格式及禁用状态，以隔离物理输入。
 
 网页音频可能由共享进程播放。MixGlide 在本机核对该进程与所属应用的关系，不读取标签页标题、网址或网页内容。
 
@@ -18,7 +20,7 @@ MixGlide 读取可用音频输出、应用标识和播放状态来显示面板�
 
 手动排列普通应用时，MixGlide 在本机保存该组应用的标识和顺序，以便应用退出后恢复位置。仅因播放而新出现的应用不会自动写入排序偏好。在面板右上角「…」菜单中选择「恢复默认排序」可清除两组手动排序。
 
-「设置 → 通用 → 复制诊断信息」只在你选择时把版本、处理状态和汇总数字复制到系统剪贴板，不含音频、应用名称、设备名称或标识符。是否分享由你决定。macOS 可能在本机系统日志中记录音频格式或操作错误，MixGlide 不上传这些日志。
+「设置 → 通用 → 复制诊断信息」只在你选择时把版本、处理状态、路由统计、默认和指定输出的连接类型、声道数、采样率、兼容性状态、失败阶段、错误码和重试状态复制到系统剪贴板，不含音频、应用名称、设备名称或标识符。是否分享由你决定。macOS 可能在本机系统日志中记录音频格式或操作错误，MixGlide 不上传这些日志。
 
 ## 软件更新
 
@@ -36,7 +38,9 @@ MixGlide 读取可用音频输出、应用标识和播放状态来显示面板�
 
 Updated December 13, 2026 for MixGlide on macOS.
 
-MixGlide reads output devices, app identities and playback activity to display its mixer. When you use per-app volume, mute, routing, software volume or live levels, the app processes system audio in memory. Software volume covers the selected output. Live levels are off by default. MixGlide saves your choice locally and monitors levels for eligible apps only while the mixer panel is open. MixGlide never uses the microphone, saves recordings or uploads audio.
+MixGlide reads output devices, app identities and playback activity to display its mixer. When you use per-app volume, mute, routing, software volume or live levels, the app processes system audio in memory. Software volume covers the selected output. Live levels are off by default. MixGlide saves your choice locally and monitors levels for eligible apps only while the mixer panel is open. MixGlide never captures microphone audio, saves recordings or uploads audio.
+
+Microphone controls and the mute shortcut are off by default. Showing the controls or using the shortcut reads system input device names, identifiers and available volume and mute properties. Only user actions change the default input, input volume or device mute. Duplex routing checks input formats and stream enablement to isolate the physical input.
 
 For shared web audio processes, MixGlide checks the host app locally. It does not read tab titles, URLs or page contents.
 
@@ -46,7 +50,7 @@ MixGlide stores preferences locally, including app and device identifiers and na
 
 When you reorder apps outside Favorites, MixGlide saves the identifiers and order of apps in that group locally. Apps that appear during playback aren’t automatically added to the saved order. Choose **… → Restore Default Order** in the mixer header to clear the manual order for both groups.
 
-Choosing **Settings → General → Copy Diagnostics** places the version, processing status and aggregate counts on the system clipboard. The summary excludes audio, app and device names, and their identifiers. You decide whether to share it. macOS may retain local logs of audio formats and errors. MixGlide does not upload those logs.
+Choosing **Settings → General → Copy Diagnostics** places the version, processing status, route counts, transport types, channel counts, sample rates and compatibility of default and selected outputs, failure stages, error codes and retry status on the system clipboard. The summary excludes audio, app and device names, and their identifiers. You decide whether to share it. macOS may retain local logs of audio formats and errors. MixGlide does not upload those logs.
 
 When you toggle an unpinned floating mixer, MixGlide checks window levels, opacity and bounds locally to detect overlap. This check captures no images and stores or transmits no window information.
 

@@ -69,6 +69,7 @@ import Foundation
         checkVolumeControlFallback()
         await checkSelection()
         checkVolumeAndMute()
+        await checkInputShortcut()
         checkSoftwareVolume()
         checkSoftwareOutputExit()
         checkVolumeDrag()
@@ -227,7 +228,12 @@ import Foundation
         let token = model.state.token!
         func drag(_ values: [Double]) {
             let id = UUID()
-            for value in values { precondition(model.setVolume(value, token: token, dragID: id)) }
+            for value in values {
+                precondition(model.setVolume(value, token: token, dragID: id))
+                precondition(model.pendingVolume(for: id, token: token) == value)
+                precondition(model.pendingVolume(for: UUID(), token: token) == nil)
+                precondition(model.pendingVolume(for: id, token: .init(identity: UUID())) == nil)
+            }
             model.finishVolumeDrag(id, token: token)
         }
         func report(_ value: Double) {
@@ -348,6 +354,66 @@ import Foundation
         assert(!software.apply(.volume(0.2), token: software.token))
         assert(software.gain(forApplicationGain: 0.5, outputUID: "display") == 0.5)
         print("PASS: software volume combines gain only on its output, preserves mute level, and rejects stale gestures")
+    }
+
+    private static func checkInputShortcut() async {
+        let backend = MockSystemOutput()
+        let mic = SystemOutputDevice(objectID: 14, uid: "mic")
+        backend.reading = SystemOutputReading(device: mic, name: "Input", volume: 0.4, muted: false)
+        let model = SystemOutputModel(backend: backend, confirmationTimeout: .milliseconds(10))
+        assert(!model.toggleNativeMute())
+        model.start()
+        assert(model.toggleNativeMute() && model.state.muted == true)
+        assert(backend.writes.last?.1 == .mute(true) && model.state.volume == 0.4)
+        backend.reading?.muted = nil
+        assert(!model.toggleNativeMute() && backend.writes.count == 1, "No software mute fallback")
+        backend.reading?.muted = false
+        backend.deferReadback = true
+        assert(model.toggleNativeMute())
+        try? await Task.sleep(for: .milliseconds(60))
+        assert(model.state.muted == false && model.state.issue == .muteWriteFailed)
+        model.stop()
+        assert(!model.toggleNativeMute())
+        var results: [SystemOutputModel.MuteFeedback] = []
+        func press() { model.performMuteShortcut { results.append($0) } }
+        backend.reading?.muted = true
+        model.setInputVisible(true)
+        press()
+        model.setInputVisible(false)
+        press()
+        assert(backend.writes.suffix(2).map { $0.1 } == [.mute(false), .mute(true)])
+        assert(results == [.pending, .pending] && backend.subscriber != nil)
+        backend.reading?.muted = false
+        backend.publish()
+        backend.reading?.muted = true
+        backend.publish()
+        try? await Task.sleep(for: .milliseconds(60))
+        assert(results.last == .muted && backend.subscriber == nil)
+        model.setInputVisible(true)
+        press()
+        backend.reading?.muted = false
+        backend.publish()
+        assert(results.last == .unmuted)
+        backend.reading?.muted = true
+        backend.publish()
+        try? await Task.sleep(for: .milliseconds(60))
+        assert(model.state.issue == nil && model.state.muted == true)
+        press()
+        backend.topologyEpoch += 1
+        backend.publish()
+        assert(results.last == .failed)
+        model.setInputVisible(false)
+        backend.reading?.muted = nil
+        press()
+        assert(results.last == .unsupported && backend.subscriber == nil)
+        backend.reading?.muteReadFailed = true
+        press()
+        assert(results.last == .unavailable)
+        backend.reading = nil
+        press()
+        assert(results.last == .unavailable && backend.subscriber == nil)
+        print("PASS: rapid microphone reversal, panel closure, external change, topology and unavailable input")
+        print("PASS: native microphone shortcut, unsupported mute, delayed rejection and session teardown")
     }
 
     private static func checkVolumeAndMute() {

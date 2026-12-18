@@ -8,6 +8,21 @@ import Synchronization
 }
 
 @MainActor final class HALSystemOutputBackend: SystemOutputBackend {
+    // The same listener, epoch and confirmation rules apply to both
+    // directions. Direction is immutable for the lifetime of this backend.
+    enum Direction { case input, output }
+    private let direction: Direction
+    init(direction: Direction = .output) { self.direction = direction }
+    var scope: AudioObjectPropertyScope {
+        direction == .input ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput
+    }
+    var defaultSelector: AudioObjectPropertySelector {
+        direction == .input ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice
+    }
+    private func currentDevice() -> AudioObjectID {
+        (try? HAL.value(system, defaultSelector, AudioObjectID(0))) ?? 0
+    }
+
     private struct Listener {
         let object: AudioObjectID
         let address: AudioObjectPropertyAddress
@@ -31,7 +46,7 @@ import Synchronization
 
     func startObserving(_ changed: @escaping @MainActor @Sendable () -> Void) -> Bool {
         self.changed = changed
-        for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices] {
+        for selector in [defaultSelector, kAudioHardwarePropertyDevices] {
             guard let listener = listen(system, HAL.address(selector), topology: true) else {
                 stopObserving()
                 return false
@@ -53,28 +68,35 @@ import Synchronization
     }
 
     func read() -> SystemOutputReading? {
-        let object = HAL.defaultOutput()
+        let object = currentDevice()
         guard object != 0,
               (try? HAL.value(object, kAudioDevicePropertyDeviceIsAlive, UInt32(0))) == 1,
               let uid = try? HAL.string(object, kAudioDevicePropertyDeviceUID), !uid.isEmpty, !AudioManagementPolicy.isMixerOutput(uid),
               let name = try? HAL.string(object, kAudioObjectPropertyName), !name.isEmpty else { return nil }
         let transport = try? HAL.value(object, kAudioDevicePropertyTransportType, UInt32(0))
-        let streams = try? HAL.ids(object, kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeOutput)
+        let streams = try? HAL.ids(object, kAudioDevicePropertyStreams, scope: scope)
         let unsupported: Set<UInt32> = [kAudioDeviceTransportTypeUnknown, kAudioDeviceTransportTypeVirtual,
                                         kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeAirPlay]
         let native = transport.map { !unsupported.contains($0) } == true
             && streams?.isEmpty == false && AudioManagementPolicy.supportsVolumeControl(uid)
         let device = SystemOutputDevice(objectID: object, uid: uid)
         let volume = native ? OutputVolumeControl.read { control in
-            guard HAL.canWriteVolume(object, control: control) else { return nil }
-            return try? HAL.value(object, control.selector, Float32(0), scope: kAudioDevicePropertyScopeOutput)
+            guard HAL.canWriteVolume(object, control: control, scope: scope) else { return nil }
+            return try? HAL.value(object, control.selector, Float32(0), scope: scope)
         } : nil
-        let mute: UInt32? = native ? try? readSettable(object, kAudioDevicePropertyMute, UInt32(0)) : nil
-        guard HAL.defaultOutput() == object else { return nil }
+        var muteAddress = scoped(kAudioDevicePropertyMute)
+        var writable: DarwinBoolean = false
+        let hasMute = native && AudioObjectHasProperty(object, &muteAddress)
+        let checkedMute = hasMute && AudioObjectIsPropertySettable(object, &muteAddress, &writable) == noErr
+        let mute: UInt32? = checkedMute && writable.boolValue
+            ? try? HAL.value(object, kAudioDevicePropertyMute, UInt32(0), scope: scope) : nil
+        let muteReadFailed = streams == nil || transport == nil || (hasMute && (!checkedMute ||
+            (writable.boolValue && (mute ?? 2) > 1)))
+        guard currentDevice() == object else { return nil }
         return SystemOutputReading(device: device, name: name,
                                    volume: volume?.value,
                                    muted: mute.flatMap { $0 <= 1 ? $0 == 1 : nil },
-                                   volumeControl: volume?.control ?? .main)
+                                   volumeControl: volume?.control ?? .main, muteReadFailed: muteReadFailed)
     }
 
     func outputInventory() -> SystemOutputInventory? {
@@ -88,15 +110,15 @@ import Synchronization
               target.id != device.objectID, uid != device.uid,
               eligibleOutput(target.id)?.uid == uid,
               (try? HAL.string(device.objectID, kAudioDevicePropertyDeviceUID)) == device.uid,
-              HAL.defaultOutput() == device.objectID, epoch == topologyEpoch else { return false }
-        var address = HAL.address(kAudioHardwarePropertyDefaultOutputDevice)
+              currentDevice() == device.objectID, epoch == topologyEpoch else { return false }
+        var address = HAL.address(defaultSelector)
         var objectID = target.id
         return AudioObjectSetPropertyData(system, &address, 0, nil,
                                           UInt32(MemoryLayout<AudioObjectID>.size), &objectID) == noErr
     }
 
     private func canSetDefault() -> Bool {
-        var address = HAL.address(kAudioHardwarePropertyDefaultOutputDevice)
+        var address = HAL.address(defaultSelector)
         var writable: DarwinBoolean = false
         return AudioObjectIsPropertySettable(system, &address, &writable) == noErr && writable.boolValue
     }
@@ -116,8 +138,8 @@ import Synchronization
         guard object != 0,
               (try? HAL.value(object, kAudioDevicePropertyDeviceIsAlive, UInt32(0))) == 1,
               (try? HAL.value(object, kAudioDevicePropertyDeviceCanBeDefaultDevice, UInt32(0),
-                              scope: kAudioDevicePropertyScopeOutput)) == 1,
-              let streams = try? HAL.ids(object, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput),
+                              scope: scope)) == 1,
+              let streams = try? HAL.ids(object, kAudioDevicePropertyStreams, scope: scope),
               !streams.isEmpty,
               let uid = try? HAL.string(object, kAudioDevicePropertyDeviceUID), !uid.isEmpty, !AudioManagementPolicy.isMixerOutput(uid),
               let name = try? HAL.string(object, kAudioObjectPropertyName), !name.isEmpty else { return nil }
@@ -151,7 +173,7 @@ import Synchronization
             deviceListeners.append(listener)
         }
         for selector in requested {
-            if let listener = listen(device.objectID, output(selector), topology: false) {
+            if let listener = listen(device.objectID, scoped(selector), topology: false) {
                 deviceListeners.append(listener)
                 if selector == reading?.activeControl?.selector { monitoring.volume = true }
                 if selector == kAudioDevicePropertyMute { monitoring.mute = true }
@@ -169,36 +191,27 @@ import Synchronization
                   value.isFinite, (0...1).contains(value) else { return false }
             return set(Float32(value), device: device, selector: control.selector, epoch: epoch)
         case let .mute(muted):
-            guard live.muted != nil else { return false }
+            guard live.muted != nil, monitoring.mute, watchedDevice == device else { return false }
             return set(UInt32(muted ? 1 : 0), device: device, selector: kAudioDevicePropertyMute, epoch: epoch)
         }
     }
 
     private func set<T: BitwiseCopyable>(_ value: T, device: SystemOutputDevice, selector: AudioObjectPropertySelector,
                                         epoch: UInt64) -> Bool {
-        var address = output(selector)
+        var address = scoped(selector)
         var value = value
         // HAL provides no atomic default-device compare-and-set. Recheck immediately
         // before writing to the captured object, never to a newly looked-up object.
         guard epoch == topologyEpoch,
               (try? HAL.string(device.objectID, kAudioDevicePropertyDeviceUID)) == device.uid,
               (try? HAL.value(device.objectID, kAudioDevicePropertyDeviceIsAlive, UInt32(0))) == 1,
-              HAL.defaultOutput() == device.objectID, epoch == topologyEpoch else { return false }
+              currentDevice() == device.objectID, epoch == topologyEpoch else { return false }
         return AudioObjectSetPropertyData(device.objectID, &address, 0, nil,
                                           UInt32(MemoryLayout<T>.size), &value) == noErr
     }
 
-    private func readSettable<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
-                                                   _ initial: T) throws -> T {
-        var address = output(selector)
-        var writable: DarwinBoolean = false
-        try checked(AudioObjectIsPropertySettable(object, &address, &writable), "Check main output control")
-        guard writable.boolValue else { throw HALFailure(operation: "Main output control is read-only", code: -1) }
-        return try HAL.value(object, selector, initial, scope: kAudioDevicePropertyScopeOutput)
-    }
-
-    private func output(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-        HAL.address(selector, kAudioDevicePropertyScopeOutput)
+    private func scoped(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        HAL.address(selector, scope)
     }
 
     private func listen(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress, topology: Bool) -> Listener? {

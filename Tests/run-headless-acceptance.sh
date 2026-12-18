@@ -77,13 +77,13 @@ for language, patterns in permission_patterns.items():
     report = json.loads(lines[0])
     if not isinstance(report, dict):
         raise SystemExit(f"{language}: expected a JSON object, got {report!r}")
-    for key in ("missingExplicitWaits", "duplexRejected"):
+    for key in ("missingExplicitWaits", "duplexCandidateEligible", "unverifiedDuplexRejected"):
         if report.get(key) is not True:
             raise SystemExit(f"{language}: expected {key}=true, got {report!r}")
     message = report.get("permissionDenied")
     if not isinstance(message, str) or not all(re.search(pattern, message, re.IGNORECASE) for pattern in patterns):
         raise SystemExit(f"{language}: expected a localized system audio permission refusal, got {message!r}")
-    print(f"PASS {language}: permission refusal text, missing explicit output waits, duplex output rejected")
+    print(f"PASS {language}: permission refusal text, missing explicit output waits, duplex candidate eligible, unverified input rejected")
 PY
 
 "$binary" --self-test

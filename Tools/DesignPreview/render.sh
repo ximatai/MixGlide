@@ -96,6 +96,8 @@ if sys.argv[3] == "--readme":
     panel = panel.replace('Image(systemName: "ellipsis")', 'Image(systemName: "ellipsis").foregroundStyle(Color.primary).drawingGroup()', 1)
 # Seed isolated draft or system output state into the production views.
 output_fixture = "_systemOutput = StateObject(wrappedValue: previewSystemOutput)" if "@StateObject private var systemOutput" in panel else ""
+if "var systemInput: SystemOutputModel" in panel:
+    output_fixture += "\n        _systemInput = ObservedObject(wrappedValue: SystemOutputModel(backend: PreviewSystemOutputBackend(reading: nil)))"
 if "var updates: UpdateController" in panel:
     output_fixture += "\n        _updates = ObservedObject(wrappedValue: previewUpdates)"
 panel += """

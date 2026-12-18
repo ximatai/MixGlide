@@ -7,6 +7,7 @@ let root = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent(
 let identifier = "com.aruistar.mixglide"
 let predecessor = "local.appmixer.prototype"
 let reviewPage = ProcessInfo.processInfo.environment["MIXGLIDE_REVIEW_SETTINGS"]
+let reviewMicrophone = ProcessInfo.processInfo.environment["MIXGLIDE_REVIEW_MICROPHONE"] == "1"
 let reviewSettings = reviewPage == "1" || reviewPage == "general"
 let session = UUID().uuidString
 
@@ -36,6 +37,7 @@ func launch(_ app: URL, review: Bool) async throws -> NSRunningApplication {
         // Exercise the first menu from a background launch, as at login.
         config.activates = false
         config.arguments = ["--review-panel", session]
+        if reviewMicrophone { config.arguments.append("--review-microphone") }
         if reviewSettings { config.arguments.append("--review-settings") }
         if reviewPage == "general" { config.arguments.append("--review-general") }
     }
@@ -91,6 +93,7 @@ func collectReview(_ app: URL) throws {
         print("Review: \(url.path)")
     }
     guard images.keys.contains(where: { $0.hasPrefix("Panel-") }),
+          !reviewMicrophone || images.keys.contains(where: { $0.hasPrefix("Microphone-") }),
           !reviewSettings || images.keys.contains(where: { $0.hasPrefix("Settings-") }) else {
         throw CocoaError(.fileNoSuchFile)
     }

@@ -29,7 +29,7 @@ struct AMRenderState {
  uint64_t lastRead;
  uint32_t capacity;
  _Atomic(float) target;
- _Atomic(bool) fenced;
+ _Atomic(bool) fenced, isolationFailed;
  _Atomic(uint32_t) inFlight;
  _Atomic(uint64_t) callbacks;
  _Atomic(uint64_t) nonzeroFrames;
@@ -38,16 +38,18 @@ struct AMRenderState {
  _Atomic(float) inputPeak;
  float current, step;
  uint32_t inputOffset;
+ bool requireDisabledMono, planarTap;
 };
 AMRenderState *AMCreate(float rate, uint32_t offset) {
  AMRenderState *s = calloc(1, sizeof(*s));
  if (!s) return NULL;
  atomic_init(&s->target, 0); atomic_init(&s->fenced, false); atomic_init(&s->inFlight, 0); atomic_init(&s->callbacks, 0); atomic_init(&s->nonzeroFrames, 0); atomic_init(&s->renderedFrames, 0);
  s->capacity = spectrumCapacity(rate);
+ atomic_init(&s->isolationFailed, false);
  atomic_init(&s->spectrumEnabled, false);
  atomic_init(&s->spectrumWriting, false);
  atomic_init(&s->metering, false); atomic_init(&s->inputPeak, -1);
- if (!atomic_is_lock_free(&s->target) || !atomic_is_lock_free(&s->fenced) || !atomic_is_lock_free(&s->inFlight) || !atomic_is_lock_free(&s->callbacks) || !atomic_is_lock_free(&s->nonzeroFrames) || !atomic_is_lock_free(&s->renderedFrames) || !atomic_is_lock_free(&s->metering) || !atomic_is_lock_free(&s->inputPeak)) { free(s); return NULL; }
+ if (!atomic_is_lock_free(&s->target) || !atomic_is_lock_free(&s->fenced) || !atomic_is_lock_free(&s->isolationFailed) || !atomic_is_lock_free(&s->inFlight) || !atomic_is_lock_free(&s->callbacks) || !atomic_is_lock_free(&s->nonzeroFrames) || !atomic_is_lock_free(&s->renderedFrames) || !atomic_is_lock_free(&s->metering) || !atomic_is_lock_free(&s->inputPeak)) { free(s); return NULL; }
  s->step = 1.0f / fmaxf(rate * 0.01f, 1); s->inputOffset = offset; return s;
 }
 void AMDestroy(AMRenderState *s) { if (s) free(s->ring); free(s); }
@@ -143,6 +145,26 @@ static float *channel(const AudioBufferList *list, uint32_t ch, uint32_t *stride
  }
  return NULL;
 }
+// Configured before registration. HAL leaves disabled streams in the
+// buffer list with NULL mData. Never read even one sample on a mismatch.
+void AMRequireDisabledMonoInput(AMRenderState *s, bool planar) {
+ s->requireDisabledMono = true;
+ s->planarTap = planar;
+}
+bool AMIsolationFailed(AMRenderState *s) {
+ return atomic_load_explicit(&s->isolationFailed,memory_order_acquire);
+}
+static bool isolatedTap(const AMRenderState *s, const AudioBufferList *in) {
+ const UInt32 tapBuffers = s->planarTap ? 2 : 1;
+ if (!in || in->mNumberBuffers != tapBuffers + 1 || s->inputOffset > 1) return false;
+ const AudioBuffer *mic = &in->mBuffers[s->inputOffset ? 0 : tapBuffers];
+ if (mic->mData || mic->mNumberChannels != 1) return false;
+ for (UInt32 i=0; i<tapBuffers; ++i) {
+  const AudioBuffer *tap = &in->mBuffers[s->inputOffset+i];
+  if (tap->mNumberChannels != 2/tapBuffers || !tap->mData) return false;
+ }
+ return true;
+}
 OSStatus AMIOProc(AudioDeviceID d,const AudioTimeStamp *n,const AudioBufferList *in,const AudioTimeStamp *it,AudioBufferList *out,const AudioTimeStamp *ot,void *ctx) {
  AMRenderState *s=ctx;
  if (!s || !out) return noErr;
@@ -152,10 +174,16 @@ OSStatus AMIOProc(AudioDeviceID d,const AudioTimeStamp *n,const AudioBufferList 
   atomic_fetch_sub_explicit(&s->inFlight,1,memory_order_release);
   return noErr;
  }
+ if (s->requireDisabledMono && !isolatedTap(s,in)) {
+  AMFenceOutput(s);
+  atomic_store_explicit(&s->isolationFailed,true,memory_order_release);
+  atomic_fetch_sub_explicit(&s->inFlight,1,memory_order_release);
+  return noErr;
+ }
  uint32_t inputChannels=0,outputChannels=0;
  if(in) for(uint32_t b=0;b<in->mNumberBuffers;b++) inputChannels+=in->mBuffers[b].mNumberChannels;
  for(uint32_t b=0;b<out->mNumberBuffers;b++) outputChannels+=out->mBuffers[b].mNumberChannels;
- const int layoutValid=inputChannels==s->inputOffset+2 && outputChannels==2;
+ const int layoutValid=inputChannels==(s->requireDisabledMono ? 3 : s->inputOffset+2) && outputChannels==2;
  uint32_t is[2]={0},os[2]={0},nf[2]={0},of[2]={0};
  float *ip[2],*op[2];
  for(uint32_t c=0;c<2;c++) { ip[c]=channel(in,s->inputOffset+c,&is[c],&nf[c]); op[c]=channel(out,c,&os[c],&of[c]); }
@@ -221,6 +249,21 @@ OSStatus AMEnableTapInputOnly(AudioDeviceID d, AudioDeviceIOProcID proc, uint32_
  a.mSelector=kAudioDevicePropertyIOProcStreamUsage;
  e=AudioObjectSetPropertyData(d,&a,0,NULL,(UInt32)size,u); free(u); return e;
 }
+bool AMVerifyTapInputOnly(AudioDeviceID d, AudioDeviceIOProcID proc, uint32_t index) {
+ if (!proc || index > 1) return false;
+ AudioObjectPropertyAddress a={kAudioDevicePropertyIOProcStreamUsage,kAudioDevicePropertyScopeInput,kAudioObjectPropertyElementMain};
+ UInt32 size=offsetof(AudioHardwareIOProcStreamUsage,mStreamIsOn)+2*sizeof(UInt32);
+ AudioHardwareIOProcStreamUsage *u=calloc(1,size);
+ if (!u) return false;
+ u->mIOProc=(void*)proc;
+ u->mNumberStreams=2;
+ UInt32 actual=size;
+ OSStatus status=AudioObjectGetPropertyData(d,&a,0,NULL,&actual,u);
+ bool valid=status==noErr && actual==size && u->mNumberStreams==2 &&
+            u->mStreamIsOn[index]==1 && u->mStreamIsOn[1-index]==0;
+ free(u);
+ return valid;
+}
 int AMSelfTest(void) {
  float in[2048],out[2048]; for(int i=0;i<2048;i++) in[i]=1;
  AudioBufferList a={.mNumberBuffers=1,.mBuffers={{2,sizeof(in),in}}};
@@ -248,6 +291,35 @@ int AMSelfTest(void) {
  pi.buffers[1].mData=NULL; AMIOProc(0,NULL,(AudioBufferList*)&pi,NULL,(AudioBufferList*)&po,NULL,s);
  for(int i=0;i<1024;i++) if(ol[i]!=0 || orr[i]!=0) return 9;
  AMDestroy(s);
+
+ // A duplex route must see the disabled mono slot, even if the tap
+ // is first. Unexpected hardware samples permanently fence this renderer.
+ for(int first=0;first<=1;first++) {
+  struct { UInt32 count; AudioBuffer buffers[2]; } duplex={.count=2};
+  duplex.buffers[first]=(AudioBuffer){2,sizeof(in),in};
+  duplex.buffers[1-first]=(AudioBuffer){1,sizeof(physical),NULL};
+  s=AMCreate(48000,first); if(!s) return 20;
+  AMRequireDisabledMonoInput(s,false); AMSetGain(s,1); AMSetMetering(s,true);
+  AMIOProc(0,NULL,(AudioBufferList*)&duplex,NULL,&b,NULL,s);
+  if(AMRenderedFrames(s)!=1024 || out[2047]!=1 || AMTakeInputPeak(s)!=1) return 21;
+  duplex.buffers[1-first].mData=physical;
+  AMIOProc(0,NULL,(AudioBufferList*)&duplex,NULL,&b,NULL,s);
+  if(!AMIsolationFailed(s) || AMRenderedFrames(s)!=1024 || AMTakeInputPeak(s)!=-1) return 22;
+  for(int i=0;i<2048;i++) if(out[i]!=0) return 23;
+  duplex.buffers[1-first].mData=NULL;
+  AMIOProc(0,NULL,(AudioBufferList*)&duplex,NULL,&b,NULL,s);
+  if(AMRenderedFrames(s)!=1024 || AMInFlight(s)!=0) return 24;
+  AMDestroy(s);
+ }
+ pi.buffers[0].mData=NULL; pi.buffers[1].mData=left;
+ s=AMCreate(48000,1); if(!s) return 25;
+ AMRequireDisabledMonoInput(s,true); AMSetGain(s,1);
+ AMIOProc(0,NULL,(AudioBufferList*)&pi,NULL,&b,NULL,s);
+ if(AMRenderedFrames(s)!=1024 || out[2047]!=-0.5f) return 26;
+ AMIOProc(0,NULL,&a,NULL,&b,NULL,s);
+ if(AMRenderedFrames(s)!=1024 || out[2047]!=0) return 27;
+ AMDestroy(s);
+ puts("DSP PASS: duplex disabled mono slot, reversed order, planar tap, missing or active hardware input fenced");
 
  float signal[] = {0, -0.75f, 0, 0};
  float silence[] = {0, 0, 0, 0};
