@@ -25,6 +25,7 @@ import ServiceManagement
         }
         assert(PanelKey(code: kVK_ANSI_Z, flags: [.shift, .command]) == nil)
         defaults.removeObject(forKey: "MixGlide.PanelShortcut.v1")
+        assert(PanelKey.microphone != .standard && PanelKey.microphone.modifiers == UInt32(controlKey | optionKey | cmdKey))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let installed = root.appendingPathComponent("Applications/MixGlide.app")
@@ -38,6 +39,32 @@ import ServiceManagement
         assert(!StartupOptions.installedInApplications(temporary, home: root))
         assert(!StartupOptions.installedInApplications(other, home: root))
         assert(!StartupOptions.installedInApplications(link, home: root))
+
+        var savedMic = false
+        var savedPanel = false
+        func makeShortcuts() -> StartupOptions {
+            let options = StartupOptions(canManageLogin: { false }, readLogin: { .off }, changeLogin: { _ in },
+                registerShortcut: { _ in .registered }, unregisterShortcut: {}, saveShortcut: { savedPanel = $0 },
+                panelKey: .microphone, registerMicrophone: { .registered }, saveMicrophone: { savedMic = $0 })
+            options.restoreShortcut(enabled: savedPanel)
+            if savedMic { options.setMicrophoneShortcut(true) }
+            return options
+        }
+        var keys = makeShortcuts()
+        keys.setMicrophoneShortcut(true)
+        keys.setShortcut(true)
+        assert(savedMic && !savedPanel && keys.shortcut == .conflict)
+        keys = makeShortcuts()
+        assert(keys.microphoneRegistration == .registered && !keys.shortcutRequested)
+        assert(keys.changeShortcut(to: .microphone) == .conflict)
+        keys.setMicrophoneShortcut(false)
+        keys.setShortcut(true)
+        keys.setMicrophoneShortcut(true)
+        assert(!savedMic && savedPanel && keys.microphoneRegistration == .conflict)
+        savedMic = true
+        keys = makeShortcuts()
+        assert(!savedMic && keys.shortcut == .registered && keys.microphoneRegistration == .conflict)
+        print("PASS: microphone and panel hotkeys remain mutually exclusive across restarts")
 
         enum Failure: Error { case fixture }
         var installedHere = false

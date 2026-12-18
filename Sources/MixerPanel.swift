@@ -147,6 +147,9 @@ private struct RowMove {
     @Environment(PanelPlacement.self) private var placement: PanelPlacement?
     @ObservedObject private var updates: UpdateController
     @StateObject private var systemOutput: SystemOutputModel
+    @ObservedObject private var systemInput: SystemOutputModel
+    @AppStorage("MixGlide.ShowMicrophone") private var showMicrophone = false
+    private var inputVisible: Bool { showMicrophone }
     @Environment(\.openWindow) private var openWindow
     private var panelWidth: CGFloat { model.appearance.layout.panelWidth }
     var showSettings: (() -> Void)?
@@ -171,10 +174,12 @@ private struct RowMove {
     @State private var expiredActivityDeadline: ContinuousClock.Instant?
     @FocusState private var focusedControl: MixerPanelFocus?
 
-    init(model: MixerModel, updates: UpdateController, systemOutput: SystemOutputModel, screenHeight: CGFloat? = nil,
+    init(model: MixerModel, updates: UpdateController, systemOutput: SystemOutputModel,
+         systemInput: SystemOutputModel, screenHeight: CGFloat? = nil,
          showSettings: @escaping () -> Void, showVolumeScenes: @escaping () -> Void, dismissPanel: @escaping () -> Void) {
         self.model = model
         self.updates = updates
+        self.systemInput = systemInput
         _systemOutput = StateObject(wrappedValue: systemOutput)
         if let screenHeight { self.screenHeight = screenHeight }
         self.showSettings = showSettings
@@ -205,6 +210,9 @@ private struct RowMove {
             if let deadline { await expireActivity(at: deadline) }
         }
         .onAppear(perform: panelDidActivate)
+        .onChange(of: inputVisible, initial: true) { _, visible in
+            systemInput.setInputVisible(visible)
+        }
         .onChange(of: model.appearance.layout) { _, _ in rowMove = nil }
         .onChange(of: model.sceneChangePending) { _, pending in if pending { rowMove = nil } }
         .onDisappear {
@@ -224,7 +232,7 @@ private struct RowMove {
             }
             Button(L10n.text("Don't Enable"), role: .cancel) { model.deferConsent() }
         } message: {
-            Text(L10n.text("macOS will ask for permission to record system audio. MixGlide adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow MixGlide in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."))
+            Text(L10n.text("macOS will ask for permission to record system audio. MixGlide adjusts audio in memory. It does not capture microphone audio, save recordings, or upload audio. If you deny access, allow MixGlide in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."))
         }
         .alert(L10n.text("Could not safely undo the whole scene."), isPresented: $sceneUndoBlocked) {
             Button(L10n.text("OK"), role: .cancel) {}
@@ -417,14 +425,34 @@ private struct RowMove {
         let fullHeight = CGFloat(rows.count) * model.appearance.layout.rowHeight + CGFloat(validationHeight)
         let extra = model.globalError != nil || model.permissionNotice != nil || (model.showIntroduction && !model.enabled) ? 100 : 0
         let height = placement?.contentHeight ?? screenHeight
-        let available = max(model.appearance.layout.rowHeight, height - 114 - CGFloat(extra))
+        let available = max(model.appearance.layout.rowHeight, height - 114 - CGFloat(extra) - (inputVisible ? 38 : 0))
         let overflow = fullHeight > available
         let reveal = overflow ? rowMove?.scrollTarget(scroll: listOffset, viewport: available) : nil
         let groups = Dictionary(grouping: rows.filter(\.controllable), by: model.isPinned)
 
         return VStack(alignment: .leading, spacing: 6) {
             header
+                .padding(.bottom, inputVisible ? 0 : 4)
+            if inputVisible {
+                HStack(spacing: 5) {
+                    SystemOutputView(model: systemInput, cancellationRevision: $systemOutputCancellationRevision,
+                                     controlsEnabled: !model.needsConsent, slim: capsule, input: true)
+                    Button {
+                        cancelSystemOutputInput()
+                        showMicrophone = false
+                    } label: {
+                        Image(systemName: "chevron.up").frame(width: 28, height: 28).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).mixerHover()
+                    .help(L10n.text("Hide microphone controls"))
+                    .accessibilityLabel(L10n.text("Hide microphone controls"))
+                }
+                .padding(.horizontal, 9)
+                .frame(minHeight: 32)
                 .padding(.bottom, 4)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(L10n.text("System input"))
+            }
             if model.showIntroduction && !model.enabled && model.globalError == nil { introduction }
             if let error = model.globalError {
                 Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
@@ -488,7 +516,7 @@ private struct RowMove {
                 .resizable().frame(width: 36, height: 36).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(L10n.text("Adjust each app separately")).font(.headline)
-                Text(L10n.text("MixGlide adjusts playback on this Mac using system audio access. No microphone or saved recordings."))
+                Text(L10n.text("MixGlide adjusts playback on this Mac using system audio access. No microphone audio is captured or recorded."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -651,6 +679,13 @@ private struct RowMove {
             cancelVolumeInput()
             model.appearance.layout = classic ? .capsule : .classic
         }
+        Toggle(L10n.text("Show microphone controls"), isOn: Binding(
+            get: { inputVisible },
+            set: { value in
+                cancelSystemOutputInput()
+                showMicrophone = value
+            }
+        ))
         if model.hasManualOrder {
             Button(L10n.text("Restore Default Order")) {
                 cancelVolumeInput()

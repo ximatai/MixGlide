@@ -679,7 +679,7 @@ import Combine
         if enabled { consent = .enabled; dismissIntroduction() }
         updateScanCadence()
         store.enabled = enabled
-        request(scan: true, retry: .all)
+        request(scan: true)
     }
 
     func enableSoftwareOutput(uid: String) {
@@ -715,11 +715,14 @@ import Combine
         }
     }
 
-    func copyDiagnostics() -> Bool {
+    func copyDiagnostics() async -> Bool {
         let info = Bundle.main.infoDictionary
         let explicit = preferences.filter { !policy.excludes($0.key) && $0.value.outputUID != nil }.values
         let waiting = explicit.filter { decideRoute($0, devices: devices, defaultID: defaultID) == .wait }
-        let diagnostic = LocalDiagnostics(
+        let selected = Set(explicit.compactMap(\.outputUID))
+        let defaultOutput = defaultID
+        let outputs = devices.filter { $0.id == defaultOutput || selected.contains($0.uid) }
+        var diagnostic = LocalDiagnostics(
             version: info?["CFBundleShortVersionString"] as? String ?? "unknown",
             build: info?["CFBundleVersion"] as? String ?? "unknown",
             mixGlideConsent: consent,
@@ -731,7 +734,17 @@ import Combine
             routeStateUncertain: diagnosticRouteIsUncertain(currentRevision: revision, appliedRevision: appliedRevision,
                                                            controllerUncertain: controllerRouteUncertain)
         )
-        guard let text = diagnostic.clipboardText() else { return false }
+        diagnostic.failures = apps.compactMap { routeNotice(for: $0)?.failure }
+        let clipboard = NSPasteboard.general.changeCount
+        let generation = appliedSequence
+        diagnostic.outputs = await Task.detached(priority: .utility) {
+            outputs.compactMap { OutputDiagnostics.read($0, defaultID: defaultOutput) }
+        }.value
+        if diagnostic.outputs.count != outputs.count || appliedSequence != generation {
+            diagnostic.routeStateUncertain = true
+        }
+        guard !closed, !Task.isCancelled, clipboard == NSPasteboard.general.changeCount,
+              let text = diagnostic.clipboardText() else { return false }
         NSPasteboard.general.prepareForNewContents(with: .currentHostOnly)
         return NSPasteboard.general.setString(text, forType: .string)
     }

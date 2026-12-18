@@ -13,7 +13,7 @@ import ServiceManagement
     @ObservedObject var options: StartupOptions
     @ObservedObject var updates: UpdateController
     let showVolumeScenes: () -> Void
-    let copyDiagnostics: () -> Bool
+    let copyDiagnostics: @MainActor () async -> Bool
     @State private var showingPrivacy = false
     @State private var copied: Bool?
     @State private var copyGeneration = 0
@@ -304,7 +304,10 @@ import ServiceManagement
                         get: { options.shortcutRequested }, set: options.setShortcut
                     )).labelsHidden()
                 }
-                if options.shortcutRequested && options.shortcut != .registered {
+                if options.shortcut == .conflict && options.microphoneRegistration == .registered && options.panelKey == .microphone {
+                    Text(L10n.text("Shortcut in use. Try another combination."))
+                        .font(.callout).foregroundStyle(.secondary)
+                } else if options.shortcutRequested && options.shortcut != .registered {
                     HStack {
                         Text(options.shortcut == .conflict
                              ? L10n.text("The panel shortcut is already registered by another app.")
@@ -313,6 +316,25 @@ import ServiceManagement
                         Spacer()
                         Button(L10n.text("Retry")) { options.setShortcut(true) }
                     }
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle(isOn: Binding(get: { options.microphoneRegistration == .registered },
+                                     set: options.setMicrophoneShortcut)) {
+                    HStack {
+                        Text(L10n.text("Toggle microphone mute"))
+                        Spacer()
+                        Text(PanelKey.microphone.label).foregroundStyle(.secondary)
+                    }
+                }
+                if let registration = options.microphoneRegistration, registration != .registered {
+                    HStack {
+                        Text(L10n.text("Microphone shortcut unavailable. Check for a conflict."))
+                        Button(L10n.text("Retry")) { options.setMicrophoneShortcut(true) }
+                    }.font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Text(L10n.text("Controls the default input device if it supports mute. Apps using another input are unaffected."))
+                        .font(.callout).foregroundStyle(.secondary)
                 }
             }
         }
@@ -364,8 +386,10 @@ import ServiceManagement
                     .buttonStyle(.link)
                 Spacer()
                 Button {
-                    copied = copyDiagnostics()
-                    copyGeneration &+= 1
+                    Task { @MainActor in
+                        copied = await copyDiagnostics()
+                        copyGeneration &+= 1
+                    }
                 } label: {
                     ZStack {
                         Text(L10n.text("Copy Diagnostics")).opacity(copied == nil ? 1 : 0)
@@ -379,7 +403,7 @@ import ServiceManagement
                 .accessibilityValue(copied.map { $0 ? L10n.text("Copied") : L10n.text("Copy failed") } ?? "")
             }
         } footer: {
-            Text(L10n.text("Copies version, processing status and route counts. No app names, device names or audio are included."))
+            Text(L10n.text("Copies version, processing status, route counts, output formats and error codes. No names, identifiers or audio."))
         }
     }
 
@@ -387,7 +411,7 @@ import ServiceManagement
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("Privacy Policy")).font(.title2.bold())
             Text(L10n.text("Audio stays on your Mac")).font(.headline)
-            Text(L10n.text("MixGlide reads app and output information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never uses the microphone, saves recordings, tracks you or uploads audio."))
+            Text(L10n.text("MixGlide reads app and device information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never captures microphone audio, saves recordings, tracks you or uploads audio."))
             Text(L10n.text("Settings and diagnostics")).font(.headline)
             Text(L10n.text("Your app and device identifiers, names, app paths, sound settings and scenes stay in local preferences until changed or removed. Only you can choose to copy a diagnostic summary. It contains no audio, app names or device names."))
             Text(L10n.text("Software Update")).font(.headline)

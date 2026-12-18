@@ -15,6 +15,7 @@ enum RouteAndDSPChecks {
         await checkControllerRecovery()
         await checkSoftwareVerification()
         await checkDeviceRecovery()
+        await checkHeadphoneStartup()
         await checkRouteActivation()
         checkMixerStore()
         try checkUpgrade()
@@ -1085,14 +1086,22 @@ enum RouteAndDSPChecks {
         let diagnostic = LocalDiagnostics(version: "0.1.3", build: "4", mixGlideConsent: .declined,
                                           processingEnabled: false, visibleOutputCount: 1,
                                           renderingRouteCount: 0, explicitRouteCount: 1,
-                                          waitingExplicitRouteCount: 1, routeStateUncertain: true)
+                                          waitingExplicitRouteCount: 1, routeStateUncertain: true,
+                                          outputs: [.init(isDefault: true, transport: "bluetooth", profile: "stereo",
+                                                          inputChannels: 0, outputChannels: 2, sampleRateHz: 48000)],
+                                          failures: [.init(stage: .outputStart, code: -32, retryPending: true)])
         guard let text = diagnostic.clipboardText(),
               let json = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
             throw CheckFailure(description: "Diagnostic JSON is malformed.")
         }
         let keys: Set<String> = ["version", "build", "mixGlideConsent", "systemAudioPermission",
                                  "processingEnabled", "visibleOutputCount", "renderingRouteCount",
-                                 "explicitRouteCount", "waitingExplicitRouteCount", "routeStateUncertain"]
+                                 "explicitRouteCount", "waitingExplicitRouteCount", "routeStateUncertain",
+                                 "outputs", "failures"]
+        let output = (json["outputs"] as? [[String: Any]])?.first ?? [:]
+        let failure = (json["failures"] as? [[String: Any]])?.first ?? [:]
+        try require(Set(output.keys) == ["isDefault", "transport", "profile", "inputChannels", "outputChannels", "sampleRateHz"]
+                    && Set(failure.keys) == ["stage", "code", "retryPending"], "Unexpected device or failure fields")
         try require(Set(json.keys) == keys, "Only fixed fields and counters belong on the clipboard.")
         try require(json["systemAudioPermission"] as? String == "unknown"
                     && json["mixGlideConsent"] as? String == "declined",
@@ -1145,11 +1154,25 @@ enum RouteAndDSPChecks {
         try require(profile([(1, stereo)]) == .stereo && profile([(1, planar)]) == .stereo, "Stereo preflight")
         var mono = planar
         mono.mChannelsPerFrame = 1
+        try require(OutputProfile.canIsolateMonoInput(transport: kAudioDeviceTransportTypeBluetooth, physical: mono, output: stereo)
+                    && OutputProfile.canIsolateMonoInput(transport: kAudioDeviceTransportTypeUSB, physical: mono, output: stereo)
+                    && !OutputProfile.canIsolateMonoInput(transport: kAudioDeviceTransportTypeVirtual, physical: mono, output: stereo)
+                    && !OutputProfile.canIsolateMonoInput(transport: kAudioDeviceTransportTypeUSB, physical: stereo, output: stereo)
+                    && !OutputProfile.canIsolateMonoInput(transport: kAudioDeviceTransportTypeBluetooth, physical: mono, output: mono),
+                    "Only known mono hardware and stereo playback qualify for verification")
+        func isolated(_ formats: [AudioStreamBasicDescription], _ starts: [UInt32]) -> Int? {
+            HAL.isolatedTapIndex(physical: mono, expected: stereo, formats: formats, starts: starts)
+        }
+        try require(isolated([mono, stereo], [1, 2]) == 1 && isolated([stereo, mono], [1, 3]) == 0
+                    && isolated([stereo, stereo], [1, 3]) == nil && isolated([mono, stereo], [1, 3]) == nil
+                    && isolated([mono, mono, stereo], [1, 2, 3]) == nil && isolated([mono, planar], [1, 2]) == nil,
+                    "Duplex requires unique provenance, matching formats and contiguous starts")
+        print("PASS: duplex admission, ambiguous source rejection and stream order")
         try require(profile([(1, mono), (2, mono)]) == .splitStereo, "Two contiguous mono streams")
         try require(profile([(1, mono), (3, mono)]) == .channelLayout, "Gaps must fail")
         try require(profile([(1, stereo)], channels: 6) == .channelLayout, "Reject surround")
         try require(profile([(1, stereo)], inputs: nil) == .unverified, "Unknown input metadata")
-        try require(profile([(1, stereo)], inputs: 1) == .inputStreams, "Duplex is still gated")
+        try require(profile([(1, stereo)], inputs: 1) == .inputStreams, "Unverified duplex is still gated")
         var other = mono
         other.mSampleRate = 44100
         try require(profile([(1, mono), (2, other)]) == .mixedRates, "Reject inconsistent sample rates")

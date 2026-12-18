@@ -305,6 +305,10 @@ private final class TestHardware: AudioRouteBackend, SoftwareOutputBackend {
     let switchDefaultOnStart = Mutex(false)
     let changeFormatOnStart = Mutex(false)
     let activated = Mutex<[AudioObjectID]>([])
+    let bluetooth = Mutex(false)
+    let headphoneProfile = Mutex(OutputProfile.stereo)
+    let startError = Mutex<OSStatus?>(nil)
+    let isolationFault = Mutex(false)
     let target = Mutex<AudioObjectID?>(10)
     let starts = Mutex<[AudioObjectID]>([])
     let holds = Mutex(0)
@@ -321,12 +325,16 @@ private final class TestHardware: AudioRouteBackend, SoftwareOutputBackend {
             devices.append(OutputDevice(id: 105, uid: "MiRemoteV2ch_UID", name: "MiRemoteV 2ch", profile: .inputStreams))
         }
         if let id = target.withLock({ $0 }) {
-            devices.append(OutputDevice(id: id, uid: "headphones", name: sameName.withLock { $0 } ? "Speakers" : "Headphones"))
+            devices.append(OutputDevice(id: id, uid: "headphones", name: sameName.withLock { $0 } ? "Speakers" : "Headphones",
+                                        profile: headphoneProfile.withLock { $0 },
+                                        transport: bluetooth.withLock { $0 } ? kAudioDeviceTransportTypeBluetooth : 0))
         }
         return devices
     }
     func defaultOutput() -> AudioObjectID { defaultID.withLock { $0 } }
-    func fingerprint(_ output: OutputDevice) -> [UInt64] { [0, layout.withLock { $0 }] }
+    func fingerprint(_ output: OutputDevice) -> [UInt64] {
+        [output.profile == .duplexCandidate ? 1 : 0, layout.withLock { $0 }]
+    }
     func apps(cache: inout [AudioObjectID: CachedProcessOwner], liveObjects: inout Set<AudioObjectID>) throws -> [AudioApp] {
         if discoveryFails.withLock({ $0 }) { throw HALFailure(operation: "Missing inventory", code: -1) }
         if let rows = inventory.withLock({ $0 }) {
@@ -364,6 +372,8 @@ private final class TestHardware: AudioRouteBackend, SoftwareOutputBackend {
 }
 
 private final class StalledSession: ApplicationAudioSession {
+    var isolation: RouteIsolation?
+    var isolationFailed: Bool { hardware.isolationFault.withLock { $0 } }
     let hardware: TestHardware
     var processes: [AudioObjectID]
     var outputID: AudioObjectID = 0
@@ -398,10 +408,11 @@ private final class StalledSession: ApplicationAudioSession {
         processes = ids
     }
     func requestSourceMute() { sourceMuteRequested = true }
-    func start(output: OutputDevice) {
+    func start(output: OutputDevice) throws {
+        hardware.starts.withLock { $0.append(output.id) }
+        if let error = hardware.startError.withLock({ $0 }) { throw audioStartFailure(error) }
         outputID = output.id
         outputUID = output.uid
-        hardware.starts.withLock { $0.append(output.id) }
         if hardware.switchDefaultOnStart.withLock({ $0 }) { hardware.defaultID.withLock { $0 = 10 } }
         if hardware.changeFormatOnStart.withLock({ $0 }) { hardware.layout.withLock { $0 += 1 } }
     }
@@ -553,6 +564,130 @@ private final class SimulatedSoftwareTap: SoftwareAudioSession {
     isolated.rejectSoftwareClose.withLock { $0 = false }
     await automatic.shutdown()
     print("PASS: software volume verifies its own signal, ends managed-only checks early, bounds silence, and honors retry, cancellation, device changes and cleanup")
+}
+
+@MainActor func checkHeadphoneStartup() async {
+    let hardware = TestHardware()
+    let intent = RouteRevision()
+    let controller = AudioController(intent: intent, backend: hardware, now: { hardware.clock.withLock { $0 } })
+    var latest: AudioSnapshot?
+    await controller.start(monitorHardware: false) { snapshot in
+        if snapshot.sequence > latest?.sequence ?? 0 { latest = snapshot }
+    }
+    hardware.bluetooth.withLock { $0 = true }
+    var preferences = ["1": Preference(volume: 35, name: "One")]
+    func advance(_ ms: Int, scan: Bool = true, retry: RouteRetry = .none) async {
+        hardware.clock.withLock { $0 += .milliseconds(ms) }
+        let revision = intent.advance()
+        await controller.update(preferences: preferences, enabled: true, revision: revision, scan: scan, retry: retry)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while latest?.revision != revision {
+            precondition(ContinuousClock.now < deadline)
+            await Task.yield()
+        }
+    }
+    func starts() -> [AudioObjectID] { hardware.starts.withLock { $0 } }
+    await advance(0)
+    hardware.defaultID.withLock { $0 = 10 }
+    await advance(1000)
+    await advance(400)
+    precondition(starts() == [9] && hardware.holds.withLock { $0 } == 1)
+    hardware.startError.withLock { $0 = kAudioHardwareNotReadyError }
+    await advance(100)
+    await advance(499)
+    preferences["1"]?.volume = 24
+    await advance(1, scan: false)
+    precondition(starts() == [9, 10], "Gain edits cannot consume a scheduled retry")
+    hardware.startError.withLock { $0 = nil }
+    await advance(0)
+    precondition(starts() == [9, 10, 10] && hardware.activated.withLock { $0 } == [9, 10])
+    precondition(hardware.lastApplicationGain.withLock { $0 } == preferences["1"]?.gain)
+
+    // A mode change can expose physical input or a single output channel.
+    for blocked in [OutputProfile.inputStreams, .channelLayout] {
+        hardware.headphoneProfile.withLock { $0 = blocked }
+        await advance(5000)
+        precondition(starts().count == 3)
+    }
+    hardware.headphoneProfile.withLock { $0 = .stereo }
+    hardware.layout.withLock { $0 = 44100 }
+    hardware.startError.withLock { $0 = kAudioHardwareNotReadyError }
+    await advance(0)
+    await advance(500)
+    for (index, delay) in [500, 1500, 3000].enumerated() {
+        await advance(delay - 1)
+        precondition(starts().count == 4 + index)
+        await advance(1)
+    }
+    await advance(10000)
+    precondition(starts().count == 7, "Persistent startup failure must stop after three retries")
+    for _ in 0..<8 {
+        hardware.layout.withLock { $0 += 1 }
+        await advance(50)
+    }
+    hardware.headphoneProfile.withLock { $0 = .inputStreams }
+    await advance(1000)
+    hardware.headphoneProfile.withLock { $0 = .stereo }
+    await advance(1000)
+    await advance(1000)
+    precondition(starts().count == 7, "Fingerprint churn must not renew a spent retry budget")
+    precondition(latest?.hasUnverifiedAudioStart == false)
+    precondition(latest?.routes.notices["1"]?.failure == .init(stage: .outputStart, code: kAudioHardwareNotReadyError, retryPending: false))
+    for status: OSStatus in [kAudioHardwareIllegalOperationError, -3, -30] {
+        hardware.startError.withLock { $0 = status }
+        await advance(0, retry: .apps(["1"]))
+        let count = starts().count
+        await advance(10000)
+        precondition(starts().count == count, "Permission and unsupported format failures must stay stopped")
+    }
+    hardware.startError.withLock { $0 = kAudioHardwareNotReadyError }
+    await advance(0, retry: .all)
+    let count = starts().count
+    hardware.defaultID.withLock { $0 = 9 }
+    hardware.startError.withLock { $0 = nil }
+    hardware.layout.withLock { $0 = 48000 }
+    await advance(100)
+    await advance(1000)
+    precondition(starts().count == count + 1 && starts().last == 9, "Obsolete headphone retry fired")
+    preferences["1"]?.outputUID = "headphones"
+    hardware.startError.withLock { $0 = kAudioHardwareNotReadyError }
+    await advance(0)
+    hardware.target.withLock { $0 = nil }
+    await advance(1000)
+    await advance(5000)
+    precondition(starts().count == count + 2 && starts().last == 10, "Explicit output fell back to speakers")
+    hardware.target.withLock { $0 = 11 }
+    hardware.headphoneProfile.withLock { $0 = .duplexCandidate }
+    hardware.startError.withLock { $0 = nil }
+    await advance(0)
+    await advance(750)
+    precondition(starts().last == 11)
+    let connected = starts().count
+    hardware.layout.withLock { $0 += 1 }
+    hardware.isolationFault.withLock { $0 = true }
+    await advance(750)
+    hardware.isolationFault.withLock { $0 = false }
+    await advance(5000)
+    await advance(5000)
+    hardware.inventory.withLock { $0 = [AudioApp(id:"1", name:"One", processes:[1], active:false, sourceDevices:[11])] }
+    await advance(500)
+    hardware.inventory.withLock { $0 = nil }
+    await advance(500)
+    await controller.setSleeping(true)
+    await controller.setSleeping(false)
+    await advance(500)
+    precondition(starts().count == connected, "Never auto-retry failed microphone isolation")
+    precondition(latest?.routes.notices["1"]?.failure?.code == RouteFailureInfo.isolationCode)
+    preferences["1"]?.outputUID = "speakers"
+    await advance(500)
+    precondition(starts().last == 9)
+    preferences["1"]?.outputUID = "headphones"
+    await advance(500)
+    precondition(starts().count == connected + 1)
+    await advance(500, retry: .apps(["1"]))
+    precondition(starts().count == connected + 2 && starts().last == 11)
+    await controller.shutdown()
+    print("PASS: Bluetooth settling, delayed recovery, mode changes, bounded retries, permission and format exclusions, disconnect")
 }
 
 func checkDeviceRecovery() async {

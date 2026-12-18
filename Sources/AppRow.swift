@@ -785,13 +785,30 @@ enum RowMoveEvent {
         // explicit warning about possible original playback or requested mute.
         guard case .safetyWarning = issue, let notice = model.routeNotice(for: app),
               case .failure = notice.display else { return nil }
+        let explanation: String?
+        if let failure = notice.failure, failure.retryPending {
+            explanation = L10n.text("Reconnecting audio…")
+        } else if let failure = notice.failure, failure.stage == .outputStart || failure.stage == .layout {
+            switch failure.code {
+            case RouteFailureInfo.isolationCode:
+                explanation = L10n.text("Could not isolate app audio from the microphone")
+            case -1, -2, -3, -4, -30:
+                explanation = L10n.text("The current audio configuration is unsupported.")
+            default:
+                explanation = L10n.text("Audio connection failed. Check the output and retry.")
+            }
+        } else {
+            explanation = nil
+        }
+        let warning: String
         switch notice.safetyEvidence {
         case .sourceMuteRequested:
-            return L10n.text("Processing paused. Original audio was requested to mute, but silence is not confirmed.")
+            warning = L10n.text("Processing paused. Original audio was requested to mute, but silence is not confirmed.")
         case .originalPlaybackMayContinue:
-            return L10n.text("Changes were not applied. Original audio may still play at full volume.")
+            warning = L10n.text("Changes were not applied. Original audio may still play at full volume.")
         case nil: return nil
         }
+        return [explanation, warning].compactMap { $0 }.joined(separator: " ")
     }
 
     private func issueGuidance(_ issue: MixerRowIssue) -> String? {

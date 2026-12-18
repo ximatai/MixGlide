@@ -24,6 +24,7 @@ enum LoginItemStatus: Equatable {
 @MainActor struct PanelKey: Equatable {
     let code: UInt32
     let modifiers: UInt32
+    static let microphone = PanelKey(code: kVK_ANSI_M, flags: [.control, .option, .command])!
     static let standard = PanelKey(code: kVK_ANSI_M, flags: [.control, .shift, .command])!
     private static let masks: [(NSEvent.ModifierFlags, Int, String)] = [
         (.control, controlKey, "⌃"), (.option, optionKey, "⌥"), (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘")
@@ -116,7 +117,13 @@ enum LoginItemStatus: Equatable {
          changeLogin: @escaping (Bool) throws -> Void,
          registerShortcut: @escaping (PanelKey) -> PanelShortcutRegistration,
          unregisterShortcut: @escaping () -> Void, saveShortcut: @escaping (Bool) -> Void,
-         panelKey: PanelKey = .standard, saveKey: @escaping (PanelKey) -> Void = { _ in }) {
+         panelKey: PanelKey = .standard, saveKey: @escaping (PanelKey) -> Void = { _ in },
+         registerMicrophone: @escaping () -> PanelShortcutRegistration = { .unavailable },
+         unregisterMicrophone: @escaping () -> Void = {},
+         saveMicrophone: @escaping (Bool) -> Void = { _ in }) {
+        self.registerMicrophone = registerMicrophone
+        self.unregisterMicrophone = unregisterMicrophone
+        self.saveMicrophone = saveMicrophone
         self.panelKey = panelKey
         self.saveKey = saveKey
         loginPathAllowsChanges = canManageLogin
@@ -143,6 +150,10 @@ enum LoginItemStatus: Equatable {
 
     func setShortcut(_ enabled: Bool) {
         if enabled {
+            if panelKey == .microphone && microphoneRegistration == .registered {
+                shortcut = .conflict
+                return
+            }
             if !shortcutRequested {
                 shortcutRequested = true
                 saveShortcut(true)
@@ -157,6 +168,8 @@ enum LoginItemStatus: Equatable {
     }
 
     func changeShortcut(to key: PanelKey) -> PanelShortcutRegistration? {
+        if key == .microphone && microphoneRegistration == .registered { return .conflict }
+        if !shortcutRequested { shortcut = nil }
         if shortcutRequested && (key != panelKey || shortcut != .registered) {
             let result = registerShortcut(key)
             guard result == .registered else { return result }
@@ -184,10 +197,33 @@ enum LoginItemStatus: Equatable {
         loginChangeFailed = login.isOn != enabled || login == .unavailable
     }
 
-    func stop() { unregisterShortcut() }
+    @Published private(set) var microphoneRegistration: PanelShortcutRegistration?
+    private let registerMicrophone: () -> PanelShortcutRegistration
+    private let unregisterMicrophone: () -> Void
+    private let saveMicrophone: (Bool) -> Void
+    private static let micPreference = "MixGlide.MicrophoneShortcutEnabled"
 
-    static func live(shortcut: PanelShortcut) -> StartupOptions {
+    func setMicrophoneShortcut(_ enabled: Bool) {
+        if enabled {
+            if microphoneRegistration != .registered {
+                microphoneRegistration = shortcutRequested && panelKey == .microphone
+                    ? .conflict : registerMicrophone()
+            }
+        } else {
+            unregisterMicrophone()
+            microphoneRegistration = nil
+        }
+        saveMicrophone(microphoneRegistration == .registered)
+    }
+
+    func stop() {
+        unregisterShortcut()
+        unregisterMicrophone()
+    }
+
+    static func live(shortcut: PanelShortcut, toggleInputMute: @escaping () -> Void) -> StartupOptions {
         let key = "MixGlide.PanelShortcutEnabled"
+        let mic = PanelShortcut(signature: 0x4D584D49, action: toggleInputMute) // MXMI
         let service = SMAppService.mainApp
         let options = StartupOptions(canManageLogin: {
             installedInApplications(Bundle.main.bundleURL) &&
@@ -199,21 +235,27 @@ enum LoginItemStatus: Equatable {
             else { try service.unregister() }
         }, registerShortcut: { shortcut.register($0) }, unregisterShortcut: { shortcut.unregister() },
            saveShortcut: { UserDefaults.standard.set($0, forKey: key) },
-           panelKey: PanelKey.load(from: .standard), saveKey: { $0.save(to: .standard) })
+           panelKey: PanelKey.load(from: .standard), saveKey: { $0.save(to: .standard) },
+           registerMicrophone: { mic.register(.microphone) }, unregisterMicrophone: { mic.unregister() },
+           saveMicrophone: { UserDefaults.standard.set($0, forKey: micPreference) })
         options.restoreShortcut(enabled: UserDefaults.standard.bool(forKey: key))
+        if UserDefaults.standard.bool(forKey: micPreference) { options.setMicrophoneShortcut(true) }
         options.refreshLogin()
         return options
     }
 }
 
 @MainActor final class PanelShortcut {
-    private static let signature: OSType = 0x4D58474C // MXGL
+    private let signature: OSType
     private let action: () -> Void
     private var handler: EventHandlerRef?
     private var registration: EventHotKeyRef?
     private var generation: UInt32 = 0
 
-    init(action: @escaping () -> Void) { self.action = action }
+    init(signature: OSType = 0x4D58474C, action: @escaping () -> Void) {
+        self.signature = signature
+        self.action = action
+    }
 
     private func installHandler() -> Bool {
         let target = GetApplicationEventTarget()
@@ -228,7 +270,7 @@ enum LoginItemStatus: Equatable {
             guard status == noErr else { return OSStatus(eventNotHandledErr) }
             return MainActor.assumeIsolated {
                 let owner = Unmanaged<PanelShortcut>.fromOpaque(context).takeUnretainedValue()
-                guard key.signature == PanelShortcut.signature, key.id == owner.generation, owner.registration != nil else {
+                guard key.signature == owner.signature, key.id == owner.generation, owner.registration != nil else {
                     return OSStatus(eventNotHandledErr)
                 }
                 owner.action()
@@ -240,7 +282,7 @@ enum LoginItemStatus: Equatable {
 
     func register(_ key: PanelKey) -> PanelShortcutRegistration {
         guard handler != nil || installHandler() else { return .unavailable }
-        let id = EventHotKeyID(signature: Self.signature, id: generation &+ 1)
+        let id = EventHotKeyID(signature: signature, id: generation &+ 1)
         var candidate: EventHotKeyRef?
         let status = RegisterEventHotKey(key.code, key.modifiers, id, GetApplicationEventTarget(),
                                          UInt32(kEventHotKeyExclusive), &candidate)

@@ -7,6 +7,7 @@ import SwiftUI
     @Binding var cancellationRevision: UInt
     let controlsEnabled: Bool
     var slim = false
+    var input = false
     var softwareOutput: SoftwareOutputState? = nil
     var savedVolumes: [String: SoftwareVolumePreference] = [:]
     var canOfferSoftware: (String) -> Bool = { _ in false }
@@ -109,8 +110,9 @@ import SwiftUI
                 Group {
                     if let volume = software?.volume ?? state.volume {
                         let token = software?.token ?? state.token
-                        SystemVolumeSlider(volume: volume, token: token, deviceName: state.deviceName, software: software != nil,
+                        SystemVolumeSlider(volume: volume, token: token, deviceName: state.deviceName, software: software != nil, input: input,
                                            cancellationRevision: $cancellationRevision, enabled: enabled,
+                                           pendingLevel: { id, token in model.pendingVolume(for: id, token: token) },
                                            finishDrag: { id, token in
                                                if software == nil { model.finishVolumeDrag(id, token: token) }
                                            }) { value, target, dragID in
@@ -126,15 +128,15 @@ import SwiftUI
                     } else {
                         Text(verbatim: "—")
                             .foregroundStyle(.secondary)
-                            .accessibilityLabel(L10n.text("System volume unavailable"))
-                            .help(L10n.text("System volume unavailable"))
+                            .accessibilityLabel(input ? L10n.text("Input volume unavailable") : L10n.text("System volume unavailable"))
+                            .help(input ? L10n.text("Input volume unavailable") : L10n.text("System volume unavailable"))
                     }
                 }
                 .frame(width: slim ? 104 : 124, height: 24)
 
                 muteButton(muted: software?.muted ?? state.muted, token: software?.token ?? state.token, enabled: enabled) { muted, token in
                     if software != nil { changeSoftware(.mute(muted), token) }
-                    else { _ = model.setMute(muted, token: token) }
+                    else { model.pressMuteButton(target: muted, token: token) }
                 }
                 .id(software?.token ?? state.token)
                 .overlay(alignment: .bottomTrailing) {
@@ -149,7 +151,7 @@ import SwiftUI
                 if state.switchPending {
                     ProgressView()
                         .controlSize(.mini)
-                        .accessibilityLabel(L10n.text("Switching system output"))
+                        .accessibilityLabel(input ? L10n.text("Switching system input") : L10n.text("Switching system output"))
                 } else if let issue = state.issue {
                     let detail = outputIssueDetail(issue)
                     Button { showingOutputIssue = true } label: {
@@ -173,7 +175,8 @@ import SwiftUI
     }
 
     private func outputIssueDetail(_ issue: SystemOutputIssue) -> String {
-        switch issue {
+        if input { return L10n.text("Could not confirm the microphone change. Check Sound in System Settings.") }
+        return switch issue {
         case .selectionFailed: L10n.text("Could not change system output.")
         case .volumeWriteFailed: L10n.text("The output device rejected the volume change.")
         case .volumeUnconfirmed: L10n.text("The device reported a different volume from the one requested.")
@@ -283,7 +286,7 @@ import SwiftUI
     private func outputMenu(_ state: SystemOutputControlState, software: SoftwareOutputState?, eligible: String?) -> some View {
         let hasSoftwareAction = eligible != nil || software?.phase == .active || software?.phase == .checking
         let menuEnabled = controlsEnabled && !state.switchPending && (state.canSelectOutput || hasSoftwareAction)
-        let deviceName = state.deviceName ?? L10n.text("Default output unknown")
+        let deviceName = state.deviceName ?? (input ? L10n.text("No system input") : L10n.text("Default output unknown"))
 
         var devices = state.outputDevices
         if let uid = state.defaultUID, let name = state.deviceName, !devices.contains(where: { $0.uid == uid }) {
@@ -333,14 +336,20 @@ import SwiftUI
         .allowsWindowActivationEvents(true)
         .mixerHover(enabled: menuEnabled)
         .disabled(!menuEnabled)
-        .accessibilityLabel(L10n.text("Choose system output"))
+        .accessibilityLabel(input ? L10n.text("Choose system input") : L10n.text("Choose system output"))
         .accessibilityValue(deviceName)
         .help(deviceName)
     }
 
     private func muteButton(muted: Bool?, token: SystemOutputToken?, enabled: Bool,
                             change: @escaping (Bool, SystemOutputToken) -> Void) -> some View {
-        let label = if let muted {
+        let label = if input {
+            if let muted {
+                muted ? L10n.text("Unmute system microphone") : L10n.text("Mute system microphone")
+            } else {
+                model.state.muteUnsupported ? L10n.text("This input does not support device mute") : L10n.text("Microphone unavailable")
+            }
+        } else if let muted {
             muted ? L10n.text("Unmute system output") : L10n.text("Mute system output")
         } else {
             L10n.text("System mute unavailable")
@@ -351,13 +360,14 @@ import SwiftUI
             guard enabled, renderedRevision == cancellationRevision, let muted, let token else { return }
             change(!muted, token)
         } label: {
-            Image(systemName: muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            Image(systemName: input ? (muted == true ? "mic.slash.fill" : "mic.fill")
+                                    : (muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill"))
                 .font(.system(size: 13, weight: .medium))
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .tint(muted == true ? Color.secondary : ramp.overrideColor)
+        .tint(muted == true ? (input ? Color.orange : Color.secondary) : ramp.overrideColor)
         .mixerHover(enabled: enabled && muted != nil && token != nil)
         .disabled(!enabled || muted == nil || token == nil)
         .accessibilityLabel(label)
@@ -372,8 +382,10 @@ private struct SystemVolumeSlider: NSViewRepresentable {
     let token: SystemOutputToken?
     let deviceName: String?
     var software = false
+    var input = false
     let cancellationRevision: Binding<UInt>
     let enabled: Bool
+    let pendingLevel: (UUID, SystemOutputToken) -> Double?
     let finishDrag: (UUID, SystemOutputToken) -> Void
     let submit: SystemVolumeSubmit
 
@@ -389,9 +401,11 @@ private struct SystemVolumeSlider: NSViewRepresentable {
     }
 
     func updateNSView(_ slider: SystemVolumeControl, context: Context) {
-        let label = deviceName.map { L10n.text("System volume for %@", $0) } ?? L10n.text("System volume")
+        let label = input ? L10n.text("Input volume for %@", deviceName ?? "")
+            : deviceName.map { L10n.text("System volume for %@", $0) } ?? L10n.text("System volume")
         let description = software ? label + " · " + L10n.text("Software Volume") : label
         slider.trackFillColor = context.environment.mixerRamp.overrideColor.map { NSColor($0) }
+        slider.pendingLevel = pendingLevel
         slider.finishDrag = finishDrag
         slider.setAccessibilityLabel(description)
         slider.toolTip = description
@@ -402,6 +416,7 @@ private struct SystemVolumeSlider: NSViewRepresentable {
     static func dismantleNSView(_ slider: SystemVolumeControl, coordinator: ()) {
         slider.cancelInput()
         slider.clearHover()
+        slider.pendingLevel = nil
         slider.finishDrag = nil
         slider.submit = nil
     }
@@ -422,6 +437,10 @@ private final class SystemVolumeControl: NSSlider {
     private var nextWrite: TimeInterval = 0
     private var trailingWrite: Timer?
     var finishDrag: ((UUID, SystemOutputToken) -> Void)?
+    var pendingLevel: ((UUID, SystemOutputToken) -> Double?)?
+    private var wheel = VolumeWheelDelta()
+    private var wheelID: UUID?
+    private var wheelTimeout: Task<Void, Never>?
     private var heldKey: (code: UInt16, token: SystemOutputToken)?
     var submit: SystemVolumeSubmit?
 
@@ -487,7 +506,47 @@ private final class SystemVolumeControl: NSSlider {
         if !trackingMouse { doubleValue = reportedVolume }
     }
 
+    override func scrollWheel(with event: NSEvent) {
+        guard canInteract, !trackingMouse, let token = deviceToken,
+              window?.attachedSheet == nil, NSEvent.pressedMouseButtons == 0,
+              VolumeWheelDelta.unmodified(event) else {
+            endWheel(confirm: false)
+            nextResponder?.scrollWheel(with: event)
+            return
+        }
+        if VolumeWheelDelta.ended(event) {
+            endWheel(confirm: true)
+            return
+        }
+        if event.phase.contains(.began) { endWheel(confirm: true) }
+        // A trackpad gesture cannot migrate from another slider or device.
+        if event.phase.contains(.changed), wheelID == nil { return }
+        let id = wheelID ?? UUID()
+        wheelID = id
+        wheelTimeout?.cancel()
+        wheelTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            self?.endWheel(confirm: true)
+        }
+        let delta = Double(wheel.change(for: event)) / 100
+        guard delta != 0 else { return }
+        let current = pendingLevel?(id, token) ?? reportedVolume
+        let next = min(1, max(0, current + delta))
+        guard next != current else { return }
+        if !commit(next, token: token, wheelGesture: id) { endWheel(confirm: false) }
+    }
+
+    private func endWheel(confirm: Bool) {
+        wheelTimeout?.cancel()
+        wheelTimeout = nil
+        let id = wheelID
+        wheelID = nil
+        wheel = VolumeWheelDelta()
+        if confirm, canInteract, let id, let token = deviceToken { finishDrag?(id, token) }
+    }
+
     func cancelInput() {
+        endWheel(confirm: false)
         mouseToken = nil
         trailingWrite?.invalidate()
         trailingWrite = nil
@@ -523,6 +582,7 @@ private final class SystemVolumeControl: NSSlider {
             return
         }
         guard canInteract, !trackingMouse, let deviceToken else { return }
+        endWheel(confirm: false)
         if event.isARepeat {
             guard let heldKey, heldKey.code == event.keyCode, heldKey.token == deviceToken else { return }
         } else {
@@ -599,17 +659,18 @@ private final class SystemVolumeControl: NSSlider {
 
     private func adjustAccessibilityValue(to value: Double) -> Bool {
         guard !trackingMouse, let deviceToken else { return false }
+        endWheel(confirm: false)
         return commit(value, token: deviceToken)
     }
 
-    private func commit(_ value: Double, token: SystemOutputToken) -> Bool {
+    private func commit(_ value: Double, token: SystemOutputToken, wheelGesture: UUID? = nil) -> Bool {
         guard value.isFinite, canInteract, token == deviceToken, let submit else {
             doubleValue = reportedVolume
             return false
         }
         let normalized = min(1, max(0, value))
-        guard trackingMouse || normalized != reportedVolume else { return true }
-        let result = submit(normalized, token, trackingMouse ? dragID : nil)
+        guard trackingMouse || wheelGesture != nil || normalized != reportedVolume else { return true }
+        let result = submit(normalized, token, trackingMouse ? dragID : wheelGesture)
         if token == deviceToken {
             if let currentVolume = result.volume {
                 reportedVolume = currentVolume

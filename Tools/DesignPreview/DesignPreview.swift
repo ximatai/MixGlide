@@ -301,7 +301,7 @@ struct Preference {
 }
 
 #if PRODUCTION_PANEL
-@MainActor private final class PreviewSystemOutputBackend: SystemOutputBackend {
+@MainActor final class PreviewSystemOutputBackend: SystemOutputBackend {
     let topologyEpoch: UInt64 = 0
     let reading: SystemOutputReading?
     let options: [SystemOutputOption]
@@ -1256,6 +1256,7 @@ func previewOutputName(_ name: String, width: CGFloat) -> String {
             precondition(titles(nil).contains(L10n.text("View Releases on GitHub")))
             updates.previewDistribution()
             let header = titles(nil)
+            precondition(header.contains(L10n.text("Show microphone controls")))
             precondition(!header.contains(L10n.text("Restore Default Order")))
             let check = L10n.text("Check for Updates…")
             let offer = L10n.text("Update to %@…", "1.2.3")

@@ -4,13 +4,13 @@ import Foundation
 /// Read-only eligibility for an app route, never evidence of audible playback.
 /// Native system output selection is independent of this check.
 enum OutputProfile: String, Sendable {
-    case stereo, splitStereo, inputStreams, unverified, channelLayout, sampleFormat, mixedRates
+    case stereo, splitStereo, duplexCandidate, inputStreams, unverified, channelLayout, sampleFormat, mixedRates
 
-    var allowsRouting: Bool { self == .stereo || self == .splitStereo }
+    var allowsRouting: Bool { self == .stereo || self == .splitStereo || self == .duplexCandidate }
 
     var reason: String? {
         switch self {
-        case .stereo, .splitStereo: nil
+        case .stereo, .splitStereo, .duplexCandidate: nil
         case .inputStreams: L10n.text("Input streams present")
         case .unverified: L10n.text("Stream layout unknown")
         case .channelLayout: L10n.text("Stereo output required")
@@ -36,6 +36,16 @@ enum OutputProfile: String, Sendable {
         return streams.count == 1 ? .stereo : .splitStereo
     }
 
+    // Preflight only. The aggregate and disabled microphone slot must still
+    // be verified before activation. Never use this for software master gain.
+    static func canIsolateMonoInput(transport: UInt32, physical: AudioStreamBasicDescription,
+                                    output: AudioStreamBasicDescription) -> Bool {
+        [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
+         kAudioDeviceTransportTypeUSB].contains(transport)
+            && isFloat(physical) && physical.mChannelsPerFrame == 1
+            && isFloat(output) && output.mChannelsPerFrame == 2
+    }
+
     static func isFloat(_ f: AudioStreamBasicDescription) -> Bool {
         f.mFormatID == kAudioFormatLinearPCM && (f.mFormatFlags & kAudioFormatFlagIsFloat) != 0 &&
         (f.mFormatFlags & kAudioFormatFlagIsBigEndian) == 0 && (f.mFormatFlags & kAudioFormatFlagIsPacked) != 0 &&
@@ -51,7 +61,11 @@ struct OutputDevice: Identifiable, Equatable, Sendable {
     let uid: String
     let name: String
     var profile: OutputProfile = .stereo
-    var hasPhysicalInput: Bool { profile == .inputStreams }
+    var transport: UInt32 = 0
+    var isBluetooth: Bool {
+        transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+    var hasPhysicalInput: Bool { profile == .inputStreams || profile == .duplexCandidate }
     func menuName(in devices: [OutputDevice]) -> String {
         devices.contains { $0.name == name && $0.uid != uid }
             ? L10n.text("%1$@ (%2$@)", name, uid) : name

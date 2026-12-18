@@ -21,5 +21,8 @@ OSStatus AMIOProc(AudioDeviceID device, const AudioTimeStamp *now, const AudioBu
 OSStatus AMRegister(AudioDeviceID device, AMRenderState *state, AudioDeviceIOProcID *proc);
 OSStatus AMRegisterMonitor(AudioDeviceID device, AMRenderState *state, AudioDeviceIOProcID *proc);
 OSStatus AMEnableTapInputOnly(AudioDeviceID device, AudioDeviceIOProcID proc, uint32_t tapStreamIndex);
+bool AMIsolationFailed(AMRenderState *state);
+bool AMVerifyTapInputOnly(AudioDeviceID device, AudioDeviceIOProcID proc, uint32_t tapStreamIndex);
+void AMRequireDisabledMonoInput(AMRenderState *state, bool planar);
 int AMSelfTest(void);
 #endif

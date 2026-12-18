@@ -8,6 +8,9 @@ import OSLog
 import Security
 
 struct HALFailure: LocalizedError {
+    static var isolation: Self {
+        Self(operation: L10n.text("Could not isolate app audio from the microphone"), code: RouteFailureInfo.isolationCode)
+    }
     let operation: String; let code: OSStatus
     // Existing start errors carry a separate, permission-neutral reason for UI presentation.
     let presentationOperation: String?
@@ -41,8 +44,9 @@ extension OutputVolumeControl {
 
 enum HAL {
     // Core Audio's virtual main control preserves the balance of the preferred channels.
-    static func canWriteVolume(_ object: AudioObjectID, control: OutputVolumeControl) -> Bool {
-        var property = address(control.selector, kAudioDevicePropertyScopeOutput)
+    static func canWriteVolume(_ object: AudioObjectID, control: OutputVolumeControl,
+                               scope: AudioObjectPropertyScope = kAudioDevicePropertyScopeOutput) -> Bool {
+        var property = address(control.selector, scope)
         var writable: DarwinBoolean = false
         return AudioObjectHasProperty(object, &property) &&
             AudioObjectIsPropertySettable(object, &property, &writable) == noErr && writable.boolValue
@@ -86,8 +90,8 @@ enum HAL {
         a.mBytesPerPacket==b.mBytesPerPacket && a.mFramesPerPacket==b.mFramesPerPacket &&
         a.mBytesPerFrame==b.mBytesPerFrame && a.mChannelsPerFrame==b.mChannelsPerFrame && a.mBitsPerChannel==b.mBitsPerChannel
     }
-    // The IOProc receives a packed list of enabled streams. A device element
-    // number is not an offset into that list. Only accept nonstandard numbering
+    // A device element number is not a callback buffer offset. Disabled streams
+    // retain NULL slots on duplex devices. Only accept nonstandard numbering
     // for one verified application tap with no other source of input.
     static func tapInputOffset(format: AudioStreamBasicDescription, start: UInt32,
                                channels: UInt32, verifiedSingleTap: Bool) throws -> UInt32 {
@@ -118,7 +122,7 @@ enum HAL {
     static func outputLayout(_ id: AudioObjectID, streams: [AudioObjectID]) throws
         -> (profile: OutputProfile, fingerprint: [UInt64]) {
         let inputs = try ids(id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput)
-        guard inputs.isEmpty else { return (.inputStreams, []) }
+        guard inputs.count <= 1 else { return (.inputStreams, []) }
         let channels = try configuredChannels(id, scope: kAudioDevicePropertyScopeOutput)
         var fingerprint: [UInt64] = [UInt64(inputs.count), UInt64(channels)]
         let formats = try streams.map { stream -> (UInt32, AudioStreamBasicDescription) in
@@ -129,7 +133,39 @@ enum HAL {
                             UInt64(f.mBytesPerPacket), UInt64(f.mChannelsPerFrame), UInt64(f.mBitsPerChannel)]
             return (start, f)
         }
-        return (.classify(inputCount: inputs.count, configuredChannels: channels, streams: formats), fingerprint)
+        if let input = inputs.first {
+            guard formats.count == 1, channels == 2, formats[0].0 == 1,
+                  let transport = try? value(id, kAudioDevicePropertyTransportType, UInt32(0)),
+                  let physical = try? streamFormat(input),
+                  OutputProfile.canIsolateMonoInput(transport: transport, physical: physical, output: formats[0].1),
+                  try configuredChannels(id, scope: kAudioDevicePropertyScopeInput) == 1
+            else { return (.inputStreams, []) }
+            fingerprint += [UInt64(input), physical.mSampleRate.bitPattern, UInt64(physical.mFormatFlags)]
+            return (.duplexCandidate, fingerprint)
+        }
+        return (.classify(inputCount: 0, configuredChannels: channels, streams: formats), fingerprint)
+    }
+
+    // A single known mono hardware stream and a single stereo tap are
+    // distinguishable even when either appears first. Reject all other maps.
+    static func isolatedTapIndex(physical: AudioStreamBasicDescription, expected: AudioStreamBasicDescription,
+                                 formats: [AudioStreamBasicDescription], starts: [UInt32]) -> Int? {
+        guard formats.count == 2, starts.count == 2, starts[0] == 1,
+              physical.mChannelsPerFrame == 1, isFloat(physical),
+              expected.mChannelsPerFrame == 2, isFloat(expected),
+              let index = formats.firstIndex(where: { sameFormat($0, expected) }),
+              sameFormat(formats[1-index], physical),
+              starts[1] == 1 + formats[0].mChannelsPerFrame else { return nil }
+        return index
+    }
+
+    static func tapUIDs(_ aggregate: AudioObjectID) throws -> [String] {
+        var property = address(kAudioAggregateDevicePropertyTapList)
+        var array: Unmanaged<CFArray>?
+        var size = UInt32(MemoryLayout.size(ofValue: array))
+        try checked(AudioObjectGetPropertyData(aggregate, &property, 0, nil, &size, &array),
+                    L10n.text("Cannot uniquely identify the tap stream; this device is unsupported"))
+        return array?.takeRetainedValue() as? [String] ?? []
     }
 
     static func devices() throws -> [OutputDevice] {
@@ -141,7 +177,7 @@ enum HAL {
                   (try? value(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0))) == 1 else { return nil }
             let profile = (try? outputLayout(id, streams: streams).profile) ?? .unverified
             return OutputDevice(id: id, uid: uid, name: (try? string(id, kAudioObjectPropertyName)) ?? uid,
-                                profile: profile)
+                                profile: profile, transport: transport)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     // Some sandboxed helpers have no NSRunningApplication. Ask Security for
@@ -305,6 +341,44 @@ func diagnosticRouteIsUncertain(currentRevision: UInt64, appliedRevision: UInt64
 
 enum MixGlideConsent: String, Encodable { case notAsked, declined, enabled }
 
+// Collected only on an explicit Copy Diagnostics action. Never encode an
+// OutputDevice, HAL object ID, process identifier or localized error string.
+struct OutputDiagnostics: Encodable, Sendable, Equatable {
+    let isDefault: Bool
+    let transport: String
+    let profile: String
+    let inputChannels: UInt32?
+    let outputChannels: UInt32?
+    let sampleRateHz: UInt32?
+
+    static func read(_ output: OutputDevice, defaultID: AudioObjectID) -> Self? {
+        // Reject a mixed snapshot if the device switches profile mid-read.
+        guard let first = sample(output, defaultID: defaultID),
+              first == sample(output, defaultID: defaultID) else { return nil }
+        return first
+    }
+
+    private static func sample(_ output: OutputDevice, defaultID: AudioObjectID) -> Self? {
+        guard (try? HAL.string(output.id, kAudioDevicePropertyDeviceUID)) == output.uid,
+              let streams = try? HAL.ids(output.id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput),
+              ((try? HAL.outputLayout(output.id, streams: streams).profile) ?? .unverified) == output.profile,
+              HAL.defaultOutput() == defaultID else { return nil }
+        let transport: String
+        switch output.transport {
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: transport = "bluetooth"
+        case kAudioDeviceTransportTypeBuiltIn: transport = "builtIn"
+        case kAudioDeviceTransportTypeUSB: transport = "usb"
+        case kAudioDeviceTransportTypeVirtual: transport = "virtual"
+        default: transport = "other"
+        }
+        let rate = try? HAL.value(output.id, kAudioDevicePropertyNominalSampleRate, Float64(0))
+        return Self(isDefault: output.id == defaultID, transport: transport, profile: output.profile.rawValue,
+                    inputChannels: try? HAL.configuredChannels(output.id, scope: kAudioDevicePropertyScopeInput),
+                    outputChannels: try? HAL.configuredChannels(output.id, scope: kAudioDevicePropertyScopeOutput),
+                    sampleRateHz: rate.flatMap { UInt32(exactly: $0.rounded()) })
+    }
+}
+
 struct LocalDiagnostics: Encodable {
     let version: String
     let build: String
@@ -314,9 +388,11 @@ struct LocalDiagnostics: Encodable {
     let renderingRouteCount: Int
     let explicitRouteCount: Int
     let waitingExplicitRouteCount: Int
-    let routeStateUncertain: Bool
+    var routeStateUncertain: Bool
     // No public nonprompting query for the process-tap TCC setting is used.
     let systemAudioPermission = "unknown"
+    var outputs: [OutputDiagnostics] = []
+    var failures: [RouteFailureInfo] = []
 
     func clipboardText() -> String? {
         let encoder = JSONEncoder()
@@ -402,6 +478,9 @@ final class TapSession {
     private(set) var outputUID: String?
     private(set) var sourceMuteRequested = false
     private(set) var cleanupError: HALFailure?
+    var isolation: RouteIsolation?
+    private var duplexUID: String?
+    var isolationFailed: Bool { render.map { AMIsolationFailed($0) } ?? false }
     var callbacks: UInt64 { render.map { AMCallbacks($0) } ?? 0 }
     var renderedFrames: UInt64 { render.map { AMRenderedFrames($0) } ?? 0 }
     var nonzeroFrames: UInt64 { render.map { AMNonzeroFrames($0) } ?? 0 }
@@ -524,6 +603,9 @@ final class TapSession {
         precondition(scopedOutputUID == nil || scopedOutputUID == output.uid)
         guard stopOutput() else { throw cleanupError! }
         do {
+            if output.profile == .duplexCandidate, isolation?.allows(output.uid) == false {
+                throw HALFailure.isolation
+            }
             try verifySoftwareScope(processes: processes, muteBehavior: .unmuted)
             try validateOutput(output)
             let uid=try HAL.string(tap,kAudioTapPropertyUID)
@@ -543,22 +625,24 @@ final class TapSession {
             let expected=try HAL.value(tap,kAudioTapPropertyFormat,AudioStreamBasicDescription())
             let formats=try inputs.map { try HAL.streamFormat($0) }
             let candidates=formats.indices.filter { HAL.sameFormat(formats[$0],expected) }
-            // Never guess 'last input': an ambiguous stereo physical input is unsupported.
-            guard inputs.count==1,candidates.count==1,let index=candidates.first,!outputs.isEmpty else {
+            let duplex = output.profile == .duplexCandidate
+            guard inputs.count == (duplex ? 2 : 1), candidates.count == 1, let index = candidates.first, !outputs.isEmpty else {
                 throw HALFailure(operation:L10n.text("Cannot uniquely identify the tap stream; this device is unsupported"),code:-1)
             }
             let tapFormat=formats[index]
             let start:UInt32=try HAL.value(inputs[index],kAudioStreamPropertyStartingChannel,UInt32(0))
             let inputChannels = try HAL.configuredChannels(aggregate, scope: kAudioDevicePropertyScopeInput)
             var verifiedSingleTap = false
-            if start != 1 && scopedOutputUID == nil {
+            if duplex {
+                try verifyDuplex(output, inputs: inputs, index: index, expected: expected, uid: uid)
+            } else if start != 1 && scopedOutputUID == nil {
                 // The private aggregate was created with exactly our own tap.
                 // Require its active sub-tap and the sole output-only device.
                 let taps = try HAL.ids(aggregate, kAudioAggregateDevicePropertySubTapList)
                 let active = try HAL.ids(aggregate, kAudioAggregateDevicePropertyActiveSubDeviceList)
                 verifiedSingleTap = taps.count == 1 && taps.first != kAudioObjectUnknown && active == [output.id]
             }
-            let offset = try HAL.tapInputOffset(format: tapFormat, start: start,
+            let offset: UInt32 = duplex ? UInt32(index) : try HAL.tapInputOffset(format: tapFormat, start: start,
                                                 channels: inputChannels, verifiedSingleTap: verifiedSingleTap)
             var outputChannels:UInt32=0
             for stream in outputs {
@@ -575,9 +659,16 @@ final class TapSession {
             guard let state=AMCreate(Float(tapFormat.mSampleRate),offset) else { throw HALFailure(operation:L10n.text("Cannot create lock-free render state"),code:-5) }
             meterRate = tapFormat.mSampleRate
             render=state
+            if duplex {
+                duplexUID = output.uid
+                AMRequireDisabledMonoInput(state, (tapFormat.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0)
+            }
             try checked(AMRegister(aggregate,state,&io),L10n.text("Register audio IO callback"))
             guard let io else { throw HALFailure(operation:L10n.text("Audio IO callback is unavailable"),code:-6) }
             try checked(AMEnableTapInputOnly(aggregate,io,UInt32(index)),L10n.text("Disable physical input streams"))
+            if duplex {
+                try verifyDuplex(output, inputs: inputs, index: index, expected: expected, uid: uid, proc: io)
+            }
             try validateOutput(output)
             let activeDevices = try HAL.ids(aggregate, kAudioAggregateDevicePropertyActiveSubDeviceList)
             guard activeDevices == [output.id] else {
@@ -586,6 +677,9 @@ final class TapSession {
             startAttempted = true
             let startStatus = AudioDeviceStart(aggregate,io)
             guard startStatus == noErr else { throw audioStartFailure(startStatus) }
+            if duplex {
+                try verifyDuplex(output, inputs: inputs, index: index, expected: expected, uid: uid, proc: io)
+            }
             if scopedOutputUID == nil { try requestSourceMute() }
             outputID=output.id
             outputUID=output.uid
@@ -596,10 +690,34 @@ final class TapSession {
             throw error
         }
     }
+    private func verifyDuplex(_ output: OutputDevice, inputs: [AudioObjectID], index: Int,
+                              expected: AudioStreamBasicDescription, uid: String,
+                              proc: AudioDeviceIOProcID? = nil) throws {
+        let scope = kAudioDevicePropertyScopeInput
+        let hardware = try HAL.ids(output.id, kAudioDevicePropertyStreams, scope: scope)
+        let taps = try HAL.ids(aggregate, kAudioAggregateDevicePropertySubTapList)
+        guard scopedOutputUID == nil, hardware.count == 1,
+              taps.count == 1, taps[0] != kAudioObjectUnknown,
+              try HAL.tapUIDs(aggregate) == [uid],
+              try HAL.ids(aggregate, kAudioAggregateDevicePropertyActiveSubDeviceList) == [output.id],
+              try HAL.ids(aggregate, kAudioDevicePropertyStreams, scope: scope) == inputs,
+              try HAL.configuredChannels(aggregate, scope: scope) == 3,
+              try HAL.isolatedTapIndex(physical: HAL.streamFormat(hardware[0]), expected: expected,
+                                       formats: inputs.map(HAL.streamFormat),
+                                       starts: inputs.map { try HAL.value($0, kAudioStreamPropertyStartingChannel, UInt32(0)) }) == index,
+              proc.map({ AMVerifyTapInputOnly(aggregate, $0, UInt32(index)) }) ?? true else {
+            throw HALFailure.isolation
+        }
+    }
+
     private func validateOutput(_ output: OutputDevice) throws {
         guard try HAL.string(output.id, kAudioDevicePropertyDeviceUID) == output.uid,
               try HAL.value(output.id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) == 1 else {
             throw HALFailure(operation:L10n.text("Output identity changed before audio start"),code:-32)
+        }
+        if output.profile == .duplexCandidate, scopedOutputUID == nil {
+            _ = try CoreAudioRouteBackend().fingerprint(output)
+            return
         }
         guard try HAL.ids(output.id, kAudioDevicePropertyStreams, scope:kAudioDevicePropertyScopeInput).isEmpty else {
             throw HALFailure(operation:L10n.text("Outputs with physical input streams are unsupported until tap stream identity is verified"),code:-30)
@@ -644,6 +762,10 @@ final class TapSession {
                 cleanupError=HALFailure(operation:L10n.text("An audio callback is still finishing; its memory is retained"),code:-31)
                 return false
             }
+            // A fault can arrive after the controller's last poll. Read it
+            // after quiescence, before freeing the only evidence of the fault.
+            if let duplexUID, AMIsolationFailed(render) { isolation?.block(duplexUID) }
+            duplexUID = nil
             AMDestroy(render); self.render=nil
         }
         if aggregate != 0 {

@@ -84,7 +84,7 @@ enum BetaHandoff {
         guard fm.fileExists(atPath: marker.path) else { throw Failure.invalidInput }
         var images: [String: Data] = [:]
         for url in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey]) {
-            guard url.lastPathComponent.wholeMatch(of: /(?:Panel|Settings|MenuMark)-[A-F0-9-]{36}(?:\.view)?\.png/) != nil,
+            guard url.lastPathComponent.wholeMatch(of: /(?:Panel|Settings|MenuMark|Microphone)-[A-F0-9-]{36}(?:\.view)?\.png/) != nil,
                   try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
             images[url.lastPathComponent] = try Data(contentsOf: url)
         }

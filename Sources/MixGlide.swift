@@ -6,12 +6,63 @@ import Combine
 import ScreenCaptureKit
 #endif
 
+@MainActor private final class MicrophoneHUD {
+    private(set) var window: NSPanel?
+    private var timeout: Task<Void, Never>?
+
+    func show(_ result: SystemOutputModel.MuteFeedback) {
+        let (symbol, title): (String, String) = switch result {
+        case .pending: ("ellipsis.circle", L10n.text("Checking microphone…"))
+        case .muted: ("mic.slash.fill", L10n.text("Microphone muted"))
+        case .unmuted: ("mic.fill", L10n.text("Microphone unmuted"))
+        case .unsupported: ("exclamationmark.triangle", L10n.text("This input does not support device mute"))
+        case .unavailable: ("exclamationmark.triangle.fill", L10n.text("Microphone unavailable"))
+        case .failed: ("exclamationmark.triangle.fill", L10n.text("Microphone change not confirmed"))
+        }
+        let panel = window ?? NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                      backing: .buffered, defer: false)
+        window = panel
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        let view = NSHostingView(rootView: HStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                .foregroundStyle(result == .muted || result == .failed ? Color.orange : Color.primary)
+            Text(title).font(.headline)
+        }.padding(.horizontal, 20).padding(.vertical, 14)
+          .glassEffect(.regular, in: Capsule()).padding(6).fixedSize())
+        panel.contentView = view
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
+            let size = view.fittingSize
+            let area = screen.visibleFrame
+            panel.setFrame(NSRect(x: area.midX - size.width / 2, y: area.minY + area.height * 0.14,
+                                  width: size.width, height: size.height).integral, display: true)
+        }
+        panel.orderFrontRegardless()
+        if result != .pending { AccessibilityNotification.Announcement(title).post() }
+        timeout?.cancel()
+        timeout = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(result == .pending ? 3000 : 1800)) } catch { return }
+            self?.dismiss()
+        }
+    }
+
+    func dismiss() {
+        timeout?.cancel()
+        window?.orderOut(nil)
+    }
+}
+
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var model: MixerModel?
     private var statusItem: NSStatusItem?
     private var audioIndicator: AnyCancellable?
     private var statusPanel: MixerStatusPanel?
     private let panelSession = MixerPanelSession()
+    private let microphoneHUD = MicrophoneHUD()
     private let updates = UpdateController()
     private var startupOptions: StartupOptions?
     private var scenesWindow: MixerWindow?
@@ -26,7 +77,12 @@ import ScreenCaptureKit
                 self?.togglePanel()
             }
         }
-        let startupOptions = StartupOptions.live(shortcut: shortcut)
+        let startupOptions = StartupOptions.live(shortcut: shortcut) { [weak self] in
+            guard let self, self.startupOptions?.recordingShortcut != true else { return }
+            self.panelSession.input.performMuteShortcut { [weak self] result in
+                self?.microphoneHUD.show(result)
+            }
+        }
         self.startupOptions = startupOptions
         updates.start { [weak model] in model?.holdsAudioResources == true }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -80,8 +136,11 @@ import ScreenCaptureKit
         do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) }
         catch { return }
         defer { try? Data().write(to: folder.appendingPathComponent("ready")) }
-        try? await Task.sleep(for: .milliseconds(650))
-        if statusPanel == nil { statusItem?.button?.performClick(nil) }
+        for _ in 0..<30 {
+            try? await Task.sleep(for: .milliseconds(250))
+            if statusPanel == nil { statusItem?.button?.performClick(nil) }
+            if statusPanel?.isVisible == true { break }
+        }
         guard let view = statusPanel?.contentViewController?.view, let window = view.window else { return }
         try? await Task.sleep(for: .milliseconds(850))
         // A window-only screenshot includes pixels beyond the physical display.
@@ -93,6 +152,15 @@ import ScreenCaptureKit
             button.cacheDisplay(in: button.bounds, to: bitmap)
             try? bitmap.representation(using: .png, properties: [:])?.write(
                 to: folder.appendingPathComponent("MenuMark-\(UUID().uuidString).view.png"), options: .withoutOverwriting)
+        }
+        if args.contains("--review-microphone") {
+            // Exercise the real overlay without writing to an input device.
+            microphoneHUD.show(.pending)
+            try? await Task.sleep(for: .milliseconds(450))
+            if let hud = microphoneHUD.window, let content = hud.contentView {
+                await captureReview(content, in: hud, folder: folder, name: "Microphone")
+            }
+            microphoneHUD.dismiss()
         }
         guard CommandLine.arguments.contains("--review-settings"), statusPanel?.isVisible == true, settingsWindow == nil else { return }
         openSettings(initialPage: args.contains("--review-general") ? .general : .appearance)
@@ -143,7 +211,7 @@ import ScreenCaptureKit
         let panel = MixerStatusPanel(anchor: button, defaults: .standard)
         statusPanel = panel
         panel.delegate = self
-        panel.show(MixerPanel(model: model, updates: updates, systemOutput: panelSession.output,
+        panel.show(MixerPanel(model: model, updates: updates, systemOutput: panelSession.output, systemInput: panelSession.input,
                               screenHeight: button.window?.screen?.visibleFrame.height,
                               showSettings: { [weak self] in self?.openSettings() },
                               showVolumeScenes: { [weak self] in self?.openVolumeScenes() },
@@ -212,6 +280,8 @@ import ScreenCaptureKit
         audioIndicator?.cancel()
         panelSession.setSpeakerVisible(false)
         panelSession.close()
+        panelSession.input.stop()
+        microphoneHUD.dismiss()
         startupOptions?.stop()
         guard let model else { return .terminateNow }
         Task { await model.shutdown(); sender.reply(toApplicationShouldTerminate: true) }
@@ -240,11 +310,14 @@ import ScreenCaptureKit
         if CommandLine.arguments.contains("--acceptance-check") {
             let speaker = OutputDevice(id: 10, uid: "speaker", name: "Speaker")
             let duplex = OutputDevice(id: 20, uid: "headset", name: "Headset", profile: .inputStreams)
+            let candidate = OutputDevice(id: 21, uid: "candidate", name: "Stereo headset", profile: .duplexCandidate)
             let preference = Preference(outputUID: duplex.uid, name: "Probe")
             let report: [String: Any] = [
                 "permissionDenied": audioStartFailure(kAudioHardwareIllegalOperationError).localizedDescription,
                 "missingExplicitWaits": decideRoute(preference, devices: [speaker], defaultID: speaker.id) == .wait,
-                "duplexRejected": decideRoute(preference, devices: [speaker, duplex], defaultID: speaker.id) == .wait
+                "duplexCandidateEligible": decideRoute(Preference(name: "Probe"), devices: [speaker, candidate],
+                                                        defaultID: candidate.id) == .follow(candidate.id),
+                "unverifiedDuplexRejected": decideRoute(preference, devices: [speaker, duplex], defaultID: speaker.id) == .wait
                     && decideRoute(Preference(name: "Probe"), devices: [speaker, duplex], defaultID: duplex.id) == .wait
             ]
             let data = try! JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
@@ -276,7 +349,7 @@ func printInventory() {
     print("MixGlide inventory (no taps or recording started)")
     print("Default output ID: \(HAL.defaultOutput())")
     do {
-        for d in try HAL.devices() { print("OUTPUT id=\(d.id) uid=\(d.uid) name=\(d.name) duplexUnsupported=\(d.hasPhysicalInput) profile=\(d.profile.rawValue)") }
+        for d in try HAL.devices() { print("OUTPUT id=\(d.id) uid=\(d.uid) name=\(d.name) hasPhysicalInput=\(d.hasPhysicalInput) profile=\(d.profile.rawValue)") }
         for a in try HAL.apps() { print("APP bundle=\(a.id) name=\(a.name) outputIO=\(a.active) processObjects=\(a.processes.sorted()) devices=\(a.sourceDevices.sorted())") }
     } catch { print("ERROR: \(error.localizedDescription)") }
 }

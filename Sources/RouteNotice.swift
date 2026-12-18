@@ -1,3 +1,11 @@
+struct RouteFailureInfo: Equatable, Encodable, Sendable {
+    static let isolationCode: Int32 = -35
+    enum Stage: String, Encodable, Sendable { case capture, layout, outputStart, rendering, hold }
+    let stage: Stage
+    let code: Int32?
+    let retryPending: Bool
+}
+
 // Presentation metadata carried with the existing controller status.
 struct RouteNotice: Equatable, Sendable {
     enum Display: Equatable, Sendable {
@@ -17,11 +25,14 @@ struct RouteNotice: Equatable, Sendable {
     let message: String
     let display: Display
     let safetyEvidence: SafetyEvidence?
+    let failure: RouteFailureInfo?
 
-    init(_ message: String, display: Display = .detail, safetyEvidence: SafetyEvidence? = nil) {
+    init(_ message: String, display: Display = .detail, safetyEvidence: SafetyEvidence? = nil,
+         failure: RouteFailureInfo? = nil) {
         self.message = message
         self.display = display
         self.safetyEvidence = safetyEvidence
+        self.failure = failure
     }
 }
 
@@ -62,7 +73,7 @@ func retainedFailure(
     guard sameAttempt, remainsFailed, previousUID == selectedOutputUID else { return nil }
     return RouteNotice(notice.message, display: .failure(revision: revision,
                                                         selectedOutputUID: selectedOutputUID, evidence: evidence),
-                       safetyEvidence: notice.safetyEvidence)
+                       safetyEvidence: notice.safetyEvidence, failure: notice.failure)
 }
 
 func confirmedOutputUnavailable(uid: String?, inventoryKnown: Bool, containsUID: Bool) -> Bool {
@@ -112,7 +123,7 @@ struct RouteObservations: Equatable, Sendable {
             if let previous = notices[id],
                previous.display == .safetyDetail || previous.safetyEvidence != nil {
                 notices[id] = RouteNotice(previous.message, display: .safetyDetail,
-                                          safetyEvidence: previous.safetyEvidence)
+                                          safetyEvidence: previous.safetyEvidence, failure: previous.failure)
             } else {
                 notices[id] = RouteNotice(L10n.text("Device state unknown · playback not verified"),
                                           display: .inventoryUnknown)

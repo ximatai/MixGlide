@@ -1,4 +1,5 @@
 import Foundation
+import CoreAudio
 
 /// Retry requests may coalesce while a previous route update is in flight.
 enum RouteRetry: Equatable, Sendable {
@@ -45,13 +46,54 @@ struct RouteRecovery {
         case .all:
             failed.removeAll()
             attempted.removeAll()
+            startup.removeAll()
         case .apps(let ids):
             failed.subtract(ids)
             attempted.subtract(ids)
+            for id in ids { startup.removeValue(forKey: id) }
         }
     }
 
-    mutating func recordFailure(_ id: String) { failed.insert(id) }
+    mutating func recordFailure(_ id: String) {
+        failed.insert(id)
+        startup[id]?.deadline = nil
+    }
+    // Only a fresh device scan may consume a due retry. Gain edits, timer ticks
+    // without discovery and hardware notifications before the deadline cannot.
+    private struct Backoff {
+        var count = 0
+        var deadline: ContinuousClock.Instant?
+    }
+    private var startup: [String: Backoff] = [:]
+
+    func hasBackoff(_ id: String) -> Bool { startup[id] != nil }
+
+    static func transient(_ code: OSStatus) -> Bool {
+        switch code {
+        case kAudioHardwareNotReadyError, kAudioHardwareNotRunningError,
+             kAudioHardwareBadDeviceError, kAudioHardwareBadObjectError, -32, -33, -34: true
+        default: false
+        }
+    }
+
+    mutating func schedule(_ id: String, code: OSStatus, now: ContinuousClock.Instant) -> Bool {
+        let delays: [Duration] = [.milliseconds(500), .milliseconds(1500), .seconds(3)]
+        var state = startup[id] ?? Backoff()
+        guard Self.transient(code), state.count < delays.count else { return false }
+        state.deadline = now + delays[state.count]
+        state.count += 1
+        startup[id] = state
+        return true
+    }
+
+    mutating func resumeIfDue(_ id: String, now: ContinuousClock.Instant) {
+        guard let deadline = startup[id]?.deadline, now >= deadline else { return }
+        startup[id]?.deadline = nil
+        failed.remove(id)
+    }
+
+    mutating func started(_ id: String) { startup.removeValue(forKey: id) }
+
     func hasAttempted(_ id: String) -> Bool { attempted.contains(id) }
     mutating func recordAttempt(_ id: String) { attempted.insert(id) }
 }

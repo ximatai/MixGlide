@@ -1,6 +1,448 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Microphone change not confirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone change not confirmed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能确认麦克风状态，请检查系统设置"
+          }
+        }
+      }
+    },
+    "Microphone unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风暂不可用"
+          }
+        }
+      }
+    },
+    "Microphone unmuted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone unmuted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风已开启"
+          }
+        }
+      }
+    },
+    "Microphone muted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone muted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风已静音"
+          }
+        }
+      }
+    },
+    "Checking microphone…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking microphone…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在确认麦克风状态…"
+          }
+        }
+      }
+    },
+    "Input volume for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input volume for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 的输入音量"
+          }
+        }
+      }
+    },
+    "This input does not support device mute": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This input does not support device mute"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此输入设备不支持直接静音"
+          }
+        }
+      }
+    },
+    "Mute system microphone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mute system microphone"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将系统麦克风静音"
+          }
+        }
+      }
+    },
+    "Unmute system microphone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unmute system microphone"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消系统麦克风静音"
+          }
+        }
+      }
+    },
+    "Choose system input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose system input"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择系统输入"
+          }
+        }
+      }
+    },
+    "No system input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No system input"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到系统输入设备"
+          }
+        }
+      }
+    },
+    "Could not confirm the microphone change. Check Sound in System Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not confirm the microphone change. Check Sound in System Settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认麦克风设置已生效，请在「系统设置 → 声音」中检查。"
+          }
+        }
+      }
+    },
+    "Switching system input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switching system input"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在切换系统输入"
+          }
+        }
+      }
+    },
+    "Input volume unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input volume unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备不支持调节输入音量"
+          }
+        }
+      }
+    },
+    "Controls the default input device if it supports mute. Apps using another input are unaffected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controls the default input device if it supports mute. Apps using another input are unaffected."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅控制支持静音的系统默认输入设备。使用其他麦克风的应用不受影响。"
+          }
+        }
+      }
+    },
+    "Microphone shortcut unavailable. Check for a conflict.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone shortcut unavailable. Check for a conflict."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风快捷键不可用，请检查是否冲突。"
+          }
+        }
+      }
+    },
+    "Toggle microphone mute": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toggle microphone mute"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换麦克风静音"
+          }
+        }
+      }
+    },
+    "System input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System input"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统输入"
+          }
+        }
+      }
+    },
+    "Show microphone controls": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show microphone controls"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示麦克风控制"
+          }
+        }
+      }
+    },
+    "Hide microphone controls": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide microphone controls"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏麦克风控制"
+          }
+        }
+      }
+    },
+    "Could not isolate app audio from the microphone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not isolate app audio from the microphone"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认应用声音与麦克风输入已隔离"
+          }
+        }
+      }
+    },
+    "Audio connection failed. Check the output and retry.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio connection failed. Check the output and retry."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频连接失败，请检查输出设备后重试。"
+          }
+        }
+      }
+    },
+    "The current audio configuration is unsupported.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The current audio configuration is unsupported."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂不支持当前音频格式或输入输出模式。"
+          }
+        }
+      }
+    },
+    "Reconnecting audio…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnecting audio…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重新连接音频设备…"
+          }
+        }
+      }
+    },
+    "Bluetooth input and output share this device. App mixing is unavailable · source mute requested": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth input and output share this device. App mixing is unavailable · source mute requested"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前蓝牙设备同时提供输入和输出，暂不支持应用调音。已请求将原声静音。"
+          }
+        }
+      }
+    },
+    "Connecting Bluetooth audio · source mute requested": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting Bluetooth audio · source mute requested"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接蓝牙设备，已请求将原声静音"
+          }
+        }
+      }
+    },
     "Make sure the app is installed and can be opened from Finder.": {
       "extractionState": "manual",
       "localizations": {
@@ -2829,19 +3271,19 @@
         }
       }
     },
-    "macOS will ask for permission to record system audio. MixGlide adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow MixGlide in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app.": {
+    "macOS will ask for permission to record system audio. MixGlide adjusts audio in memory. It does not capture microphone audio, save recordings, or upload audio. If you deny access, allow MixGlide in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS will ask for permission to record system audio. MixGlide adjusts audio in memory. It does not use the microphone, save recordings, or upload audio. If you deny access, allow MixGlide in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."
+            "value": "macOS will ask for permission to record system audio. MixGlide adjusts audio in memory. It does not capture microphone audio, save recordings, or upload audio. If you deny access, allow MixGlide in System Settings under Privacy & Security → Screen & System Audio Recording, then quit and reopen the app."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS 会请求系统音频录制权限。MixGlide 仅在内存中处理音频，不使用麦克风，不保存录音，也不会上传音频。如果拒绝授权，可在「系统设置」的「隐私与安全性」→「屏幕与系统音频录制」中允许 MixGlide，然后退出并重新打开 MixGlide。"
+            "value": "macOS 会请求系统音频录制权限。MixGlide 仅在内存中处理音频，不采集麦克风声音，不保存录音，也不会上传音频。如果拒绝授权，可在「系统设置」的「隐私与安全性」→「屏幕与系统音频录制」中允许 MixGlide，然后退出并重新打开 MixGlide。"
           }
         }
       }
@@ -4734,19 +5176,19 @@
         }
       }
     },
-    "Copies version, processing status and route counts. No app names, device names or audio are included.": {
+    "Copies version, processing status, route counts, output formats and error codes. No names, identifiers or audio.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copies version, processing status and route counts. No app names, device names or audio are included."
+            "value": "Copies version, processing status, route counts, output formats and error codes. No names, identifiers or audio."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "复制版本、处理状态和路由统计，不包含应用名称、设备名称或音频。"
+            "value": "复制版本、处理状态、路由统计、设备类型、音频格式和错误码，不含名称、标识符或音频。"
           }
         }
       }
@@ -5057,19 +5499,19 @@
         }
       }
     },
-    "MixGlide adjusts playback on this Mac using system audio access. No microphone or saved recordings.": {
+    "MixGlide adjusts playback on this Mac using system audio access. No microphone audio is captured or recorded.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MixGlide adjusts playback on this Mac using system audio access. No microphone or saved recordings."
+            "value": "MixGlide adjusts playback on this Mac using system audio access. No microphone audio is captured or recorded."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "MixGlide 需要系统音频权限来调节音量。仅在本机处理，不使用麦克风，不保存录音。"
+            "value": "MixGlide 需要系统音频权限来调节音量。仅在本机处理，不采集麦克风声音，不保存录音。"
           }
         }
       }
@@ -5431,19 +5873,19 @@
         }
       }
     },
-    "MixGlide reads app and output information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never uses the microphone, saves recordings, tracks you or uploads audio.": {
+    "MixGlide reads app and device information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never captures microphone audio, saves recordings, tracks you or uploads audio.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MixGlide reads app and output information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never uses the microphone, saves recordings, tracks you or uploads audio."
+            "value": "MixGlide reads app and device information to show the mixer. Adjusting app audio, software volume and live levels use system audio in memory. MixGlide never captures microphone audio, saves recordings, tracks you or uploads audio."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "MixGlide 读取应用和输出设备信息来展示混音面板。调节应用音量、使用软件音量或实时电平时，只在内存中处理系统音频。MixGlide 不使用麦克风，不保存录音，不跟踪你，也不上传音频。"
+            "value": "MixGlide 读取应用和设备信息来展示混音面板。调节应用音量、使用软件音量或实时电平时，只在内存中处理系统音频。MixGlide 不采集麦克风声音，不保存录音，不跟踪你，也不上传音频。"
           }
         }
       }

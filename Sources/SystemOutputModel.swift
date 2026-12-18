@@ -25,6 +25,7 @@ struct SystemOutputReading: Equatable, Sendable {
     var volume: Double?
     var muted: Bool?
     var volumeControl: OutputVolumeControl = .main
+    var muteReadFailed = false
 
     var activeControl: OutputVolumeControl? { volume == nil ? nil : volumeControl }
 }
@@ -57,6 +58,7 @@ struct SystemOutputControlState: Equatable {
     var switchPending = false
     var volume: Double?
     var muted: Bool?
+    var muteUnsupported = false
     var token: SystemOutputToken?
     var issue: SystemOutputIssue?
     var writeFailed: Bool { issue != nil }
@@ -178,6 +180,53 @@ struct SystemOutputMonitoring {
 
 @MainActor final class SystemOutputModel: ObservableObject {
     @Published private(set) var state = SystemOutputControlState()
+    enum MuteFeedback: Equatable { case pending, muted, unmuted, unavailable, unsupported, failed }
+    private var shortcutFeedback: ((MuteFeedback) -> Void)?
+    private var inputVisible = false
+    private var muteUnavailable = MuteFeedback.unavailable
+    private struct MuteRequest {
+        let token: SystemOutputToken
+        let target: Bool
+        let reversal: Bool
+    }
+    private var pendingMute: MuteRequest?
+
+    func setInputVisible(_ visible: Bool) {
+        inputVisible = visible
+        if visible { start() }
+        else if shortcutFeedback == nil { stop() }
+    }
+
+    // The shortcut leases observation until confirmation, even if the panel closes.
+    func performMuteShortcut(feedback: @escaping (MuteFeedback) -> Void) {
+        if session != nil { refresh() }
+        start()
+        guard !state.switchPending, state.muted != nil, let token = state.token else {
+            feedback(state.switchPending ? .unavailable : muteUnavailable)
+            if !inputVisible && shortcutFeedback == nil { stop() }
+            return
+        }
+        shortcutFeedback = feedback
+        if !toggleNativeMute(token: token) { completeShortcut(.failed) }
+        else if pendingMute != nil { feedback(.pending) }
+    }
+
+    private func completeShortcut(_ result: MuteFeedback) {
+        guard let feedback = shortcutFeedback else { return }
+        shortcutFeedback = nil
+        feedback(result)
+        if !inputVisible && session != nil { stop() }
+    }
+
+    // The shortcut always targets a fresh reading of the system input.
+    // Never emulate a mute by capturing input or changing its level.
+    @discardableResult func toggleNativeMute(token: SystemOutputToken? = nil) -> Bool {
+        guard session != nil, pendingOutput == nil else { return false }
+        if token == nil { refresh() }
+        guard let muted = pendingMute?.target ?? state.muted, let current = state.token,
+              token == nil || token == current else { return false }
+        return setMute(!muted, token: current)
+    }
     private let backend: any SystemOutputBackend
     private var session: UUID?
     private var device: SystemOutputDevice?
@@ -207,6 +256,7 @@ struct SystemOutputMonitoring {
     private var pendingVolume: VolumeRequest?
     private var latestVolumeSubmission: UUID?
     private var volumeConfirmationTask: Task<Void, Never>?
+    private var muteConfirmation: Task<Void, Never>?
 
     init(backend: any SystemOutputBackend, confirmationTimeout: Duration = .seconds(2),
          volumeFeedbackEnabled: @escaping () -> Bool = { false },
@@ -241,6 +291,9 @@ struct SystemOutputMonitoring {
     }
 
     private func endInteraction() {
+        muteConfirmation?.cancel()
+        muteConfirmation = nil
+        pendingMute = nil
         finishOutputRequest()
         finishVolumeRequest()
         latestVolumeSubmission = nil
@@ -259,10 +312,12 @@ struct SystemOutputMonitoring {
         endInteraction()
         backend.stopObserving()
         state = SystemOutputControlState()
+        inputVisible = false
+        completeShortcut(.failed)
     }
 
     func selectOutput(uid: String, expectedToken: SystemOutputToken) {
-        guard observing, expectedToken == state.selectionToken, pendingOutput == nil,
+        guard pendingMute == nil, observing, expectedToken == state.selectionToken, pendingOutput == nil,
               let device, let epoch, uid != device.uid else { return }
         guard state.outputDevices.contains(where: { $0.uid == uid }),
               backend.topologyEpoch == epoch,
@@ -354,11 +409,27 @@ struct SystemOutputMonitoring {
         abs(value - requested) <= 0.000_001
     }
 
+    func pressMuteButton(target: Bool, token: SystemOutputToken) {
+        setMute(pendingMute.map { !$0.target } ?? target, token: token)
+    }
+
     @discardableResult func setMute(_ muted: Bool, token: SystemOutputToken) -> Bool {
         guard state.muted != nil, let (device, epoch, live) = currentReading(token: token),
-              let current = live.muted, current != muted else { return false }
+              let current = live.muted, (pendingMute?.target ?? current) != muted else { return false }
+        muteConfirmation?.cancel()
+        // Two quick presses can return to the old reading before HAL has
+        // applied the first write. Never treat that reading as confirmation.
+        pendingMute = MuteRequest(token: token, target: muted, reversal: pendingMute != nil)
         let success = backend.write(.mute(muted), to: device, epoch: epoch)
+        if !success { pendingMute = nil }
         refresh(writeResult: (device, success ? nil : .muteWriteFailed))
+        if !success { completeShortcut(.failed) }
+        if pendingMute != nil {
+            muteConfirmation = Task { [weak self, confirmationTimeout] in
+                do { try await Task.sleep(for: confirmationTimeout) } catch { return }
+                self?.refresh(finalMuteCheck: true)
+            }
+        }
         return success
     }
 
@@ -383,6 +454,7 @@ struct SystemOutputMonitoring {
 
     private func monitoredReading() -> SystemOutputReading? {
         var reading = backend.read()
+        muteUnavailable = .unavailable
         // Rebind once if a device changed controls while installing its listeners.
         // Never publish a level backed by a listener for a different property.
         for attempt in 0...1 {
@@ -401,6 +473,7 @@ struct SystemOutputMonitoring {
             if !observing || !monitoring.volume || current.activeControl != reading?.activeControl {
                 current.volume = nil
             }
+            if observing && current.muted == nil && !current.muteReadFailed { muteUnavailable = .unsupported }
             if !observing || !monitoring.mute { current.muted = nil }
             return current
         }
@@ -408,7 +481,7 @@ struct SystemOutputMonitoring {
     }
 
     private func refresh(writeResult: (device: SystemOutputDevice, issue: SystemOutputIssue?)? = nil,
-                         selectionFailed: Bool = false, feedbackID: UUID? = nil, finalVolumeCheck: UUID? = nil) {
+                         selectionFailed: Bool = false, feedbackID: UUID? = nil, finalVolumeCheck: UUID? = nil, finalMuteCheck: Bool = false) {
         guard let session else { return }
         let before = backend.topologyEpoch
         var inventory = interactive ? backend.outputInventory() : nil
@@ -461,24 +534,43 @@ struct SystemOutputMonitoring {
                 finishVolumeRequest()
             }
         }
+        var muteResult: MuteFeedback?
+        if let request = pendingMute {
+            let confirmed = token == request.token && reading?.muted == request.target
+            if token != request.token || finalMuteCheck || (confirmed && !request.reversal) {
+                muteConfirmation?.cancel()
+                muteConfirmation = nil
+                pendingMute = nil
+                if !confirmed && token == request.token { issue = .muteWriteFailed }
+                muteResult = confirmed ? (request.target ? .muted : .unmuted) : .failed
+            }
+        }
         let options = inventory?.options ?? []
-        let canSelect = observing && pendingOutput == nil && reading != nil
+        let canSelect = observing && pendingOutput == nil && pendingMute == nil && reading != nil
             && inventory?.canSetDefault == true && !options.isEmpty
         let selectionToken = canSelect ? (sameTarget && options == state.outputDevices ? state.selectionToken : nil)
             ?? SystemOutputToken(identity: UUID()) : nil
         let next = SystemOutputControlState(
             deviceName: reading?.name, defaultUID: reading?.device.uid, outputDevices: options,
             selectionToken: selectionToken,
-            switchPending: pendingOutput != nil, volume: reading?.volume, muted: reading?.muted, token: token,
+            switchPending: pendingOutput != nil, volume: reading?.volume, muted: reading?.muted,
+            muteUnsupported: muteUnavailable == .unsupported, token: token,
             issue: issue
         )
         device = reading?.device
         volumeControl = reading?.activeControl
         epoch = after
         if next != state { state = next }
+        if let muteResult { completeShortcut(muteResult) }
         if let feedbackRequest, let token {
             playFeedbackIfCurrent(feedbackRequest, token: token, session: session)
         }
+    }
+
+    // Hardware can still report the previous level when the next tick arrives.
+    func pendingVolume(for gesture: UUID, token: SystemOutputToken) -> Double? {
+        guard state.token == token, pendingVolume?.dragID == gesture else { return nil }
+        return pendingVolume?.target
     }
 
     func finishVolumeDrag(_ id: UUID, token: SystemOutputToken) {
